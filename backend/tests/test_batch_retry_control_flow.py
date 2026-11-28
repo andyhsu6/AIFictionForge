@@ -291,3 +291,210 @@ async def test_batch_cascade_stops_on_analysis_block(monkeypatch):
     assert sleep_calls["count"] == 0
     assert [f["chapter_number"] for f in (task.failed_chapters or [])] == [58, 59]
     assert task.status == "failed"
+
+
+@pytest.mark.anyio
+async def test_batch_retries_only_analysis_without_regenerating_chapter(monkeypatch):
+    """正文已生成成功但同步分析瞬时失败时，只重试分析而不重生成正文，且批量收尾再同步档案。"""
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    async with session_factory() as session:
+        session.add(Project(id="p-sync-retry", user_id="u-sync", title="stub-project"))
+        for number in (58, 59):
+            session.add(
+                Chapter(
+                    id=f"s-{number}",
+                    project_id="p-sync-retry",
+                    chapter_number=number,
+                    title=f"stub-{number}",
+                    status="draft",
+                )
+            )
+        session.add(
+            BatchGenerationTask(
+                id="b-sync-retry",
+                project_id="p-sync-retry",
+                user_id="u-sync",
+                start_chapter_number=58,
+                chapter_count=2,
+                chapter_ids=["s-58", "s-59"],
+                total_chapters=2,
+                target_word_count=3000,
+                max_retries=2,
+                enable_analysis=True,
+                status="pending",
+            )
+        )
+        await session.commit()
+
+    gen_calls = []
+    analysis_calls = []
+    profile_sync_calls = []
+
+    async def _fake_generate(**kwargs):
+        ch = kwargs["chapter"]
+        gen_calls.append(ch.id)
+        ch.content = f"正文-{ch.chapter_number}"
+        ch.status = "completed"
+        await kwargs["db_session"].commit()
+        return {"summary": "ok", "style_check": {}}
+
+    async def _fake_analyze(**kwargs):
+        analysis_calls.append((kwargs["chapter_id"], kwargs.get("sync_profile")))
+        if kwargs["chapter_id"] == "s-59" and len([c for c in analysis_calls if c[0] == "s-59"]) == 1:
+            return False
+        return True
+
+    def _fake_spawn_sync(user_id, project_id, chapter_id):
+        profile_sync_calls.append(chapter_id)
+
+    async def _prerequisites_ok(db, chapter):
+        return True, "", []
+
+    async def _analysis_ready(db, chapter):
+        return True, ""
+
+    async def _fake_get_engine(user_id: str):
+        return engine
+
+    async def _no_sleep(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(app.database, "get_engine", _fake_get_engine)
+    monkeypatch.setattr(chapters_api, "generate_single_chapter_for_batch", _fake_generate)
+    monkeypatch.setattr(chapters_api, "analyze_chapter_background", _fake_analyze)
+    monkeypatch.setattr(chapters_api, "_spawn_character_profile_sync", _fake_spawn_sync)
+    monkeypatch.setattr(chapters_api, "check_prerequisites", _prerequisites_ok)
+    monkeypatch.setattr(chapters_api, "check_previous_analysis_ready", _analysis_ready)
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+
+    try:
+        await chapters_api.execute_batch_generation_in_order(
+            batch_id="b-sync-retry",
+            user_id="u-sync",
+            ai_service=object(),
+            enable_mcp=False,
+        )
+        async with session_factory() as session:
+            task = await session.get(BatchGenerationTask, "b-sync-retry")
+    finally:
+        await engine.dispose()
+
+    assert gen_calls == ["s-58", "s-59"], f"第59章正文被重复生成或漏生成: {gen_calls}"
+    assert analysis_calls == [("s-58", False), ("s-59", False), ("s-59", False)]
+    assert profile_sync_calls == ["s-59"]
+    assert task.status == "completed"
+    assert task.completed_chapters == 2
+    assert (task.failed_chapters or []) == []
+
+
+@pytest.mark.anyio
+async def test_batch_analysis_exhausted_records_real_error_and_does_not_regenerate_text(monkeypatch):
+    """同步分析耗尽重试后才记失败（保留真实分析错误信息），期间不得重生成正文，且后续章级联快停。"""
+    from app.models.analysis_task import AnalysisTask
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    async with session_factory() as session:
+        session.add(Project(id="p-ana-fail", user_id="u-ana-fail", title="stub-project"))
+        for number in (58, 59, 60):
+            session.add(
+                Chapter(
+                    id=f"af-{number}",
+                    project_id="p-ana-fail",
+                    chapter_number=number,
+                    title=f"stub-{number}",
+                    status="draft",
+                )
+            )
+        session.add(
+            BatchGenerationTask(
+                id="b-ana-fail",
+                project_id="p-ana-fail",
+                user_id="u-ana-fail",
+                start_chapter_number=58,
+                chapter_count=3,
+                chapter_ids=["af-58", "af-59", "af-60"],
+                total_chapters=3,
+                target_word_count=3000,
+                max_retries=1,
+                enable_analysis=True,
+                status="pending",
+            )
+        )
+        await session.commit()
+
+    gen_calls = []
+    analysis_attempts = []
+    profile_sync_calls = []
+
+    async def _fake_generate(**kwargs):
+        ch = kwargs["chapter"]
+        gen_calls.append(ch.id)
+        ch.content = f"正文-{ch.chapter_number}"
+        ch.status = "completed"
+        await kwargs["db_session"].commit()
+        return {"summary": "ok", "style_check": {}}
+
+    async def _fake_analyze(**kwargs):
+        analysis_attempts.append(kwargs["chapter_id"])
+        if kwargs["chapter_id"] == "af-58":
+            return True
+        async with session_factory() as s:
+            at = await s.get(AnalysisTask, kwargs["task_id"])
+            at.status = "failed"
+            at.error_message = "AI分析失败：RemoteProtocolError"
+            await s.commit()
+        return False
+
+    def _fake_spawn_sync(user_id, project_id, chapter_id):
+        profile_sync_calls.append(chapter_id)
+
+    async def _prerequisites_ok(db, chapter):
+        return True, "", []
+
+    async def _analysis_ready(db, chapter):
+        if chapter.chapter_number == 60:
+            return False, "上一章（第 59 章）内容分析尚未完成"
+        return True, ""
+
+    async def _fake_get_engine(user_id: str):
+        return engine
+
+    async def _no_sleep(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(app.database, "get_engine", _fake_get_engine)
+    monkeypatch.setattr(chapters_api, "generate_single_chapter_for_batch", _fake_generate)
+    monkeypatch.setattr(chapters_api, "analyze_chapter_background", _fake_analyze)
+    monkeypatch.setattr(chapters_api, "_spawn_character_profile_sync", _fake_spawn_sync)
+    monkeypatch.setattr(chapters_api, "check_prerequisites", _prerequisites_ok)
+    monkeypatch.setattr(chapters_api, "check_previous_analysis_ready", _analysis_ready)
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+
+    try:
+        await chapters_api.execute_batch_generation_in_order(
+            batch_id="b-ana-fail",
+            user_id="u-ana-fail",
+            ai_service=object(),
+            enable_mcp=False,
+        )
+        async with session_factory() as session:
+            task = await session.get(BatchGenerationTask, "b-ana-fail")
+    finally:
+        await engine.dispose()
+
+    # 第59章正文只生成1次，分析尝试 1 + max_retries(1) = 2 次；第60章级联跳过
+    assert gen_calls == ["af-58", "af-59"]
+    assert analysis_attempts == ["af-58", "af-59", "af-59"]
+    assert profile_sync_calls == ["af-58"]
+    assert task.status == "failed"
+    assert task.completed_chapters == 1
+    assert [f["chapter_number"] for f in (task.failed_chapters or [])] == [59, 60]
+    assert "RemoteProtocolError" in (task.failed_chapters or [])[0]["error"]

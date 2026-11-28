@@ -8,6 +8,7 @@ from app.logger import get_logger, safe_preview
 import json
 import re
 import asyncio
+import httpx
 
 logger = get_logger(__name__)
 
@@ -91,6 +92,7 @@ class PlotAnalyzer:
         )
         
         last_error = None
+        self.last_error: Optional[str] = None
         logger.debug(f"章节分析提示词完成: chapter_number={chapter_number}, prompt_length={len(prompt)}")
         for attempt in range(1, max_retries + 1):
             try:
@@ -101,7 +103,10 @@ class PlotAnalyzer:
                 try:
                     async for chunk in self.ai_service.generate_text_stream(
                         prompt=prompt,
-                        temperature=0.3  # 降低温度以获得更稳定的JSON输出
+                        temperature=0.3,  # 降低温度以获得更稳定的JSON输出
+                        auto_mcp=False,
+                        reasoning_effort="low",
+                        response_format={"type": "json_object"},
                     ):
                         accumulated_text += chunk
                 except asyncio.CancelledError:
@@ -113,13 +118,16 @@ class PlotAnalyzer:
                     if len(accumulated_text) < 100:
                         raise Exception("流式响应中断，内容不足")
                 except Exception as stream_error:
-                    logger.error(f"❌ 流式生成出错: {str(stream_error)}")
+                    logger.error(
+                        f"❌ 流式生成出错: {str(stream_error) or type(stream_error).__name__}"
+                    )
                     raise
                 
                 # 检查响应是否为空
                 if not accumulated_text or len(accumulated_text.strip()) < 10:
                     logger.warning(f"⚠️ AI响应为空或过短(长度: {len(accumulated_text)}), 尝试 {attempt}/{max_retries}")
                     last_error = "AI响应为空或过短"
+                    self.last_error = last_error
                     if attempt < max_retries:
                         wait_time = min(2 ** attempt, 10)
                         logger.info(f"  ⏳ 等待 {wait_time} 秒后重试...")
@@ -153,6 +161,7 @@ class PlotAnalyzer:
                     # JSON解析失败，重试
                     logger.warning(f"⚠️ JSON解析失败, 尝试 {attempt}/{max_retries}")
                     last_error = "JSON解析失败"
+                    self.last_error = last_error
                     if attempt < max_retries:
                         wait_time = min(2 ** attempt, 10)
                         logger.info(f"  ⏳ 等待 {wait_time} 秒后重试...")
@@ -171,11 +180,16 @@ class PlotAnalyzer:
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                last_error = str(e)
+                last_error = str(e) or type(e).__name__
+                self.last_error = last_error
                 logger.error(f"❌ 章节分析异常(尝试 {attempt}/{max_retries}): {last_error}")
                 
                 if attempt < max_retries:
-                    wait_time = min(2 ** attempt, 10)
+                    wait_time = (
+                        min(5 * attempt, 15)
+                        if isinstance(e, httpx.TransportError)
+                        else min(2 ** attempt, 10)
+                    )
                     logger.info(f"  ⏳ 等待 {wait_time} 秒后重试...")
                     # 调用重试回调，通知调用方正在重试
                     if on_retry:
