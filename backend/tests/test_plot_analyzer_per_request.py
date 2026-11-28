@@ -150,3 +150,81 @@ async def test_analyze_chapter_builds_plot_analyzer_per_request(db_session, monk
     # 3. 模块不再导出缓存的全局实例符号。
     assert not hasattr(plot_analyzer_module, "_plot_analyzer_instance")
     assert not hasattr(plot_analyzer_module, "get_plot_analyzer")
+
+
+@pytest.mark.anyio
+async def test_plot_analyzer_uses_low_reasoning_no_mcp_json_and_handles_empty_transport_error(monkeypatch):
+    """PlotAnalyzer 必须禁用 MCP、使用 low 思考与 json_object，且遇空消息传输异常给出类名与长退避。"""
+    import asyncio
+    import json
+    import httpx
+
+    recorded_calls = []
+    retry_events = []
+    sleeps = []
+
+    class _FakeAIService:
+        def _clean_json_response(self, text: str) -> str:
+            return text
+
+        async def generate_text_stream(self, **kwargs):
+            recorded_calls.append(kwargs)
+            if len(recorded_calls) == 1:
+                raise httpx.ConnectError("")  # 模拟空消息 ConnectError
+            yield json.dumps(CANNED_ANALYSIS, ensure_ascii=False)
+
+    async def _capture_sleep(delay):
+        sleeps.append(delay)
+
+    async def _on_retry(attempt, max_retries, wait_time, reason):
+        retry_events.append((attempt, max_retries, wait_time, reason))
+
+    monkeypatch.setattr(asyncio, "sleep", _capture_sleep)
+
+    analyzer = PlotAnalyzer(_FakeAIService())
+    result = await analyzer.analyze_chapter(
+        chapter_number=60,
+        title="第60章",
+        content="测试章节正文内容。",
+        word_count=9,
+        max_retries=3,
+        on_retry=_on_retry,
+    )
+
+    assert result is not None
+    assert len(recorded_calls) == 2
+    call_kwargs = recorded_calls[0]
+    assert call_kwargs["auto_mcp"] is False
+    assert call_kwargs["reasoning_effort"] == "low"
+    assert call_kwargs["response_format"] == {"type": "json_object"}
+    assert len(retry_events) == 1
+    assert "ConnectError" in retry_events[0][3]
+    assert retry_events[0][2] >= 5
+    assert sleeps == [retry_events[0][2]]
+
+
+@pytest.mark.anyio
+async def test_plot_analyzer_records_last_error_on_empty_and_bad_json():
+    """PlotAnalyzer 在空响应和 JSON 解析失败时应更新 last_error（含 max_retries=1）。"""
+
+    class _EmptyAI:
+        def _clean_json_response(self, text: str) -> str:
+            return text
+
+        async def generate_text_stream(self, **kwargs):
+            yield ""
+
+    analyzer_empty = PlotAnalyzer(_EmptyAI())
+    assert await analyzer_empty.analyze_chapter(1, "ch1", "正文内容" * 5, 20, max_retries=1) is None
+    assert analyzer_empty.last_error == "AI响应为空或过短"
+
+    class _BadJsonAI:
+        def _clean_json_response(self, text: str) -> str:
+            return text
+
+        async def generate_text_stream(self, **kwargs):
+            yield "not valid json at all over ten chars"
+
+    analyzer_bad = PlotAnalyzer(_BadJsonAI())
+    assert await analyzer_bad.analyze_chapter(1, "ch1", "正文内容" * 5, 20, max_retries=1) is None
+    assert analyzer_bad.last_error == "JSON解析失败"

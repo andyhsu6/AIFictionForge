@@ -1605,6 +1605,7 @@ async def analyze_chapter_background(
     task_id: str,
     ai_service: Optional[AIService] = None,
     progress_callback: Optional[Callable[[int], Awaitable[None]]] = None,
+    sync_profile: bool = True,
 ) -> bool:
     """执行有硬超时保障的章节分析，并确保中断后任务进入终态。"""
     try:
@@ -1638,7 +1639,8 @@ async def analyze_chapter_background(
 
     # 章节正文已落库且分析收尾完成 → 刷新角色/组织档案（issue #174）。
     # 放在终态之后、fire-and-forget，失败不影响主任务，也不阻塞任务完成。
-    if success:
+    # 批量生成期间可传 sync_profile=False，待整批完成后统一触发一次，避免并发挤压配额。
+    if success and sync_profile:
         _spawn_character_profile_sync(user_id, project_id, chapter_id)
     return success
 
@@ -1819,9 +1821,14 @@ async def _analyze_chapter_background_impl(
         )
         logger.info(f"📋 后台分析 - 已获取{len(project_characters)}个角色信息用于分析")
         
+        last_retry_reason: Optional[str] = None
+
         # 定义重试回调函数，用于在重试时更新任务状态
         async def on_retry_callback(attempt: int, max_retries: int, wait_time: int, error_reason: str):
             """重试时更新任务状态，让前端能感知到重试进度"""
+            nonlocal last_retry_reason
+            if error_reason:
+                last_retry_reason = error_reason
             try:
                 async with write_lock:
                     # 重新获取任务（确保获取最新状态）
@@ -1854,12 +1861,17 @@ async def _analyze_chapter_background_impl(
         )
         
         if not analysis_result:
+            reason = getattr(analyzer, "last_error", None) or last_retry_reason
             async with write_lock:
                 task.status = 'failed'
-                task.error_message = 'AI分析失败，请检查日志'
+                task.error_message = (
+                    f"AI分析失败：{reason}"[:500]
+                    if reason
+                    else 'AI分析失败，请检查日志'
+                )
                 task.completed_at = datetime.now()
                 await db_session.commit()
-            logger.error(f"❌ AI分析失败: {chapter_id}")
+            logger.error(f"❌ AI分析失败: {chapter_id} ({task.error_message})")
             return False
         
         async with write_lock:
@@ -4774,6 +4786,7 @@ async def execute_batch_generation_in_order(
         
         # 维护上一章的摘要，用于传递给下一章（防重复上下文）
         last_generated_summary = None
+        last_synced_chapter_id = None
 
         # 按顺序生成每个章节
         for idx, chapter_id in enumerate(task.chapter_ids, 1):
@@ -4796,6 +4809,7 @@ async def execute_batch_generation_in_order(
             # 重试循环
             retry_count = 0
             chapter_success = False
+            chapter_generated = False
             chapter = None
             last_error = None
             cascade_stop = False
@@ -4822,124 +4836,128 @@ async def execute_batch_generation_in_order(
                         task.current_retry_count = retry_count
                         await db_session.commit()
                     
-                    if retry_count > 0:
+                    if retry_count > 0 and chapter_generated:
+                        logger.info(f"🔄 [{idx}/{task.total_chapters}] 重试章节分析 (第{retry_count}次): 第{chapter.chapter_number}章 《{chapter.title}》")
+                    elif retry_count > 0:
                         logger.info(f"🔄 [{idx}/{task.total_chapters}] 重试生成章节 (第{retry_count}次): 第{chapter.chapter_number}章 《{chapter.title}》")
                     else:
                         logger.info(f"📝 [{idx}/{task.total_chapters}] 开始生成章节: 第{chapter.chapter_number}章 《{chapter.title}》")
                     
-                    # 检查前置条件（每次都检查，确保顺序性）
-                    can_generate, error_msg, _ = await check_prerequisites(db_session, chapter)
-                    if not can_generate:
-                        # 顺序依赖下，根因章在本批已失败时余章不可能成功：
-                        # 不再逐章烧满退避重试，记一条级联记录后结束整批。
-                        missing_numbers = _extract_chapter_numbers(error_msg)
-                        failed_numbers = {
-                            int(item.get("chapter_number"))
-                            for item in (task.failed_chapters or [])
-                            if isinstance(item.get("chapter_number"), int)
-                        }
-                        blocking = sorted(missing_numbers & failed_numbers)
-                        if blocking:
-                            async with write_lock:
-                                task.failed_chapters = list(task.failed_chapters or []) + [
-                                    {
-                                        "chapter_id": chapter_id,
-                                        "chapter_number": chapter.chapter_number,
-                                        "title": chapter.title,
-                                        "error": (
-                                            f"前置章节第{blocking[0]}章失败，"
-                                            "后续章节批量跳过"
-                                        ),
-                                        "retry_count": 0,
-                                    }
-                                ]
-                                task.current_retry_count = 0
-                                await db_session.commit()
-                            logger.error(
-                                f"🛑 第{chapter.chapter_number}章前置章节"
-                                f"（第{blocking[0]}章）已失败，结束本批（不再逐章重试）"
-                            )
-                            cascade_stop = True
-                            break
-                        raise Exception(f"前置条件不满足: {error_msg}")
-                    analysis_ready, analysis_msg = await check_previous_analysis_ready(db_session, chapter)
-                    if not analysis_ready:
-                        # 与前置内容阻塞同构：根因章已在本批失败时不再逐章退避
-                        missing_numbers = _extract_chapter_numbers(analysis_msg)
-                        failed_numbers = {
-                            int(item.get("chapter_number"))
-                            for item in (task.failed_chapters or [])
-                            if isinstance(item.get("chapter_number"), int)
-                        }
-                        blocking = sorted(missing_numbers & failed_numbers)
-                        if blocking:
-                            async with write_lock:
-                                task.failed_chapters = list(task.failed_chapters or []) + [
-                                    {
-                                        "chapter_id": chapter_id,
-                                        "chapter_number": chapter.chapter_number,
-                                        "title": chapter.title,
-                                        "error": (
-                                            f"前置章节第{blocking[0]}章失败，"
-                                            "后续章节批量跳过"
-                                        ),
-                                        "retry_count": 0,
-                                    }
-                                ]
-                                task.current_retry_count = 0
-                                await db_session.commit()
-                            logger.error(
-                                f"🛑 第{chapter.chapter_number}章前置章节"
-                                f"（第{blocking[0]}章）未完成，结束本批（不再逐章重试）"
-                            )
-                            cascade_stop = True
-                            break
-                        raise Exception(analysis_msg)
-                    
-                    # 生成章节内容（复用现有流式生成逻辑的核心部分），传递model参数
-                    # 并获取生成后的摘要（如果生成函数支持返回）
-                    chapter_generation = await generate_single_chapter_for_batch(
-                        db_session=db_session,
-                        chapter=chapter,
-                        user_id=user_id,
-                        style_id=task.style_id,
-                        target_word_count=task.target_word_count,
-                        ai_service=ai_service,
-                        write_lock=write_lock,
-                        custom_model=custom_model,
-                        previous_summary_context=last_generated_summary,
-                        skill_key=skill_key,
-                        batch_id=batch_id,
-                        enable_mcp=enable_mcp,
-                        temp_narrative_perspective=narrative_perspective,
-                        content_language=content_language,
-                        anchor_override=task.anchor_settings,
-                        reasoning_effort=reasoning_effort,
-                    ) or {}
+                    if not chapter_generated:
+                        # 检查前置条件（每次都检查，确保顺序性）
+                        can_generate, error_msg, _ = await check_prerequisites(db_session, chapter)
+                        if not can_generate:
+                            # 顺序依赖下，根因章在本批已失败时余章不可能成功：
+                            # 不再逐章烧满退避重试，记一条级联记录后结束整批。
+                            missing_numbers = _extract_chapter_numbers(error_msg)
+                            failed_numbers = {
+                                int(item.get("chapter_number"))
+                                for item in (task.failed_chapters or [])
+                                if isinstance(item.get("chapter_number"), int)
+                            }
+                            blocking = sorted(missing_numbers & failed_numbers)
+                            if blocking:
+                                async with write_lock:
+                                    task.failed_chapters = list(task.failed_chapters or []) + [
+                                        {
+                                            "chapter_id": chapter_id,
+                                            "chapter_number": chapter.chapter_number,
+                                            "title": chapter.title,
+                                            "error": (
+                                                f"前置章节第{blocking[0]}章失败，"
+                                                "后续章节批量跳过"
+                                            ),
+                                            "retry_count": 0,
+                                        }
+                                    ]
+                                    task.current_retry_count = 0
+                                    await db_session.commit()
+                                logger.error(
+                                    f"🛑 第{chapter.chapter_number}章前置章节"
+                                    f"（第{blocking[0]}章）已失败，结束本批（不再逐章重试）"
+                                )
+                                cascade_stop = True
+                                break
+                            raise Exception(f"前置条件不满足: {error_msg}")
+                        analysis_ready, analysis_msg = await check_previous_analysis_ready(db_session, chapter)
+                        if not analysis_ready:
+                            # 与前置内容阻塞同构：根因章已在本批失败时不再逐章退避
+                            missing_numbers = _extract_chapter_numbers(analysis_msg)
+                            failed_numbers = {
+                                int(item.get("chapter_number"))
+                                for item in (task.failed_chapters or [])
+                                if isinstance(item.get("chapter_number"), int)
+                            }
+                            blocking = sorted(missing_numbers & failed_numbers)
+                            if blocking:
+                                async with write_lock:
+                                    task.failed_chapters = list(task.failed_chapters or []) + [
+                                        {
+                                            "chapter_id": chapter_id,
+                                            "chapter_number": chapter.chapter_number,
+                                            "title": chapter.title,
+                                            "error": (
+                                                f"前置章节第{blocking[0]}章失败，"
+                                                "后续章节批量跳过"
+                                            ),
+                                            "retry_count": 0,
+                                        }
+                                    ]
+                                    task.current_retry_count = 0
+                                    await db_session.commit()
+                                logger.error(
+                                    f"🛑 第{chapter.chapter_number}章前置章节"
+                                    f"（第{blocking[0]}章）未完成，结束本批（不再逐章重试）"
+                                )
+                                cascade_stop = True
+                                break
+                            raise Exception(analysis_msg)
+                        
+                        # 生成章节内容（复用现有流式生成逻辑的核心部分），传递model参数
+                        # 并获取生成后的摘要（如果生成函数支持返回）
+                        chapter_generation = await generate_single_chapter_for_batch(
+                            db_session=db_session,
+                            chapter=chapter,
+                            user_id=user_id,
+                            style_id=task.style_id,
+                            target_word_count=task.target_word_count,
+                            ai_service=ai_service,
+                            write_lock=write_lock,
+                            custom_model=custom_model,
+                            previous_summary_context=last_generated_summary,
+                            skill_key=skill_key,
+                            batch_id=batch_id,
+                            enable_mcp=enable_mcp,
+                            temp_narrative_perspective=narrative_perspective,
+                            content_language=content_language,
+                            anchor_override=task.anchor_settings,
+                            reasoning_effort=reasoning_effort,
+                        ) or {}
 
-                    # issue #254 P2：批量生成后的文笔一致性自检结果
-                    generated_summary = chapter_generation.get("summary")
-                    batch_style_check = chapter_generation.get("style_check") or {}
-                    if batch_style_check.get("alerts"):
-                        logger.warning(
-                            f"🎨 批量生成 - 第{chapter.chapter_number}章文笔一致性告警 "
-                            f"{len(batch_style_check['alerts'])} 项"
-                        )
-                    await db_session.refresh(task)
-                    if batch_style_check:
-                        # 必须在 refresh 之后赋值：refresh 会用 DB 值覆盖未提交的
-                        # in-memory 变更（issue #254 审核 BLOCKER）。
-                        task.style_check = batch_style_check
-                    if task.status in ('cancelled', 'failed'):
-                        logger.warning(f"批量任务已被外部标记为 {task.status}，协程退出: {batch_id}")
-                        return
-                    
-                    # 更新上一章摘要，供下一章使用
-                    if generated_summary:
-                        last_generated_summary = f"第{chapter.chapter_number}章《{chapter.title}》：{generated_summary}"
-                        logger.info(f"📝 已更新上一章摘要上下文: {last_generated_summary[:50]}...")
-                    
-                    logger.info(f"✅ 章节生成完成: 第{chapter.chapter_number}章")
+                        # issue #254 P2：批量生成后的文笔一致性自检结果
+                        generated_summary = chapter_generation.get("summary")
+                        batch_style_check = chapter_generation.get("style_check") or {}
+                        if batch_style_check.get("alerts"):
+                            logger.warning(
+                                f"🎨 批量生成 - 第{chapter.chapter_number}章文笔一致性告警 "
+                                f"{len(batch_style_check['alerts'])} 项"
+                            )
+                        await db_session.refresh(task)
+                        if batch_style_check:
+                            # 必须在 refresh 之后赋值：refresh 会用 DB 值覆盖未提交的
+                            # in-memory 变更（issue #254 审核 BLOCKER）。
+                            task.style_check = batch_style_check
+                        if task.status in ('cancelled', 'failed'):
+                            logger.warning(f"批量任务已被外部标记为 {task.status}，协程退出: {batch_id}")
+                            return
+                        
+                        # 更新上一章摘要，供下一章使用
+                        if generated_summary:
+                            last_generated_summary = f"第{chapter.chapter_number}章《{chapter.title}》：{generated_summary}"
+                            logger.info(f"📝 已更新上一章摘要上下文: {last_generated_summary[:50]}...")
+
+                        chapter_generated = True
+                        logger.info(f"✅ 章节生成完成: 第{chapter.chapter_number}章")
                     
                     # 如果启用同步分析
                     if task.enable_analysis:
@@ -4965,35 +4983,25 @@ async def execute_batch_generation_in_order(
                             chapter_id=chapter_id,
                             user_id=user_id,
                             project_id=task.project_id,
-                            task_id=analysis_task.id
+                            task_id=analysis_task.id,
+                            sync_profile=False,
                         )
 
                         if not analysis_result:
-                            error_message = "分析函数返回失败"
-                            logger.error(
-                                f"❌ 章节分析失败，记录后继续下一章: 第{chapter.chapter_number}章"
+                            analysis_error = "分析函数返回失败"
+                            try:
+                                await db_session.refresh(analysis_task)
+                                if analysis_task.error_message:
+                                    analysis_error = analysis_task.error_message
+                            except Exception:
+                                pass
+                            raise RuntimeError(
+                                analysis_error
+                                if analysis_error.startswith(("AI分析失败", "分析失败"))
+                                else f"分析失败: {analysis_error}"
                             )
 
-                            failed_info = {
-                                'chapter_id': chapter_id,
-                                'chapter_number': chapter.chapter_number,
-                                'title': chapter.title,
-                                'error': f"分析失败: {error_message}",
-                                'retry_count': 1
-                            }
-
-                            async with write_lock:
-                                # 整表赋值而不是原地 append：JSON 列没有 MutableList，
-                                # 原地修改不会被 ORM 记为脏数据（失败明细会静默丢失）。
-                                task.failed_chapters = list(task.failed_chapters or []) + [failed_info]
-                                task.current_retry_count = 0
-                                await db_session.commit()
-
-                            # 单章分析失败不再中断整批（批量任务按章独立结算），
-                            # 失败明细进 failed_chapters，最终汇总时统一报告；
-                            # 若后续章被该失败章阻塞，外层会级联快停。
-                            break
-
+                        last_synced_chapter_id = chapter_id
                         logger.info(f"✅ 章节分析成功: 第{chapter.chapter_number}章")
                     
                     # 标记成功
@@ -5008,7 +5016,7 @@ async def execute_batch_generation_in_order(
                     logger.info(f"✅ 进度: {task.completed_chapters}/{task.total_chapters}")
                     
                 except Exception as e:
-                    last_error = str(e)
+                    last_error = str(e) or type(e).__name__
                     await db_session.refresh(task)
                     if task.status in ('cancelled', 'failed'):
                         logger.warning(f"批量任务已被外部标记为 {task.status}，协程退出: {batch_id}")
@@ -5022,7 +5030,11 @@ async def execute_batch_generation_in_order(
                     
                     # 如果还有重试机会，等待一小段时间后重试
                     if retry_count <= retry_allowance:
-                        wait_time = min(2 ** retry_count, 10)  # 指数退避，最多等待10秒
+                        wait_time = (
+                            min(5 * retry_count, 20)
+                            if chapter_generated
+                            else min(2 ** retry_count, 10)
+                        )
                         logger.info(f"⏳ 等待 {wait_time} 秒后重试...")
                         await asyncio.sleep(wait_time)
                     else:
@@ -5094,6 +5106,10 @@ async def execute_batch_generation_in_order(
         await db_session.refresh(task)
         if terminal_status == 'failed':
             logger.error(f"⚠️ 批量生成结束但有失败章节: {task.error_message}")
+
+        # 整批结束后再统一触发一次角色/组织档案同步，避免批内并发挤压分析连接与配额。
+        if task.enable_analysis and last_synced_chapter_id:
+            _spawn_character_profile_sync(user_id, task.project_id, last_synced_chapter_id)
 
         logger.info(
             f"✅ 批量生成任务结束: {batch_id}, 成功生成 {task.completed_chapters} 章, "

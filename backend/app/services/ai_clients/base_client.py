@@ -393,6 +393,18 @@ class BaseAIClient(ABC):
         logger.info(f"✅ 创建 HTTP 客户端: {client_key}")
         return client
 
+    def _reset_http_client(self, failed_client: Optional[httpx.AsyncClient] = None) -> httpx.AsyncClient:
+        """在传输层异常后丢弃受损连接池条目的引用并重建客户端（不强行 aclose，避免中断同池并发请求）"""
+        if failed_client is not None and self.http_client is not failed_client:
+            return self.http_client
+        client_key = self._get_client_key()
+        old_client = failed_client or self.http_client
+        if _http_client_pool.get(client_key) is old_client:
+            _http_client_pool.pop(client_key, None)
+        self.http_client = self._get_or_create_client()
+        logger.warning(f"🔄 传输层异常，已重置 HTTP 客户端连接池条目: {client_key}")
+        return self.http_client
+
     @abstractmethod
     def _build_headers(self) -> Dict[str, str]:
         """构建请求头"""
@@ -418,6 +430,7 @@ class BaseAIClient(ABC):
 
             for attempt in range(retry_cfg.max_retries):
                 _retry_without_delay = False
+                req_client = self.http_client
                 try:
                     if attempt > 0:
                         delay = min(
@@ -429,9 +442,9 @@ class BaseAIClient(ABC):
                             await asyncio.sleep(delay)
 
                     if stream:
-                        return self.http_client.stream(method, url, headers=headers, json=payload)
+                        return req_client.stream(method, url, headers=headers, json=payload)
 
-                    response = await self.http_client.request(method, url, headers=headers, json=payload)
+                    response = await req_client.request(method, url, headers=headers, json=payload)
                     logger.debug(
                         "AI HTTP 响应: method=%s endpoint=%s status=%s elapsed=%.2fs headers=%s body_bytes=%s body_chars=%s",
                         method,
@@ -501,7 +514,8 @@ class BaseAIClient(ABC):
                         _retry_without_delay = True
                     if attempt == retry_cfg.max_retries - 1:
                         raise await _enrich_http_status_error(e) from e
-                except (httpx.ConnectError, httpx.TimeoutException):
+                except httpx.TransportError as e:
+                    self._reset_http_client(req_client)
                     if attempt == retry_cfg.max_retries - 1:
                         raise
 

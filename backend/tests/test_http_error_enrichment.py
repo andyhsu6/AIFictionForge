@@ -418,3 +418,171 @@ async def test_stream_success_path_unchanged(site, events, expected):
 
     assert chunks == expected
     assert len(calls) == 1
+
+
+@pytest.mark.anyio
+async def test_openai_client_resets_pooled_client_on_transport_error(monkeypatch):
+    """流式与非流式遇 httpx.TransportError 时应淘汰受损池客户端并支持 RemoteProtocolError 重试。"""
+    stream_calls = 0
+
+    def stream_handler(request):
+        nonlocal stream_calls
+        stream_calls += 1
+        raise httpx.RemoteProtocolError("peer closed connection")
+
+    client = OpenAIClient(
+        api_key="pool-reset-key",
+        base_url="https://pool-reset.test/v1",
+        config=_fast_config(),
+    )
+    key = client._get_client_key()
+    await client.http_client.aclose()
+    mock_stream_client = httpx.AsyncClient(transport=httpx.MockTransport(stream_handler))
+    client.http_client = mock_stream_client
+    _http_client_pool[key] = mock_stream_client
+    created_clients: list[httpx.AsyncClient] = [mock_stream_client]
+    try:
+        with pytest.raises(httpx.RemoteProtocolError):
+            await _drain(client)
+
+        assert client.http_client is not mock_stream_client
+        assert _http_client_pool.get(key) is client.http_client
+        assert stream_calls == 1
+        created_clients.append(client.http_client)
+
+        # 非流式遇到 RemoteProtocolError 应淘汰旧池客户端并重试成功
+        non_stream_calls = 0
+
+        def chat_handler(request):
+            nonlocal non_stream_calls
+            non_stream_calls += 1
+            if non_stream_calls == 1:
+                raise httpx.RemoteProtocolError("incomplete chunked read")
+            resp = httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]},
+            )
+            resp.elapsed = datetime.timedelta(0)
+            return resp
+
+        def _make_mock_chat_client() -> httpx.AsyncClient:
+            if key in _http_client_pool and not _http_client_pool[key].is_closed:
+                return _http_client_pool[key]
+            c = httpx.AsyncClient(transport=httpx.MockTransport(chat_handler))
+            _http_client_pool[key] = c
+            created_clients.append(c)
+            return c
+
+        monkeypatch.setattr(client, "_get_or_create_client", _make_mock_chat_client)
+        _http_client_pool.pop(key, None)
+        first_chat_client = _make_mock_chat_client()
+        client.http_client = first_chat_client
+
+        res = await client.chat_completion(
+            [{"role": "user", "content": "hi"}], "test-model", 0.7, 100
+        )
+        assert res["content"] == "ok"
+        assert non_stream_calls == 2
+        assert client.http_client is not first_chat_client
+        assert _http_client_pool.get(key) is client.http_client
+    finally:
+        for c in created_clients:
+            if not c.is_closed:
+                await c.aclose()
+        _http_client_pool.pop(key, None)
+
+
+@pytest.mark.anyio
+async def test_openai_stream_midstream_transport_error_resets_pool_once_and_degrades_response_format(monkeypatch):
+    """流式 aiter_lines 中途断流仅重置 1 次连接池；网关 400 拒绝 response_format 时自动去掉该字段重试。"""
+
+    class _MidStreamFail(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}\n\n'
+            raise httpx.RemoteProtocolError("peer closed mid-stream")
+
+        async def aclose(self):
+            return None
+
+    client = OpenAIClient(
+        api_key="midstream-reset-key",
+        base_url="https://midstream-reset.test/v1",
+        config=_fast_config(),
+    )
+    key = client._get_client_key()
+    await client.http_client.aclose()
+
+    reset_calls = 0
+    orig_reset = client._reset_http_client
+
+    def _spy_reset(failed_client=None):
+        nonlocal reset_calls
+        reset_calls += 1
+        return orig_reset(failed_client)
+
+    monkeypatch.setattr(client, "_reset_http_client", _spy_reset)
+
+    def midstream_handler(request):
+        return httpx.Response(
+            200,
+            stream=_MidStreamFail(),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    mid_client = httpx.AsyncClient(transport=httpx.MockTransport(midstream_handler))
+    client.http_client = mid_client
+    _http_client_pool[key] = mid_client
+    created = [mid_client]
+    try:
+        with pytest.raises(httpx.RemoteProtocolError):
+            await _drain(client)
+        assert reset_calls == 1
+        assert client.http_client is not mid_client
+        created.append(client.http_client)
+
+        # 验证 400 拒绝 response_format 时自动降级去掉 response_format 重试一次
+        import json as _json
+        payloads = []
+
+        def rf_handler(request):
+            body = _json.loads(request.content.decode("utf-8"))
+            payloads.append(body)
+            if "response_format" in body:
+                return httpx.Response(
+                    400,
+                    json={"error": {"message": "Unsupported parameter: response_format"}},
+                    request=request,
+                )
+            return httpx.Response(
+                200,
+                stream=_UnreadStream([_sse([{"choices": [{"index": 0, "delta": {"content": "{}"}}]}]) + b"data: [DONE]\n\n"]),
+                headers={"content-type": "text/event-stream"},
+                request=request,
+            )
+
+        await client.http_client.aclose()
+        rf_client = httpx.AsyncClient(transport=httpx.MockTransport(rf_handler))
+        client.http_client = rf_client
+        _http_client_pool[key] = rf_client
+        created.append(rf_client)
+
+        chunks = []
+        async for ch in client.chat_completion_stream(
+            [{"role": "user", "content": "hi"}],
+            "test-model",
+            0.3,
+            100,
+            response_format={"type": "json_object"},
+        ):
+            if ch.get("content"):
+                chunks.append(ch["content"])
+
+        assert chunks == ["{}"]
+        assert len(payloads) == 2
+        assert payloads[0]["response_format"] == {"type": "json_object"}
+        assert "response_format" not in payloads[1]
+    finally:
+        for c in created:
+            if not c.is_closed:
+                await c.aclose()
+        _http_client_pool.pop(key, None)

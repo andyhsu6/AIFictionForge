@@ -271,6 +271,7 @@ class OpenAIClient(BaseAIClient):
         reasoning_chars = 0
         finish_reason = None
         
+        stream_client = self.http_client
         try:
             async with await self._request_with_retry("POST", "/chat/completions", payload, stream=True) as response:
                 try:
@@ -323,6 +324,32 @@ class OpenAIClient(BaseAIClient):
                             tool_choice=tool_choice,
                             response_format=response_format,
                             reasoning_effort=None,
+                        ):
+                            yield retry_chunk
+                        return
+                    if (
+                        response_format
+                        and getattr(e.response, "status_code", None) == 400
+                        and "response_format" in str(enriched).lower()
+                    ):
+                        # 网关/模型不接受 response_format：去掉该字段原地重试一次。
+                        # 递归有界：重试时 response_format=None，不再进入本分支。
+                        logger.warning(
+                            "网关不接受 response_format，去掉该字段重试一次: "
+                            "model=%s, status=%s, body=%s",
+                            model,
+                            getattr(e.response, "status_code", None),
+                            str(enriched)[:200],
+                        )
+                        async for retry_chunk in self.chat_completion_stream(
+                            messages=messages,
+                            model=model,
+                            temperature=temperature,
+                            max_tokens=max_tokens,
+                            tools=tools,
+                            tool_choice=tool_choice,
+                            response_format=None,
+                            reasoning_effort=reasoning_effort,
                         ):
                             yield retry_chunk
                         return
@@ -475,11 +502,13 @@ class OpenAIClient(BaseAIClient):
                     logger.debug("流式响应生成器被关闭(GeneratorExit)")
                     raise
                 except Exception as iter_error:
-                    logger.error(f"流式响应迭代出错: {str(iter_error)}")
+                    logger.error(f"流式响应迭代出错: {str(iter_error) or repr(iter_error)}")
                     raise
         except GeneratorExit:
             # 重新抛出GeneratorExit，让调用方处理
             raise
         except Exception as e:
-            logger.error(f"流式请求出错: {str(e)}")
+            if isinstance(e, httpx.TransportError):
+                self._reset_http_client(stream_client)
+            logger.error(f"流式请求出错: {str(e) or repr(e)}")
             raise
