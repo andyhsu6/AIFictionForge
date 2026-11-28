@@ -5434,14 +5434,19 @@ async def generate_single_chapter_for_batch(
         generate_kwargs["model"] = custom_model
         logger.info(f"  批量生成使用自定义模型: {custom_model}")
     
+    _batch_status_session_factory = (
+        ChapterCheckpointer._make_factory(db_session) if batch_id else None
+    )
+
     async def _is_batch_cancelled() -> bool:
-        """流式过程中快速止损：用户取消，或任务已被外部回收为 failed。"""
-        if not batch_id:
+        """流式过程中快速止损：用独立短会话读最新状态，避免触发外层 session autoflush 或读到旧快照。"""
+        if not batch_id or _batch_status_session_factory is None:
             return False
-        result = await db_session.execute(
-            select(BatchGenerationTask.status).where(BatchGenerationTask.id == batch_id)
-        )
-        return result.scalar_one_or_none() in ('cancelled', 'failed')
+        async with _batch_status_session_factory() as status_session:
+            result = await status_session.execute(
+                select(BatchGenerationTask.status).where(BatchGenerationTask.id == batch_id)
+            )
+            return result.scalar_one_or_none() in ('cancelled', 'failed')
 
     # 批量生成中的流式生成（非SSE，不需要修改进度显示）
     chunk_count = 0

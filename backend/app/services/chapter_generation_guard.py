@@ -24,8 +24,10 @@ import logging
 import time
 from typing import Any, Optional
 
-from sqlalchemy import update
+from sqlalchemy import inspect as sa_inspect, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstanceState
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.chapter import Chapter
 
@@ -41,6 +43,9 @@ MIN_RESUMABLE_CHARS = 300
 CHECKPOINT_MIN_CHARS = 1200
 CHECKPOINT_MIN_SECONDS = 5.0
 CHECKPOINT_MIN_CHARS_ON_TIME = 200
+# 写入失败（如瞬时 database is locked）后的冷却退避，避免每个流式 chunk 都撞满锁超时
+CHECKPOINT_FAILURE_COOLDOWN_SECONDS = 30.0
+CHECKPOINT_FAILURE_MAX_COOLDOWN_SECONDS = 120.0
 # 接续/补写时带上文末尾多少字，避免模型接错语气
 CONTINUATION_TAIL_CHARS = 1200
 
@@ -189,6 +194,7 @@ class ChapterCheckpointer:
         *,
         min_chars: int = CHECKPOINT_MIN_CHARS,
         min_seconds: float = CHECKPOINT_MIN_SECONDS,
+        failure_cooldown: float = CHECKPOINT_FAILURE_COOLDOWN_SECONDS,
         clock=time.monotonic,
     ) -> None:
         self.db = db
@@ -197,9 +203,12 @@ class ChapterCheckpointer:
         self.chapter_id = getattr(chapter, "id", None)
         self.min_chars = min_chars
         self.min_seconds = min_seconds
+        self.failure_cooldown = max(0.0, float(failure_cooldown))
         self._clock = clock
         self._last_chars = 0
         self._last_at = clock()
+        self._consecutive_failures = 0
+        self._cooldown_until = 0.0
         self.writes = 0
         # 已有成稿（completed）的章节不能被断点覆盖：重生成失败时用户要能拿回原文
         self.enabled = bool(self.chapter_id) and getattr(chapter, "status", None) != "completed"
@@ -224,6 +233,26 @@ class ChapterCheckpointer:
             and (self._clock() - self._last_at) >= self.min_seconds
         )
 
+    def _sync_chapter_snapshot(self, text: str) -> None:
+        """同步内存中 chapter 的展示字段，同时绝不把外部 session 的 ORM 对象标脏。
+
+        若直接 ``self.chapter.content = text``，调用方 session 在后续执行任意
+        ``SELECT`` 时都会因 ``autoflush=True`` 刷出一条未提交的 ``UPDATE chapters``，
+        并在流式生成期间长期占住 SQLite 写锁，与独立断点会话互相锁死。
+        """
+        if self.chapter is None:
+            return
+        try:
+            state = sa_inspect(self.chapter, raiseerr=False)
+            if isinstance(state, InstanceState):
+                set_committed_value(self.chapter, "content", text)
+                set_committed_value(self.chapter, "status", "writing")
+                return
+            self.chapter.content = text
+            self.chapter.status = "writing"
+        except Exception:  # pragma: no cover - 对象已分离或只读替身时忽略
+            pass
+
     async def _write(self, text: str) -> None:
         async with self._session_factory() as session:
             await session.execute(
@@ -234,29 +263,38 @@ class ChapterCheckpointer:
             await session.commit()
 
     async def maybe_checkpoint(self, content: str, *, force: bool = False) -> bool:
-        """到点就落一次草稿；任何失败只记日志，绝不打断生成。"""
+        """到点就落一次草稿；任何失败只记日志并退避，绝不打断生成。"""
         text = content or ""
         if not text or not self.enabled or self._session_factory is None:
             return False
-        if not force and not self._due(len(text)):
+        now = self._clock()
+        if not force and (now < self._cooldown_until or not self._due(len(text))):
             return False
         try:
             await self._write(text)
         except Exception as exc:  # noqa: BLE001 - 断点保存失败必须降级为"不保存"
+            self._consecutive_failures += 1
+            if self.failure_cooldown <= 0:
+                delay = 0.0
+            else:
+                exponent = min(self._consecutive_failures - 1, 16)
+                delay = min(
+                    self.failure_cooldown * (2 ** exponent),
+                    CHECKPOINT_FAILURE_MAX_COOLDOWN_SECONDS,
+                )
+            self._cooldown_until = self._clock() + delay
             logger.warning(
-                "断点保存失败（已继续生成，不影响正文）: chapter=%s, chars=%s, %s: %s",
+                "断点保存失败（已继续生成，不影响正文，%.0fs 后重试）: chapter=%s, chars=%s, %s: %s",
+                delay,
                 self.chapter_id,
                 len(text),
                 type(exc).__name__,
                 exc,
             )
             return False
-        # 同步内存对象上的展示字段，但**不 commit 调用方 session**
-        try:
-            self.chapter.content = text
-            self.chapter.status = "writing"
-        except Exception:  # pragma: no cover - 对象已分离时忽略
-            pass
+        self._consecutive_failures = 0
+        self._cooldown_until = 0.0
+        self._sync_chapter_snapshot(text)
         self._last_chars = len(text)
         self._last_at = self._clock()
         self.writes += 1
