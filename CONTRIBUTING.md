@@ -120,6 +120,9 @@ The repository is public and user-imported books may be copyrighted. **Never pos
 - Link the related issue with a closing keyword in the PR body (`closes #N`) so it auto-closes on merge; describe how you tested the change.
 - Make sure no secrets, `.env` contents, or user/source text data appear in the diff.
 - Update the docs/CHANGELOG when the change affects users.
+- Do **not** bump `frontend/package.json`'s `version` or add a released `## [x.y.z]` section —
+  versions are cut by the release flow only (`docs/releasing.md`). User-visible changes go in
+  the `## [Unreleased]` area or the PR description instead.
 
 ## Reporting security issues
 
