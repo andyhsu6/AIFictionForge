@@ -58,6 +58,17 @@ mask_proxy_url() {
   printf '%s%s' "$scheme" "$rest"
 }
 
+# NO_PROXY/no_proxy 含 "*"（可与其他条目并列）时 httpx 忽略全部代理
+proxy_env_bypass_all() {
+  local v
+  for v in "${NO_PROXY:-}" "${no_proxy:-}"; do
+    case ",$v," in
+      *",*,"*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
 # HTTPS → HTTP → ALL 取第一个非空（含小写变体）；无配置时输出空串
 first_proxy_env() {
   local name v
@@ -79,6 +90,11 @@ print_proxy_mode() {
   local raw
   if is_disabled_word "${AI_HTTP_TRUST_ENV:-}"; then
     info "后端代理模式: 已通过 AI_HTTP_TRUST_ENV 禁用环境代理（直连）"
+    return 0
+  fi
+  # NO_PROXY 含 "*" 时 httpx 会忽略全部代理，与 /health 的 direct 口径保持一致
+  if proxy_env_bypass_all; then
+    info "后端代理模式: 已通过 NO_PROXY 忽略全部代理（直连）"
     return 0
   fi
   raw="$(first_proxy_env)"
@@ -332,7 +348,7 @@ wait_backend_ready() {
       return 1
     fi
     if [ -n "$(port_owner_pid "$BACKEND_PORT")" ]; then
-      body="$(curl -s -m 2 "http://localhost:$BACKEND_PORT/health" 2>/dev/null || true)"
+      body="$(curl -s --noproxy '*' -m 2 "http://localhost:$BACKEND_PORT/health" 2>/dev/null || true)"
       br="$(printf '%s' "$body" | sed -n 's/.*"branch":"\([^"]*\)".*/\1/p' || true)"
       if [ -n "$br" ] && [ "$br" = "$expected" ]; then return 0; fi
     fi
@@ -348,7 +364,7 @@ wait_frontend_ready() {
       return 1
     fi
     if [ -n "$(port_owner_pid "$FRONTEND_PORT")" ]; then
-      code="$(curl -s -o /dev/null -w '%{http_code}' -m 2 "http://localhost:$FRONTEND_PORT/" 2>/dev/null || echo 000)"
+      code="$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' -m 2 "http://localhost:$FRONTEND_PORT/" 2>/dev/null || echo 000)"
       [ "$code" = "200" ] && return 0
     fi
     sleep 0.5
@@ -371,7 +387,7 @@ status_backend() {
   if is_service_running "$BACKEND_PORT"; then
     local pid health mark
     pid="$(port_owner_pid "$BACKEND_PORT")"
-    health=$(curl -s -m 3 http://localhost:$BACKEND_PORT/health 2>/dev/null || echo "无响应")
+    health=$(curl -s --noproxy '*' -m 3 http://localhost:$BACKEND_PORT/health 2>/dev/null || echo "无响应")
     if is_self_owned "$BACKEND_PORT"; then mark="${GREEN}[本 checkout]${NC}"; else mark="${RED}[其他 checkout！]${NC}"; fi
     ok "后端: 运行中 (PID $pid, 端口 $BACKEND_PORT) $mark 代码: $(identity_of "$BACKEND_PORT")"
     info "     /health: $health"
@@ -383,7 +399,7 @@ status_frontend() {
   if is_service_running "$FRONTEND_PORT"; then
     local pid code mark
     pid="$(port_owner_pid "$FRONTEND_PORT")"
-    code=$(curl -s -o /dev/null -w "%{http_code}" -m 3 http://localhost:$FRONTEND_PORT/ 2>/dev/null || echo "无响应")
+    code=$(curl -s --noproxy '*' -o /dev/null -w "%{http_code}" -m 3 http://localhost:$FRONTEND_PORT/ 2>/dev/null || echo "无响应")
     if is_self_owned "$FRONTEND_PORT"; then mark="${GREEN}[本 checkout]${NC}"; else mark="${RED}[其他 checkout！]${NC}"; fi
     ok "前端: 运行中 (PID $pid, 端口 $FRONTEND_PORT) $mark 代码: $(identity_of "$FRONTEND_PORT")"
     info "     HTTP $code"
@@ -408,7 +424,7 @@ verify_services() {
   done
   if [ "$ok_all" = "1" ]; then
     local health_branch
-    health_branch=$(curl -s -m 3 http://localhost:$BACKEND_PORT/health 2>/dev/null | sed -n 's/.*"branch":"\([^"]*\)".*/\1/p' || echo "?")
+    health_branch=$(curl -s --noproxy '*' -m 3 http://localhost:$BACKEND_PORT/health 2>/dev/null | sed -n 's/.*"branch":"\([^"]*\)".*/\1/p' || echo "?")
     if [ "$health_branch" = "$expected_branch" ]; then
       ok "后端 /health 分支核对一致: $health_branch"
     else
@@ -443,12 +459,12 @@ verify_restart_port() {
   fi
   if [ "$port" = "$BACKEND_PORT" ]; then
     local hb exp; exp="$(branch_of "$PROJECT_ROOT")"
-    hb="$(curl -s -m 3 "http://localhost:$port/health" 2>/dev/null | sed -n 's/.*"branch":"\([^"]*\)".*/\1/p' || true)"
+    hb="$(curl -s --noproxy '*' -m 3 "http://localhost:$port/health" 2>/dev/null | sed -n 's/.*"branch":"\([^"]*\)".*/\1/p' || true)"
     if [ "$hb" != "$exp" ]; then
       actionable_fail "$name restart 自检失败：/health 分支 ($hb) 与本 checkout ($exp) 不一致" "$port" "$svc"; return 1
     fi
   else
-    local code; code="$(curl -s -o /dev/null -w '%{http_code}' -m 3 "http://localhost:$port/" 2>/dev/null || echo 000)"
+    local code; code="$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' -m 3 "http://localhost:$port/" 2>/dev/null || echo 000)"
     if [ "$code" != "200" ]; then
       actionable_fail "$name restart 自检失败：端口 $port HTTP $code" "$port" "$svc"; return 1
     fi

@@ -260,6 +260,40 @@ async def test_max_concurrent_requests_limits_streams():
     assert transport.peak == 2
 
 
+@pytest.mark.anyio
+async def test_cancelling_stream_releases_slot_immediately():
+    """消费方读 1 个 chunk 后 aclose：槽位必须立即释放，下一次请求不得排队死等。"""
+    calls = []
+
+    def handler(request):
+        calls.append(request.url)
+        return _ok_stream(
+            [{"choices": [{"index": 0, "delta": {"content": "正文"}}]}]
+        )
+
+    client, pooled, mock = _make_client(
+        handler, "https://stream-cancel-release.test/v1", _config(max_concurrent=1)
+    )
+    stream = client.chat_completion_stream(
+        messages=[{"role": "user", "content": "hi"}],
+        model="resilience-model",
+        temperature=0.7,
+        max_tokens=1000,
+    )
+    try:
+        first = await asyncio.wait_for(stream.__anext__(), timeout=1.0)
+        assert first == {"content": "正文"}
+        await stream.aclose()
+
+        # 若槽位未释放，这里会卡到 timeout；abort 后应为毫秒级完成。
+        await asyncio.wait_for(_drain(client), timeout=1.0)
+    finally:
+        await mock.aclose()
+        await pooled.aclose()
+
+    assert len(calls) == 2
+
+
 # ---------------------------------------------------------------------------
 # 4. 5 条 HTTPStatusError 降级分支（max_concurrent_requests=1 不重入死锁）
 # ---------------------------------------------------------------------------
@@ -460,6 +494,52 @@ async def test_learned_output_ceiling_retry_does_not_deadlock():
         resolve_output_ceiling("https://degrade-learned.test/v1", "resilience-model")
         == 90000
     )
+
+
+@pytest.mark.anyio
+async def test_aborting_during_fallback_retry_does_not_pollute_memo():
+    """保守降级重试尚未跑完就被调用方 aclose：不得写入 64000 缓存。"""
+    bodies = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        bodies.append(body["max_tokens"])
+        if body["max_tokens"] > 64000:
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": (
+                            "The value of 'max_tokens' is above this model's limit. "
+                            "Lower it and retry."
+                        )
+                    }
+                },
+            )
+        return _ok_stream(
+            [{"choices": [{"index": 0, "delta": {"content": "正文"}}]}]
+        )
+
+    base_url = "https://degrade-max-tokens-abort.test/v1"
+    client, pooled, mock = _make_client(
+        handler, base_url, _config(max_concurrent=1)
+    )
+    stream = client.chat_completion_stream(
+        messages=[{"role": "user", "content": "hi"}],
+        model="resilience-model",
+        temperature=0.7,
+        max_tokens=100000,
+    )
+    try:
+        first = await asyncio.wait_for(stream.__anext__(), timeout=1.0)
+        assert first == {"content": "正文"}
+        await stream.aclose()
+    finally:
+        await mock.aclose()
+        await pooled.aclose()
+
+    assert bodies == [100000, 64000]
+    assert resolve_output_ceiling(base_url, "resilience-model") is None
 
 
 # ---------------------------------------------------------------------------
@@ -745,6 +825,10 @@ def test_get_http_proxy_mode_respects_trust_env_and_no_proxy(monkeypatch):
     assert get_http_proxy_mode() == "env_proxy"
 
     monkeypatch.setenv("NO_PROXY", "*")
+    assert get_http_proxy_mode() == "direct"
+
+    # httpx 把 "*,localhost" 这种并列条目也视为全部直连
+    monkeypatch.setenv("NO_PROXY", "localhost,*")
     assert get_http_proxy_mode() == "direct"
 
     monkeypatch.delenv("NO_PROXY", raising=False)

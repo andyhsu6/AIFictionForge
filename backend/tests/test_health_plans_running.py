@@ -63,3 +63,29 @@ async def test_health_never_fails_because_of_the_count(monkeypatch):
 
     assert payload["status"] == "ok"
     assert payload["plans_running"] is None
+
+
+@pytest.mark.anyio
+async def test_health_counts_run_in_parallel(monkeypatch):
+    """两段计数并行：串行各自 1s 会叠加到 2s，吃满 curl -m 2 的预算。"""
+    import asyncio
+    import time
+
+    async def slow_plans(engine=None):
+        await asyncio.sleep(0.6)
+        return 0
+
+    async def slow_tasks(engine=None):
+        await asyncio.sleep(0.6)
+        return {"analysis": 0, "batch": 0, "background": 0}
+
+    monkeypatch.setattr("app.main._count_running_plans", slow_plans)
+    monkeypatch.setattr("app.main.count_active_tasks", slow_tasks)
+
+    started = time.perf_counter()
+    payload = await health_check()
+    elapsed = time.perf_counter() - started
+
+    assert payload["plans_running"] == 0
+    assert payload["active_tasks"] == {"analysis": 0, "batch": 0, "background": 0}
+    assert elapsed < 1.1, f"/health 计数疑似串行执行: elapsed={elapsed:.2f}s"

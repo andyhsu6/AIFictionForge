@@ -317,21 +317,19 @@ def _health_engine():
 @app.get("/health")
 async def health_check():
     """健康检查"""
-    # 计数都必须有界：本端点被 aistoryforge.sh 以 curl -m 2 轮询，慢库不能拖住就绪判断
-    try:
-        plans_running = await asyncio.wait_for(
-            _count_running_plans(engine=_health_engine()), timeout=1.0
-        )
-    except Exception as e:  # 计数失败绝不能把健康检查带崩（aistoryforge.sh 依赖本端点）
-        logger.warning(f"/health 统计运行中计划失败（忽略）: {e}")
-        plans_running = None
-    try:
-        active_tasks = await asyncio.wait_for(
-            count_active_tasks(engine=_health_engine()), timeout=1.0
-        )
-    except Exception as e:  # noqa: BLE001 —— 超时/查询失败一律降级为 None
-        logger.warning(f"/health 统计活跃任务失败（忽略）: {e}")
-        active_tasks = None
+    # 计数都必须有界：本端点被 aistoryforge.sh 以 curl -m 2 轮询，慢库不能拖住就绪判断。
+    # 两段计数并行执行：串行各自等 1s 会叠加成 2s，正好吃满 curl 的超时预算。
+    async def _bounded_count(label: str, coro):
+        try:
+            return await asyncio.wait_for(coro, timeout=1.0)
+        except Exception as e:  # noqa: BLE001 —— 超时/查询失败一律降级为 None
+            logger.warning(f"/health 统计{label}失败（忽略）: {e}")
+            return None
+
+    plans_running, active_tasks = await asyncio.gather(
+        _bounded_count("运行中计划", _count_running_plans(engine=_health_engine())),
+        _bounded_count("活跃任务", count_active_tasks(engine=_health_engine())),
+    )
     http_proxy_mode = get_http_proxy_mode()
     return {
         "status": "ok",

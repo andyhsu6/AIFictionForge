@@ -72,8 +72,9 @@ def get_http_proxy_mode() -> str:
         if not trust_env:
             return "direct"
         proxies = getproxies() or {}
-        # NO_PROXY=* 表示"全部直连"，否则 getproxies() 仍会回填 env 代理，造成假阳性
-        if str(proxies.get("no", "") or "").strip() == "*":
+        # NO_PROXY 含 "*"（可与其他条目并列）时 httpx 会忽略全部代理，此时不能报假阳性
+        no_proxy_entries = str(proxies.get("no", "") or "").split(",")
+        if any(entry.strip() == "*" for entry in no_proxy_entries):
             return "direct"
         for scheme in ("http", "https", "all"):
             if str(proxies.get(scheme, "") or "").strip():
