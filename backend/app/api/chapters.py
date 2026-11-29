@@ -10,7 +10,11 @@ import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from datetime import datetime, timedelta
 from asyncio import Queue, Lock
+from contextlib import suppress
 from math import ceil
+
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.database import get_db, get_engine
 from app.api.common import verify_project_access
@@ -117,6 +121,9 @@ logger = get_logger(__name__)
 
 analysis_background_tasks: set[asyncio.Task] = set()
 batch_background_tasks: set[asyncio.Task] = set()
+# issue #327：batch_id -> 存活协程。陈旧回收判死前先查这里，避免把仍在本进程运行的
+# worker 误标为「服务重启」（锁表时心跳写不进去，但协程并没有消失）。
+batch_background_tasks_by_id: Dict[str, asyncio.Task] = {}
 
 ANALYSIS_TASK_TIMEOUT_SECONDS = 600
 ANALYSIS_TASK_STALE_SECONDS = 720
@@ -130,6 +137,10 @@ BATCH_HEARTBEAT_INTERVAL_SECONDS = 60
 # 心跳 ticker 连续失败上限：瞬时 DB 抖动（database is locked）不应让 ticker 永久退出，
 # 连续失败达到该次数才放弃（放弃后由陈旧回收兜底）。
 BATCH_HEARTBEAT_MAX_FAILURES = 3
+
+# 成稿落库（issue #327）：遇写锁冲突重试整个写单元的尝试次数。重试全部失败时先把正文
+# 写进断点草稿再抛错，确保「生成完了却白丢」不再发生。
+BATCH_SAVE_ATTEMPTS = 3
 
 # 章内 AI 续写（continue 模式）分段/能力参数（W5 冻结契约；字数即 len(str)）
 SINGLE_REQUEST_MAX_CHARS = 12000
@@ -273,6 +284,8 @@ def _on_batch_generation_task_done(
 ) -> None:
     """后台批量协程结束回调：取走异常并兜底标记失败。"""
     batch_background_tasks.discard(task)
+    if batch_background_tasks_by_id.get(batch_id) is task:
+        batch_background_tasks_by_id.pop(batch_id, None)
     if task.cancelled():
         return
     exc = task.exception()  # 必须取走，否则 Task exception was never retrieved
@@ -384,6 +397,7 @@ def _spawn_batch_generation(
 
     task = asyncio.create_task(_run_with_heartbeat())
     batch_background_tasks.add(task)
+    batch_background_tasks_by_id[batch_id] = task
     task.add_done_callback(
         lambda finished: _on_batch_generation_task_done(
             finished, batch_id=batch_id, user_id=user_id
@@ -2933,7 +2947,6 @@ async def generate_chapter_content_stream(
                     user_id=current_user_id,
                     project_id=project.id,
                     task_id=task_id,
-                    ai_service=user_ai_service
                 )
                 
                 yield await tracker.saving("章节保存完成", 0.8)
@@ -3185,11 +3198,16 @@ async def _recover_stale_batch_tasks(
 
     worker 被重启（如 uvicorn --reload 重载）后，正在执行的批量协程不会留下
     任何终态；读取接口据此把「假 running」恢复为 failed，避免任务永久卡住。
+
+    issue #327：判死前先查进程内注册表 `batch_background_tasks_by_id`。SQLite 写锁被
+    长时间占用时心跳根本写不进库，但协程仍在本进程运行——这类任务只补刷心跳，绝不
+    误标「服务重启」。worker 真消失时注册表为空，行为与原先一致。
     """
     minutes = BATCH_STALE_MINUTES if stale_minutes is None else stale_minutes
     now = datetime.now()
     cutoff = now - timedelta(minutes=minutes)
     recovered_ids: set[str] = set()
+    live_task_ids: list[str] = []
 
     for task in tasks:
         if task.status != "running":
@@ -3198,6 +3216,22 @@ async def _recover_stale_batch_tasks(
         # 进入 running 时必然写 started_at。
         reference_time = task.heartbeat_at or task.started_at
         if not reference_time or reference_time >= cutoff:
+            continue
+
+        live = batch_background_tasks_by_id.get(task.id)
+        if live is not None and not live.done():
+            live_task_ids.append(task.id)
+            stale_for = (now - reference_time).total_seconds() / 60
+            if stale_for >= minutes * 2:
+                logger.error(
+                    "❌ 批量任务 worker 仍存活但心跳已陈旧 %.0f 分钟（疑似持锁或卡死）: %s",
+                    stale_for,
+                    task.id,
+                )
+            else:
+                logger.warning(
+                    "⚠️ 批量任务心跳陈旧但 worker 仍存活，跳过陈旧回收: %s", task.id
+                )
             continue
 
         result = await db.execute(
@@ -3217,6 +3251,28 @@ async def _recover_stale_batch_tasks(
         )
         if result.rowcount:
             recovered_ids.add(task.id)
+
+    # 存活 worker 的补刷：单独提交，且失败不得影响后续判定（锁表时可能写不进去）。
+    if live_task_ids:
+        try:
+            await db.execute(
+                update(BatchGenerationTask)
+                .where(
+                    BatchGenerationTask.id.in_(live_task_ids),
+                    BatchGenerationTask.status == "running",
+                )
+                .values(heartbeat_at=now)
+                .execution_options(synchronize_session=False)
+            )
+            await db.commit()
+            for task in tasks:
+                if task.id in live_task_ids:
+                    # 已用 UPDATE 落库；这里只同步内存快照，避免把请求会话的 ORM 对象
+                    # 标脏（万一后续 commit 会带出一次计划外 UPDATE）。
+                    set_committed_value(task, "heartbeat_at", now)
+        except Exception as exc:  # noqa: BLE001 - 补刷失败只降级为日志
+            await db.rollback()
+            logger.warning(f"⚠️ 补刷存活批量任务心跳失败: {exc}")
 
     if recovered_ids:
         await db.commit()
@@ -4475,7 +4531,6 @@ async def batch_generate_chapters_in_order(
     batch_request: BatchGenerateRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user_ai_service: AIService = Depends(get_user_ai_service)
 ):
     """
     从指定章节开始，按顺序批量生成指定数量的章节
@@ -4577,7 +4632,6 @@ async def batch_generate_chapters_in_order(
         execute_batch_generation_in_order(
             batch_id=batch_id,
             user_id=user_id,
-            ai_service=user_ai_service,
             custom_model=batch_request.model,
             skill_key=batch_request.skill_key,
             enable_mcp=batch_request.enable_mcp,
@@ -4799,7 +4853,7 @@ async def _update_batch_status_if_running(
 async def execute_batch_generation_in_order(
     batch_id: str,
     user_id: str,
-    ai_service: AIService,
+    ai_service: Optional[AIService] = None,
     custom_model: Optional[str] = None,
     skill_key: Optional[str] = None,
     enable_mcp: bool = True,
@@ -4816,16 +4870,17 @@ async def execute_batch_generation_in_order(
     - 可选同步分析
     """
     db_session = None
+    ai_session = None
     task = None
     write_lock = await get_db_write_lock(user_id)
-    
+
     try:
         logger.info(f"📦 开始执行顺序批量生成任务: {batch_id}")
-        
+
         # 创建独立数据库会话
         from app.database import get_engine
         from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
-        
+
         engine = await get_engine(user_id)
         AsyncSessionLocal = async_sessionmaker(
             engine,
@@ -4833,6 +4888,23 @@ async def execute_batch_generation_in_order(
             expire_on_commit=False
         )
         db_session = AsyncSessionLocal()
+
+        # issue #327：AI 服务必须绑定后台自有会话，绝不复用 HTTP 请求级 session。
+        # 请求会话在响应返回后已被 get_db 关闭，后台继续使用会从 NullPool 静默新开连接
+        # 且无人关闭（GC 报 non-checked-in connection）。
+        if ai_service is None:
+            ai_session_factory = async_sessionmaker(
+                engine,
+                class_=AsyncSession,
+                expire_on_commit=False,
+                autoflush=False,
+            )
+            ai_session = ai_session_factory()
+            from app.api.settings import get_user_ai_service_from_db_by_usage
+
+            ai_service = await get_user_ai_service_from_db_by_usage(
+                user_id=user_id, db=ai_session, usage="default"
+            )
         
         # 获取任务
         task_result = await db_session.execute(
@@ -5091,11 +5163,41 @@ async def execute_batch_generation_in_order(
                     
                 except Exception as e:
                     last_error = str(e) or type(e).__name__
-                    await db_session.refresh(task)
+                    # issue #327：commit/flush 失败后会话进入 pending-rollback，且已加载的
+                    # ORM 实例被 expire——必须先回滚再按 id 重取；任何实例属性访问都不得
+                    # 发生在回滚之前，否则二次抛 PendingRollbackError 直接打死整批。
+                    try:
+                        await db_session.rollback()
+                    except Exception as rollback_error:
+                        logger.error(
+                            f"❌ 批量任务会话回滚失败: {batch_id}: {rollback_error}"
+                        )
+                    try:
+                        refreshed_task = await db_session.get(
+                            BatchGenerationTask, batch_id
+                        )
+                        refreshed_chapter = (
+                            await db_session.get(Chapter, chapter_id)
+                            if chapter_id
+                            else None
+                        )
+                    except Exception as refresh_error:
+                        refreshed_task, refreshed_chapter = None, None
+                        logger.error(
+                            f"❌ 批量任务会话已不可用，交由外层兜底落真实原因: "
+                            f"{batch_id}: {refresh_error}"
+                        )
+                    if refreshed_task is None:
+                        raise
+                    task = refreshed_task
+                    chapter = refreshed_chapter
                     if task.status in ('cancelled', 'failed'):
                         logger.warning(f"批量任务已被外部标记为 {task.status}，协程退出: {batch_id}")
                         return
-                    error_msg = f"第{chapter.chapter_number if chapter else '?'}章出错: {last_error}"
+                    chapter_number = chapter.chapter_number if chapter else -1
+                    chapter_title = chapter.title if chapter else "未知"
+                    chapter_label = chapter_number if chapter_number != -1 else '?'
+                    error_msg = f"第{chapter_label}章出错: {last_error}"
                     logger.error(f"❌ {error_msg}")
                     
                     retry_count += 1
@@ -5113,12 +5215,12 @@ async def execute_batch_generation_in_order(
                         await asyncio.sleep(wait_time)
                     else:
                         # 达到该异常类型的重试上限，记录失败信息
-                        logger.error(f"❌ 章节生成失败，已达重试上限({retry_allowance}): 第{chapter.chapter_number if chapter else '?'}章")
+                        logger.error(f"❌ 章节生成失败，已达重试上限({retry_allowance}): 第{chapter_label}章")
                         
                         failed_info = {
                             'chapter_id': chapter_id,
-                            'chapter_number': chapter.chapter_number if chapter else -1,
-                            'title': chapter.title if chapter else '未知',
+                            'chapter_number': chapter_number,
+                            'title': chapter_title,
                             'error': last_error,
                             'retry_count': retry_count - 1
                         }
@@ -5131,7 +5233,7 @@ async def execute_batch_generation_in_order(
 
                         # 单章失败只记账，不中断整批：后续章节继续生成，最终汇总统一报告。
                         logger.error(
-                            f"🛑 第{chapter.chapter_number if chapter else '?'}章失败，"
+                            f"🛑 第{chapter_label}章失败，"
                             f"记录后继续下一章（原因: {last_error}）"
                         )
                         # 必须显式退出「单章重试 while」：否则控制流回到
@@ -5192,25 +5294,125 @@ async def execute_batch_generation_in_order(
         
     except Exception as e:
         logger.error(f"❌ 批量生成任务异常: {str(e)}", exc_info=True)
-        if db_session and task:
+        # issue #327：本会话可能停在 pending-rollback（commit 或 autoflush 失败）。复用它
+        # 写终态只会再抛 PendingRollbackError 并被吞掉，真实原因永不落库、兜底回调也因
+        # 协程「正常返回」而失效。先回滚，再用独立短会话条件落 failed。
+        if db_session is not None:
             try:
-                async with write_lock:
-                    updated = await _update_batch_status_if_running(
-                        db_session,
-                        batch_id,
-                        status='failed',
-                        error_message=str(e)[:500],
-                        clear_current=True,
-                    )
-                    if not updated:
-                        logger.warning(
-                            f"⚠️ 批量任务终态已被其他路径写入，跳过异常态覆盖: {batch_id}"
-                        )
-            except Exception as commit_error:
-                logger.error(f"❌ 更新任务失败状态失败: {str(commit_error)}")
+                await db_session.rollback()
+            except Exception as rollback_error:
+                logger.error(
+                    f"❌ 批量任务会话回滚失败: {batch_id}: {rollback_error}"
+                )
+        await _mark_batch_failed_after_crash(batch_id, user_id, e)
     finally:
+        # issue #327：AI 服务的后台会话必须显式关闭，NullPool 下漏关就是连接泄漏。
+        if ai_session is not None:
+            with suppress(Exception):
+                await ai_session.close()
         if db_session:
             await db_session.close()
+
+
+async def _write_batch_chapter_once(
+    db_session: AsyncSession,
+    *,
+    chapter_id: str,
+    project_id: str,
+    content: str,
+    history_prompt: str,
+) -> int:
+    """单次写单元：按 id 重取 → 覆盖成稿 → 计数/历史 → commit，返回字数。"""
+    chapter = await db_session.get(Chapter, chapter_id)
+    if chapter is None:
+        raise RuntimeError(f"章节不存在: {chapter_id}")
+    project = await db_session.get(Project, project_id)
+    if project is None:
+        raise RuntimeError(f"项目不存在: {project_id}")
+
+    old_word_count = chapter.word_count or 0
+    new_word_count = len(content)
+    chapter.content = content
+    chapter.word_count = new_word_count
+    chapter.status = "completed"
+    chapter.summary = _build_lightweight_chapter_summary(content)
+    project.current_words = (project.current_words or 0) - old_word_count + new_word_count
+    db_session.add(
+        GenerationHistory(
+            project_id=project_id,
+            chapter_id=chapter_id,
+            prompt=history_prompt,
+            generated_content=content[:500],
+            model="default",
+        )
+    )
+    await db_session.commit()
+    return new_word_count
+
+
+async def _preserve_generated_content(
+    db_session: AsyncSession, chapter_id: str, content: str
+) -> None:
+    """落库彻底失败时把正文写进断点草稿（独立短会话），正文绝不白丢。"""
+    try:
+        chapter = await db_session.get(Chapter, chapter_id)
+        if chapter is None:
+            return
+        checkpointer = ChapterCheckpointer(db_session, chapter)
+        if not checkpointer.enabled:
+            return
+        await checkpointer.maybe_checkpoint(content, force=True)
+        logger.warning(
+            f"💾 成稿落库失败，已将正文写入断点草稿: chapter={chapter_id}, chars={len(content)}"
+        )
+    except Exception as exc:  # noqa: BLE001 - 保底动作失败只记日志，不得掩盖原始错误
+        logger.error(f"❌ 保存已生成正文失败: chapter={chapter_id}: {exc}")
+
+
+async def _save_batch_chapter_content(
+    db_session: AsyncSession,
+    *,
+    write_lock: Lock,
+    chapter_id: str,
+    project_id: str,
+    content: str,
+    history_prompt: str,
+) -> int:
+    """把成稿写回章节行：遇 `database is locked` 重试**整个写单元**（issue #327）。
+
+    直接重试 `commit()` 没有意义——失败后会话停在 pending-rollback，必须 rollback 再
+    按 id 重取并重新赋值。重试全部失败时先把正文写进断点草稿，再抛错让上层记失败，
+    保证「生成完了却白丢」不再发生。
+    """
+    last_error: Optional[BaseException] = None
+    for attempt in range(1, BATCH_SAVE_ATTEMPTS + 1):
+        async with write_lock:
+            try:
+                return await _write_batch_chapter_once(
+                    db_session,
+                    chapter_id=chapter_id,
+                    project_id=project_id,
+                    content=content,
+                    history_prompt=history_prompt,
+                )
+            except OperationalError as exc:
+                last_error = exc
+                with suppress(Exception):
+                    await db_session.rollback()
+                retryable = "locked" in str(exc).lower()
+                if not retryable or attempt >= BATCH_SAVE_ATTEMPTS:
+                    break
+                logger.warning(
+                    f"⚠️ 成稿落库遭遇写锁冲突（{attempt}/{BATCH_SAVE_ATTEMPTS}），"
+                    f"回滚后重试整个写单元: chapter={chapter_id}"
+                )
+        # 退避放在进程内写锁之外：不占着锁空等 SQLite 释放
+        await asyncio.sleep(min(2 ** attempt, 10))
+
+    await _preserve_generated_content(db_session, chapter_id, content)
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError(f"成稿落库失败: chapter={chapter_id}")
 
 
 async def generate_single_chapter_for_batch(
@@ -5605,31 +5807,16 @@ async def generate_single_chapter_for_batch(
         logger.info(f"🛑 批量生成保存前被取消: batch={batch_id}, chapter={chapter.id}")
         raise Exception("批量生成任务已取消")
     
-    # 更新章节内容到数据库（使用锁保护）
-    async with write_lock:
-        old_word_count = chapter.word_count or 0
-        chapter.content = full_content
-        new_word_count = len(full_content)
-        chapter.word_count = new_word_count
-        chapter.status = "completed"
-        chapter.summary = _build_lightweight_chapter_summary(full_content)
-        
-        # 更新项目字数
-        project.current_words = project.current_words - old_word_count + new_word_count
-        
-        # 记录生成历史
-        history = GenerationHistory(
-            project_id=chapter.project_id,
-            chapter_id=chapter.id,
-            prompt=f"批量生成: 第{chapter.chapter_number}章 {chapter.title}",
-            generated_content=full_content[:500] if len(full_content) > 500 else full_content,
-            model="default"
-        )
-        db_session.add(history)
-        
-        await db_session.commit()
-        await db_session.refresh(chapter)
-    
+    # 更新章节内容到数据库（issue #327：重试整个写单元，失败前先保住正文）
+    new_word_count = await _save_batch_chapter_content(
+        db_session,
+        write_lock=write_lock,
+        chapter_id=chapter.id,
+        project_id=chapter.project_id,
+        content=full_content,
+        history_prompt=f"批量生成: 第{chapter.chapter_number}章 {chapter.title}",
+    )
+
     logger.info(f"✅ 单章节生成完成: 第{chapter.chapter_number}章，共 {new_word_count} 字")
     
     # 生成简短摘要返回

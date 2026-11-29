@@ -36,6 +36,7 @@ import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_write_lock import db_write_lock
 from app.core.errors import ApiError
 from app.logger import get_logger
 from app.models.chapter import Chapter
@@ -633,21 +634,25 @@ class CharacterProfileSyncService:
 
         self._in_progress.add(guard_key)
         try:
-            return await self._sync(
-                db=db,
-                user_id=user_id,
-                project_id=project_id,
-                through_chapter=through_chapter,
-                ai_service=ai_service,
-                stats=stats,
-                force=force,
-                bypass_watermark=bypass_watermark,
-                from_chapter=from_chapter,
-                dry_run=dry_run,
-                collector=collector,
-                on_progress=on_progress,
-                should_cancel=should_cancel,
-            )
+            # issue #327：AI 调用期间禁止 autoflush。否则任一批次结束后的普通 SELECT
+            # （如 read_verdict 的 Settings 查询）会把未提交 UPDATE 刷进库，占住 SQLite
+            # 全库写锁跨多次网络 await，全库写入 30s 超时。
+            with db.no_autoflush:
+                return await self._sync(
+                    db=db,
+                    user_id=user_id,
+                    project_id=project_id,
+                    through_chapter=through_chapter,
+                    ai_service=ai_service,
+                    stats=stats,
+                    force=force,
+                    bypass_watermark=bypass_watermark,
+                    from_chapter=from_chapter,
+                    dry_run=dry_run,
+                    collector=collector,
+                    on_progress=on_progress,
+                    should_cancel=should_cancel,
+                )
         finally:
             self._in_progress.discard(guard_key)
 
@@ -695,6 +700,10 @@ class CharacterProfileSyncService:
         pending_facts: Optional[Dict[str, List[Dict[str, Any]]]] = (
             {} if bypass_watermark else None
         )
+        # issue #327：autoflush 关闭后，本会话内新增的成员行对后续 SELECT 不可见。
+        # 去重集合必须是**本次运行级**（同一角色会出现在多个章节批次里），否则同一
+        # 组织从属关系会被重复插入并重复累加 member_count。
+        pending_org_members: set[tuple[str, str]] = set()
 
         chunks = [
             candidates[offset: offset + _CHARACTERS_PER_CALL]
@@ -727,6 +736,7 @@ class CharacterProfileSyncService:
                 dry_run=dry_run,
                 collector=collector,
                 pending_facts=pending_facts,
+                pending_org_members=pending_org_members,
                 on_batch=_on_batch,
             )
 
@@ -744,7 +754,9 @@ class CharacterProfileSyncService:
             # 预览不落库；取消同样零写入（回滚兜底，防 autoflush 留下的脏写）
             await db.rollback()
         else:
-            await db.commit()
+            # issue #327：批量档案的落库同样走进程内写锁，避免与章节写入抢锁。
+            async with db_write_lock(user_id):
+                await db.commit()
         stats["characters_updated"] = len(stats.pop("_updated_ids", ()))
         logger.info(
             "档案同步完成: project=%s through=%s 角色%s 更新%s 字段%s 保留%s 跳过%s",
@@ -1178,6 +1190,7 @@ class CharacterProfileSyncService:
         dry_run: bool = False,
         collector: Optional[ProfileDiffCollector] = None,
         pending_facts: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        pending_org_members: Optional[set[tuple[str, str]]] = None,
         on_batch: Optional[Callable[[], Awaitable[None]]] = None,
     ) -> None:
         """处理一批角色：按正文预算分批调用模型，逐字段走写回策略。
@@ -1222,6 +1235,7 @@ class CharacterProfileSyncService:
                     dry_run=dry_run,
                     collector=collector,
                     pending_facts=pending_facts,
+                    pending_org_members=pending_org_members,
                 )
             return True
 
@@ -1455,6 +1469,7 @@ class CharacterProfileSyncService:
         dry_run: bool = False,
         collector: Optional[ProfileDiffCollector] = None,
         pending_facts: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        pending_org_members: Optional[set[tuple[str, str]]] = None,
     ) -> None:
         snapshot = _loads_json(character.ai_profile_snapshot, {})
         if not isinstance(snapshot, dict):
@@ -1512,7 +1527,10 @@ class CharacterProfileSyncService:
         org_changed = False
         if not dry_run:
             org_changed = await self._apply_organizations(
-                db=db, character=character, organizations=entry.get("organizations")
+                db=db,
+                character=character,
+                organizations=entry.get("organizations"),
+                pending_members=pending_org_members,
             )
         if changed or org_changed:
             # 同一角色可能出现在多个章节批次里，按人去重后再计入统计（issue #191）。
@@ -1588,12 +1606,20 @@ class CharacterProfileSyncService:
         db: AsyncSession,
         character: Character,
         organizations: Any,
+        pending_members: Optional[set[tuple[str, str]]] = None,
     ) -> bool:
-        """新增/变更组织从属关系。source='manual' 的成员关系视为用户维护，不覆盖。"""
+        """新增/变更组织从属关系。source='manual' 的成员关系视为用户维护，不覆盖。
+
+        `pending_members` 必须是**本次同步运行级**集合（由 `_sync` 创建并逐层传入）：
+        autoflush 关闭后，本会话内新增的成员行对后续 SELECT 不可见，只有跨批次共享
+        同一个集合才能避免同一角色在多个章节批次里被重复插入成员行。
+        """
         if not isinstance(organizations, list) or not organizations:
             return False
 
         changed = False
+        # 未传入运行级集合时退化为单次调用内去重（仅供直接调用方/测试使用）。
+        pending_set = pending_members if pending_members is not None else set()
         for item in organizations:
             if not isinstance(item, dict):
                 continue
@@ -1622,6 +1648,9 @@ class CharacterProfileSyncService:
 
             position = (item.get("position") or "").strip() or None
             status = (item.get("status") or "").strip() or None
+            membership_key = (organization.id, character.id)
+            if membership_key in pending_set:
+                continue
             membership = (
                 await db.execute(
                     select(OrganizationMember).where(
@@ -1646,6 +1675,7 @@ class CharacterProfileSyncService:
                 # 计数按成员行数维护（与其它写入方一致）；只在新建行时 +1，
                 # 已有行改 position/status 时行数不变，不动计数（issue #195）。
                 organization.member_count = (organization.member_count or 0) + 1
+                pending_set.add(membership_key)
                 changed = True
                 continue
 
@@ -1695,15 +1725,17 @@ class CharacterProfileSyncService:
 
         self._world_in_progress.add(project_id)
         try:
-            return await self._sync_world(
-                db=db,
-                user_id=user_id,
-                project_id=project_id,
-                through_chapter=through_chapter,
-                ai_service=ai_service,
-                stats=stats,
-                force=force,
-            )
+            # issue #327：同 `sync`，AI 调用期间禁止 autoflush，避免脏写刷进库占住写锁。
+            with db.no_autoflush:
+                return await self._sync_world(
+                    db=db,
+                    user_id=user_id,
+                    project_id=project_id,
+                    through_chapter=through_chapter,
+                    ai_service=ai_service,
+                    stats=stats,
+                    force=force,
+                )
         finally:
             self._world_in_progress.discard(project_id)
 
@@ -1881,7 +1913,10 @@ class CharacterProfileSyncService:
             project.world_profile_synced_through_chapter = contiguous
 
         stats["updated"] = stats["fields_updated"] > 0
-        await db.commit()
+        # issue #327：落库走进程内写锁，避免与其它写入方（断点保存/成稿提交/心跳）抢
+        # SQLite 写锁后 30s 超时。
+        async with db_write_lock(user_id):
+            await db.commit()
         logger.info(
             "世界设定同步完成: project=%s through=%s 更新%s 保留%s 跳过%s",
             project_id,
