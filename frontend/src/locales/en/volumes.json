@@ -1,0 +1,73 @@
+{
+  "action": {
+    "cancel": "Cancel",
+    "create": "Create",
+    "delete": "Delete",
+    "down": "Move down",
+    "edit": "Edit",
+    "save": "Save",
+    "up": "Move up"
+  },
+  "assign": "Assign to volume",
+  "assignForm": {
+    "cascadeChapters": "Move child chapters along",
+    "endOrder": "To",
+    "modeRange": "By number range",
+    "modeSelected": "By selection",
+    "rangeHint": "Inclusive range: every item inside the range moves together.",
+    "selectChapters": "Select chapters",
+    "selectOutlines": "Select outlines",
+    "startOrder": "From",
+    "target": "Target volume",
+    "targetUnassigned": "Unassigned"
+  },
+  "assignSuccess": "Updated {{outlines}} outline(s) / {{chapters}} chapter(s)",
+  "create": "New volume",
+  "createInVolume": "Create in this volume",
+  "delete": "Delete volume",
+  "deleteConfirm": "Outlines and chapters in this volume will move back to \"Unassigned\". Chapter text is kept. Delete \"{{title}}\"?",
+  "deleteSuccess": "Volume deleted",
+  "edit": "Edit volume",
+  "empty": "No volumes yet",
+  "filter": {
+    "all": "All volumes",
+    "label": "Filter by volume"
+  },
+  "form": {
+    "boundaryConstraints": "Boundary constraints",
+    "boundaryConstraintsPlaceholder": "What this volume must avoid or must accomplish",
+    "status": "Status",
+    "statusCompleted": "Completed",
+    "statusPlanning": "Planning",
+    "statusWriting": "Writing",
+    "summary": "Volume outline",
+    "summaryPlaceholder": "Main arc, key turns and how this volume closes",
+    "targetChapters": "Target chapters",
+    "themeOrArc": "Theme / character arc",
+    "timeSpan": "Time span",
+    "timeSpanPlaceholder": "e.g. Year one of the story",
+    "title": "Volume title",
+    "titleRequired": "Enter a volume title",
+    "volume": "Volume"
+  },
+  "group": {
+    "outlineLabel": "Outline {{number}}",
+    "volume": "Vol. {{number}} · {{title}}"
+  },
+  "saveSuccess": "Volume saved",
+  "stats": {
+    "chapterRange": "Ch. {{start}}-{{end}}",
+    "chapters": "{{count}} chapter(s)",
+    "chapters_one": "stats.chapters",
+    "chapters_other": "stats.chapters",
+    "outlines": "{{count}} outline(s)",
+    "outlines_one": "stats.outlines",
+    "outlines_other": "stats.outlines",
+    "progress": "{{done}}/{{target}} ch.",
+    "words": "{{count}} words",
+    "words_one": "stats.words",
+    "words_other": "stats.words"
+  },
+  "title": "Volumes",
+  "unassigned": "Unassigned"
+}

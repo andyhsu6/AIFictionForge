@@ -8,6 +8,7 @@ from app.models.project import Project
 from app.models.chapter import Chapter
 from app.models.character import Character
 from app.models.outline import Outline
+from app.models.volume import Volume
 from app.models.relationship import CharacterRelationship, Organization, OrganizationMember
 from app.services.relationship_service import (
     relationship_display_names,
@@ -22,6 +23,7 @@ from app.models.analysis_task import AnalysisTask
 from app.models.project_default_style import ProjectDefaultStyle
 from app.schemas.import_export import (
     ProjectExportData,
+    VolumeExportData,
     ChapterExportData,
     CharacterExportData,
     OutlineExportData,
@@ -137,8 +139,20 @@ class ImportExportService:
             "created_at": project.created_at.isoformat() if project.created_at else None,
         }
         
+        # 导出分卷（供章节/大纲填充卷归属）
+        volumes = await ImportExportService._export_volumes(project_id, db)
+        volume_meta = {
+            volume.id: {
+                "order": volume.order_index,
+                "title": volume.title,
+            }
+            for volume in volumes[1]
+        }
+
         # 导出章节
-        chapters = await ImportExportService._export_chapters(project_id, db)
+        chapters = await ImportExportService._export_chapters(
+            project_id, db, volume_meta=volume_meta
+        )
         logger.info(f"导出章节数: {len(chapters)}")
         
         # 导出角色
@@ -146,7 +160,9 @@ class ImportExportService:
         logger.info(f"导出角色数: {len(characters)}")
         
         # 导出大纲
-        outlines = await ImportExportService._export_outlines(project_id, db)
+        outlines = await ImportExportService._export_outlines(
+            project_id, db, volume_meta=volume_meta
+        )
         logger.info(f"导出大纲数: {len(outlines)}")
         
         # 导出关系
@@ -222,15 +238,46 @@ class ImportExportService:
             character_careers=character_careers,
             story_memories=story_memories,
             plot_analysis=plot_analysis,
-            project_default_style=project_default_style
+            project_default_style=project_default_style,
+            volumes=volumes[0],
         )
         
         logger.info(f"项目导出完成: {project_id}")
         return export_data
     
     @staticmethod
-    async def _export_chapters(project_id: str, db: AsyncSession) -> List[ChapterExportData]:
-        """导出章节"""
+    async def _export_volumes(
+        project_id: str, db: AsyncSession
+    ) -> tuple[List[VolumeExportData], List[Volume]]:
+        """导出分卷：返回（导出数据, ORM 行）——ORM 行供章节/大纲取归属元数据。"""
+        result = await db.execute(
+            select(Volume)
+            .where(Volume.project_id == project_id)
+            .order_by(Volume.order_index, Volume.volume_number)
+        )
+        volumes = result.scalars().all()
+        data = [
+            VolumeExportData(
+                volume_number=volume.volume_number,
+                title=volume.title,
+                summary=volume.summary,
+                time_span=volume.time_span,
+                theme_or_arc=volume.theme_or_arc,
+                boundary_constraints=volume.boundary_constraints,
+                target_chapters=volume.target_chapters,
+                status=volume.status or "planning",
+                order_index=volume.order_index,
+            )
+            for volume in volumes
+        ]
+        return data, list(volumes)
+
+    @staticmethod
+    async def _export_chapters(
+        project_id: str, db: AsyncSession, volume_meta: Optional[Dict[str, Dict]] = None
+    ) -> List[ChapterExportData]:
+        """导出章节（volume_meta: volume_id -> {order, title}）"""
+        volume_meta = volume_meta or {}
         result = await db.execute(
             select(Chapter)
             .where(Chapter.project_id == project_id)
@@ -269,7 +316,9 @@ class ImportExportService:
                 created_at=ch.created_at.isoformat() if ch.created_at else None,
                 outline_title=outline_mapping.get(ch.outline_id) if ch.outline_id else None,
                 sub_index=ch.sub_index,
-                expansion_plan=expansion_plan
+                expansion_plan=expansion_plan,
+                volume_order=(volume_meta.get(ch.volume_id) or {}).get("order"),
+                volume_title=(volume_meta.get(ch.volume_id) or {}).get("title"),
             ))
         
         return exported_chapters
@@ -311,8 +360,11 @@ class ImportExportService:
         return exported
     
     @staticmethod
-    async def _export_outlines(project_id: str, db: AsyncSession) -> List[OutlineExportData]:
-        """导出大纲"""
+    async def _export_outlines(
+        project_id: str, db: AsyncSession, volume_meta: Optional[Dict[str, Dict]] = None
+    ) -> List[OutlineExportData]:
+        """导出大纲（volume_meta: volume_id -> {order, title}）"""
+        volume_meta = volume_meta or {}
         result = await db.execute(
             select(Outline)
             .where(Outline.project_id == project_id)
@@ -326,7 +378,9 @@ class ImportExportService:
                 content=ol.content,
                 structure=ol.structure,
                 order_index=ol.order_index,
-                created_at=ol.created_at.isoformat() if ol.created_at else None
+                created_at=ol.created_at.isoformat() if ol.created_at else None,
+                volume_order=(volume_meta.get(ol.volume_id) or {}).get("order"),
+                volume_title=(volume_meta.get(ol.volume_id) or {}).get("title"),
             )
             for ol in outlines
         ]
@@ -769,6 +823,7 @@ class ImportExportService:
             "character_careers": len(data.get("character_careers", [])),
             "story_memories": len(data.get("story_memories", [])),
             "plot_analysis": len(data.get("plot_analysis", [])),
+            "volumes": len(data.get("volumes", [])),
             "has_default_style": data.get("project_default_style") is not None
         }
         
@@ -897,16 +952,38 @@ class ImportExportService:
             statistics["characters"] = len(char_mapping)
             logger.info(f"导入角色数: {len(char_mapping)}")
             
+            # 导入分卷 - 必须在大纲/章节之前，用于重建归属
+            volume_mapping, volumes_imported = await ImportExportService._import_volumes(
+                new_project.id, data.get("volumes", []), db
+            )
+            statistics["volumes"] = volumes_imported
+            logger.info(f"导入分卷数: {statistics['volumes']}")
+
             # 导入大纲 - 需要在章节之前导入，以便建立关联
             outline_mapping = await ImportExportService._import_outlines(
-                new_project.id, data.get("outlines", []), db
+                new_project.id, data.get("outlines", []), db,
+                volume_mapping=volume_mapping,
             )
             statistics["outlines"] = len(outline_mapping)
             logger.info(f"导入大纲数: {len(outline_mapping)}")
-            
+
+            # 大纲 volume_id 映射：章节未显式携带分卷时按所属大纲继承
+            outline_volume_rows = (
+                await db.execute(
+                    select(Outline.id, Outline.volume_id).where(
+                        Outline.project_id == new_project.id
+                    )
+                )
+            ).all()
+            outline_volume_map = {
+                outline_id: volume_id for outline_id, volume_id in outline_volume_rows
+            }
+
             # 导入章节 - 使用大纲映射重建关联关系
             chapters_count = await ImportExportService._import_chapters(
-                new_project.id, data.get("chapters", []), outline_mapping, db
+                new_project.id, data.get("chapters", []), outline_mapping, db,
+                volume_mapping=volume_mapping,
+                outline_volume_map=outline_volume_map,
             )
             statistics["chapters"] = chapters_count
             logger.info(f"导入章节数: {chapters_count}")
@@ -1010,11 +1087,62 @@ class ImportExportService:
             )
     
     @staticmethod
+    def _resolve_volume_id(
+        volume_mapping: Optional[Dict[str, str]],
+        volume_order: Optional[int],
+        volume_title: Optional[str],
+    ) -> Optional[str]:
+        """按 volume_order 优先、volume_title 兜底解析导入后的分卷 ID。"""
+        if not volume_mapping:
+            return None
+        if volume_order is not None:
+            found = volume_mapping.get(f"order:{volume_order}")
+            if found:
+                return found
+        if volume_title:
+            found = volume_mapping.get(f"title:{volume_title}")
+            if found:
+                return found
+        return None
+
+    @staticmethod
+    async def _import_volumes(
+        project_id: str,
+        volumes_data: List[Dict],
+        db: AsyncSession
+    ) -> tuple[Dict[str, str], int]:
+        """导入分卷：返回 ({"order:<n>" | "title:<t>": new_id} 映射, 实际导入卷数)。"""
+        mapping: Dict[str, str] = {}
+        imported = 0
+        for vol_data in volumes_data:
+            imported += 1
+            volume = Volume(
+                project_id=project_id,
+                volume_number=vol_data.get("volume_number") or (vol_data.get("order_index") or 0) or imported,
+                title=vol_data.get("title") or f"第{imported}卷",
+                summary=vol_data.get("summary"),
+                time_span=vol_data.get("time_span"),
+                theme_or_arc=vol_data.get("theme_or_arc"),
+                boundary_constraints=vol_data.get("boundary_constraints"),
+                target_chapters=vol_data.get("target_chapters"),
+                status=vol_data.get("status") or "planning",
+                order_index=vol_data.get("order_index") or 0,
+            )
+            db.add(volume)
+            await db.flush()
+            if volume.order_index is not None:
+                mapping[f"order:{volume.order_index}"] = volume.id
+            mapping[f"title:{volume.title}"] = volume.id
+        return mapping, imported
+
+    @staticmethod
     async def _import_chapters(
         project_id: str,
         chapters_data: List[Dict],
         outline_mapping: Dict[str, str],
-        db: AsyncSession
+        db: AsyncSession,
+        volume_mapping: Optional[Dict[str, str]] = None,
+        outline_volume_map: Optional[Dict[str, Optional[str]]] = None,
     ) -> int:
         """导入章节"""
         count = 0
@@ -1030,6 +1158,14 @@ class ImportExportService:
             if expansion_plan and isinstance(expansion_plan, dict):
                 expansion_plan = json.dumps(expansion_plan, ensure_ascii=False)
             
+            volume_id = ImportExportService._resolve_volume_id(
+                volume_mapping,
+                ch_data.get("volume_order"),
+                ch_data.get("volume_title"),
+            )
+            if volume_id is None and outline_id and outline_volume_map:
+                volume_id = outline_volume_map.get(outline_id)
+
             chapter = Chapter(
                 project_id=project_id,
                 title=ch_data.get("title"),
@@ -1040,7 +1176,8 @@ class ImportExportService:
                 status=ch_data.get("status", "draft"),
                 outline_id=outline_id,
                 sub_index=ch_data.get("sub_index"),
-                expansion_plan=expansion_plan
+                expansion_plan=expansion_plan,
+                volume_id=volume_id,
             )
             db.add(chapter)
             count += 1
@@ -1086,7 +1223,8 @@ class ImportExportService:
     async def _import_outlines(
         project_id: str,
         outlines_data: List[Dict],
-        db: AsyncSession
+        db: AsyncSession,
+        volume_mapping: Optional[Dict[str, str]] = None,
     ) -> Dict[str, str]:
         """导入大纲，返回标题到ID的映射"""
         outline_mapping = {}
@@ -1097,7 +1235,12 @@ class ImportExportService:
                 title=ol_data.get("title"),
                 content=ol_data.get("content") or "",
                 structure=ol_data.get("structure"),
-                order_index=ol_data.get("order_index")
+                order_index=ol_data.get("order_index"),
+                volume_id=ImportExportService._resolve_volume_id(
+                    volume_mapping,
+                    ol_data.get("volume_order"),
+                    ol_data.get("volume_title"),
+                ),
             )
             db.add(outline)
             await db.flush()  # 获取ID

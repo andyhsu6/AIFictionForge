@@ -21,6 +21,15 @@ class Chapter(Base):
     # 大纲关联字段（实现一对多关系）
     outline_id = Column(String(36), ForeignKey("outlines.id", ondelete="SET NULL"), nullable=True, comment="关联的大纲ID")
     sub_index = Column(Integer, default=1, comment="大纲下的子章节序号")
+
+    # 分卷关联（可空；NULL 归入「未分卷」）
+    volume_id = Column(
+        String(36),
+        ForeignKey("volumes.id", ondelete="SET NULL", name="fk_chapters_volume_id"),
+        nullable=True,
+        index=True,
+        comment="所属分卷ID（NULL=未分卷）",
+    )
     
     # 大纲展开规划数据（JSON格式）
     expansion_plan = Column(Text, comment="展开规划详情(JSON): 包含key_events, character_focus, emotional_tone等")

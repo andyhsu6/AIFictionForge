@@ -197,7 +197,7 @@
     "summaryTooltip": "Brief description of the main content and plot development",
     "title": "Manually Create Chapter",
     "tooltipNumber": "Create chapters in order to keep content coherent",
-    "volumeOption": "Vol.{{order}}: {{title}}"
+    "volumeOption": "Outline {{order}}: {{title}}"
   },
   "notification": {
     "batchDoneBody": "\"{{project}}\" generated {{n}} chapters successfully",

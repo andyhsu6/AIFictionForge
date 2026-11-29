@@ -49,6 +49,7 @@ i18n
       'partialRegenerateModal',
       'projectAgentPanel',
       'profileRefresh',
+      'volumes',
     ],
     defaultNS: 'common',
     resources,

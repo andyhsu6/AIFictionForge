@@ -15,6 +15,12 @@ import type {
   Outline,
   OutlineCreate,
   OutlineUpdate,
+  Volume,
+  VolumeCreate,
+  VolumeUpdate,
+  VolumeListResponse,
+  VolumeAssignRequest,
+  VolumeAssignResponse,
   OutlineImportMode,
   OutlineImportPreview,
   OutlineImportResult,
@@ -585,6 +591,31 @@ export const bookImportApi = {
 
   cancelTask: (taskId: string) =>
     api.delete<unknown, { success: boolean; message: string }>(`/book-import/tasks/${taskId}`),
+};
+
+export const volumeApi = {
+  getVolumes: (projectId: string) =>
+    api.get<unknown, VolumeListResponse>(`/projects/${projectId}/volumes`),
+
+  createVolume: (projectId: string, data: VolumeCreate) =>
+    api.post<unknown, Volume>(`/projects/${projectId}/volumes`, data),
+
+  updateVolume: (projectId: string, volumeId: string, data: VolumeUpdate) =>
+    api.put<unknown, Volume>(`/projects/${projectId}/volumes/${volumeId}`, data),
+
+  deleteVolume: (projectId: string, volumeId: string) =>
+    api.delete<unknown, { message: string; unlinked_outlines: number; unlinked_chapters: number }>(
+      `/projects/${projectId}/volumes/${volumeId}`,
+    ),
+
+  reorderVolumes: (projectId: string, orderedIds: string[], syncVolumeNumbers = true) =>
+    api.post<unknown, VolumeListResponse>(`/projects/${projectId}/volumes/reorder`, {
+      ordered_ids: orderedIds,
+      sync_volume_numbers: syncVolumeNumbers,
+    }),
+
+  assignToVolume: (projectId: string, payload: VolumeAssignRequest) =>
+    api.post<unknown, VolumeAssignResponse>(`/projects/${projectId}/volumes/assign`, payload),
 };
 
 export const outlineApi = {

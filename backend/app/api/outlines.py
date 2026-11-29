@@ -1,13 +1,18 @@
 """大纲管理API"""
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
-from typing import List, AsyncGenerator, Dict, Any
+from typing import List, AsyncGenerator, Dict, Any, Optional
 import json
 
 from app.database import get_db
 from app.core.errors import ApiError, DYNAMIC_DETAIL_CODE
 from app.api.common import verify_project_access
+from app.api.volumes import (
+    attach_volume_metadata,
+    ensure_volume_in_project,
+    sync_outline_volume_to_chapters,
+)
 from app.models.outline import Outline
 from app.models.project import Project
 from app.models.chapter import Chapter
@@ -70,7 +75,8 @@ async def create_outline(
     # 验证用户权限
     user_id = getattr(request.state, 'user_id', None)
     project = await verify_project_access(outline.project_id, user_id, db)
-    
+    await ensure_volume_in_project(db, outline.project_id, outline.volume_id)
+
     # 创建大纲
     db_outline = Outline(**outline.model_dump())
     db.add(db_outline)
@@ -85,6 +91,7 @@ async def create_outline(
             chapter_number=db_outline.order_index,
             sub_index=1,
             outline_id=db_outline.id,
+            volume_id=db_outline.volume_id,
             status='pending',
             content=""
         )
@@ -93,6 +100,7 @@ async def create_outline(
     
     await db.commit()
     await db.refresh(db_outline)
+    await attach_volume_metadata(db, outline.project_id, [db_outline])
     return db_outline
 
 
@@ -100,25 +108,32 @@ async def create_outline(
 async def get_outlines(
     project_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    volume_id: Optional[str] = Query(None, description="按分卷筛选；传 unassigned 表示未分卷")
 ):
     """获取指定项目的所有大纲。title/content 字段是展示数据的唯一来源。"""
     # 验证用户权限
     user_id = getattr(request.state, 'user_id', None)
     await verify_project_access(project_id, user_id, db)
-    
+
+    volume_filter = None
+    if volume_id == "unassigned":
+        volume_filter = Outline.volume_id.is_(None)
+    elif volume_id:
+        volume_filter = Outline.volume_id == volume_id
+
     # 获取总数
-    count_result = await db.execute(
-        select(func.count(Outline.id)).where(Outline.project_id == project_id)
-    )
+    count_query = select(func.count(Outline.id)).where(Outline.project_id == project_id)
+    if volume_filter is not None:
+        count_query = count_query.where(volume_filter)
+    count_result = await db.execute(count_query)
     total = count_result.scalar_one()
-    
+
     # 获取大纲列表
-    result = await db.execute(
-        select(Outline)
-        .where(Outline.project_id == project_id)
-        .order_by(Outline.order_index)
-    )
+    list_query = select(Outline).where(Outline.project_id == project_id)
+    if volume_filter is not None:
+        list_query = list_query.where(volume_filter)
+    result = await db.execute(list_query.order_by(Outline.order_index))
     outlines = result.scalars().all()
 
     # 批量查询是否已展开章节（避免前端 N+1 请求）
@@ -139,6 +154,7 @@ async def get_outlines(
     for outline in outlines:
         # 动态附加是否已有章节展开状态，供前端直接使用
         setattr(outline, "has_chapters", outline_has_chapters_map.get(outline.id, False))
+    await attach_volume_metadata(db, project_id, outlines)
 
     return OutlineListResponse(total=total, items=outlines)
 
@@ -147,10 +163,11 @@ async def get_outlines(
 async def get_project_outlines(
     project_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    volume_id: Optional[str] = Query(None, description="按分卷筛选；传 unassigned 表示未分卷")
 ):
     """获取指定项目的所有大纲（路径参数版本，兼容旧API）"""
-    return await get_outlines(project_id, request, db)
+    return await get_outlines(project_id, request, db, volume_id)
 
 
 @router.get("/{outline_id}", response_model=OutlineResponse, summary="获取大纲详情")
@@ -171,7 +188,8 @@ async def get_outline(
     # 验证用户权限
     user_id = getattr(request.state, 'user_id', None)
     await verify_project_access(outline.project_id, user_id, db)
-    
+    await attach_volume_metadata(db, outline.project_id, [outline])
+
     return outline
 
 
@@ -199,6 +217,11 @@ async def update_outline(
     update_data = outline_update.model_dump(exclude_unset=True)
     if "content" in update_data and update_data["content"] is None:
         update_data["content"] = ""
+
+    # 分卷归属变更：校验同项目并按 one-to-one / one-to-many 规则联动下属章节
+    volume_changed = "volume_id" in update_data and update_data["volume_id"] != outline.volume_id
+    if volume_changed:
+        await ensure_volume_in_project(db, outline.project_id, update_data["volume_id"])
     
     # 🔧 特殊处理：如果直接传递了structure字段，优先使用它
     if 'structure' in update_data:
@@ -259,8 +282,14 @@ async def update_outline(
             logger.error(f"同步更新章节标题失败: {str(e)}")
             # 不阻断大纲更新流程，仅记录错误
     
+    if volume_changed:
+        await sync_outline_volume_to_chapters(
+            db, project, outline, outline.volume_id
+        )
+
     await db.commit()
     await db.refresh(outline)
+    await attach_volume_metadata(db, outline.project_id, [outline])
     return outline
 
 
@@ -438,7 +467,8 @@ async def _build_outline_continue_context(
     plot_stage: str,
     story_direction: str,
     requirements: str,
-    db: AsyncSession
+    db: AsyncSession,
+    volume_id: Optional[str] = None,
 ) -> dict:
     """
     构建大纲续写上下文（简化版）
@@ -467,6 +497,7 @@ async def _build_outline_continue_context(
         'recent_outlines': '',
         'characters_info': '',
         'user_input': '',
+        'volume_context': await _load_generation_volume_context(db, project.id, volume_id),
         'stats': {
             'total_outlines': len(latest_outlines),
             'recent_outlines_count': 0,
@@ -690,7 +721,8 @@ async def _build_outline_continue_context(
             len(context['project_info']),
             len(context['recent_outlines']),
             len(context['characters_info']),
-            len(context['user_input'])
+            len(context['user_input']),
+            len(context['volume_context'] or ""),
         ])
         context['stats']['total_length'] = total_length
         logger.info(f"📊 大纲续写上下文总长度: {total_length} 字符")
@@ -979,7 +1011,8 @@ async def _save_outlines(
     project_id: str,
     outline_data: list,
     db: AsyncSession,
-    start_index: int = 1
+    start_index: int = 1,
+    volume_id: Optional[str] = None,
 ) -> List[Outline]:
     """
     保存大纲到数据库（修复版：从structure中提取title和content保存到数据库）
@@ -1007,7 +1040,8 @@ async def _save_outlines(
             title=chapter_title,  # 从JSON中提取title
             content=chapter_content,  # 从JSON中提取summary或content
             structure=json.dumps(chapter_data, ensure_ascii=False),
-            order_index=order_idx
+            order_index=order_idx,
+            volume_id=volume_id,
         )
         db.add(outline)
         outlines.append(outline)
@@ -1037,6 +1071,7 @@ async def _save_outlines(
                 chapter_number=outline.order_index,
                 sub_index=1,
                 outline_id=outline.id,
+                volume_id=volume_id,
                 status='pending',
                 content=""
             )
@@ -1096,6 +1131,9 @@ async def new_outline_generator(
         generation_language = await resolve_user_generation_language(
             db, user_id_for_mcp, data.get("content_language")
         )
+        volume_context = await _load_generation_volume_context(
+            db, project_id, data.get("volume_id")
+        )
         template = await PromptService.get_template("OUTLINE_CREATE", user_id_for_mcp, db)
         prompt = PromptService.format_prompt(
             template,
@@ -1109,7 +1147,9 @@ async def new_outline_generator(
             atmosphere=project.world_atmosphere or "未设定",
             rules=project.world_rules or "未设定",
             characters_info=characters_info or "暂无角色信息",
-            requirements=data.get("requirements") or "",
+            requirements=_merge_volume_requirements(
+                data.get("requirements") or "", volume_context
+            ),
             mcp_references="",
             content_language=generation_language
         )
@@ -1299,7 +1339,8 @@ async def new_outline_generator(
         # 保存新大纲
         yield await tracker.saving("保存大纲到数据库...", 0.6)
         outlines = await _save_outlines(
-            project_id, outline_data, db, start_index=1
+            project_id, outline_data, db, start_index=1,
+            volume_id=data.get("volume_id"),
         )
         
         # 🎭 角色校验：检查大纲structure中的characters是否存在对应角色
@@ -1503,7 +1544,8 @@ async def continue_outline_generator(
                 plot_stage=data.get("plot_stage", "development"),
                 story_direction=data.get("story_direction", "自然延续"),
                 requirements=data.get("requirements", ""),
-                db=db
+                db=db,
+                volume_id=data.get("volume_id"),
             )
             
             # 日志统计
@@ -1578,7 +1620,9 @@ async def continue_outline_generator(
                 current_chapter_count=len(latest_outlines),
                 plot_stage_instruction=stage_instruction,
                 story_direction=data.get("story_direction", "自然延续"),
-                requirements=data.get("requirements", ""),
+                requirements=_merge_volume_requirements(
+                    data.get("requirements", ""), context.get("volume_context")
+                ),
                 mcp_references="",
                 content_language=generation_language
             )
@@ -1683,7 +1727,8 @@ async def continue_outline_generator(
             
             # 保存当前批次的大纲
             batch_outlines = await _save_outlines(
-                project_id, outline_data, db, start_index=current_start_chapter
+                project_id, outline_data, db, start_index=current_start_chapter,
+                volume_id=data.get("volume_id"),
             )
             
             # 🎭 角色校验：检查本批大纲structure中的characters是否存在对应角色
@@ -1817,6 +1862,48 @@ def _resolve_outline_generation_model(data: Dict[str, Any], ai_service: AIServic
     return (raw or "").strip() or (getattr(ai_service, "default_model", None) or "")
 
 
+def _normalize_outline_generation_mode(
+    data: Dict[str, Any], existing_outlines: List[Outline]
+) -> str:
+    """归一化大纲生成模式。
+
+    指定 `volume_id` 且项目已有大纲时**强制续写**：全新生成会删除项目全部大纲，
+    会把其它卷的大纲一并清空（分卷隔离红线）。
+    """
+    mode = data.get("mode", "auto")
+    if mode == "auto":
+        mode = "continue" if existing_outlines else "new"
+    if data.get("volume_id") and existing_outlines and mode == "new":
+        logger.info("指定分卷且已有大纲：禁止全新生成（会清空其它卷），强制续写")
+        mode = "continue"
+    return mode
+
+
+async def _load_generation_volume_context(
+    db: AsyncSession, project_id: str, volume_id: Optional[str]
+) -> Optional[str]:
+    """加载本次生成所属分卷的上下文块（无分卷返回 None）。"""
+    if not volume_id:
+        return None
+    from app.services.volume_context_service import build_volume_context_block
+    return await build_volume_context_block(db, project_id, volume_id)
+
+
+def _merge_volume_requirements(
+    requirements: Optional[str], volume_context: Optional[str]
+) -> str:
+    """把 `<volume_context>` 合并进 requirements 槽位（提示词中的剧情区）。"""
+    base = requirements or ""
+    if not volume_context:
+        return base
+    block = (
+        "<volume_context priority=\"P0\">\n"
+        + volume_context
+        + "\n</volume_context>"
+    )
+    return f"{base}\n\n{block}" if base else block
+
+
 @router.post("/generate", summary="AI生成/续写大纲(后台任务)")
 async def generate_outline_task(
     data: Dict[str, Any],
@@ -1839,17 +1926,16 @@ async def generate_outline_task(
     user_id = getattr(request.state, 'user_id', None)
     project = await verify_project_access(data.get("project_id"), user_id, db)
 
-    # 判断模式
-    mode = data.get("mode", "auto")
+    # 判断模式（指定分卷且已有大纲时强制续写）
     existing_result = await db.execute(
         select(Outline)
         .where(Outline.project_id == data.get("project_id"))
         .order_by(Outline.order_index)
     )
     existing_outlines = existing_result.scalars().all()
+    mode = _normalize_outline_generation_mode(data, existing_outlines)
 
-    if mode == "auto":
-        mode = "continue" if existing_outlines else "new"
+    await ensure_volume_in_project(db, project.id, data.get("volume_id"))
 
     data["user_id"] = user_id
     data["mode"] = mode
@@ -2063,6 +2149,9 @@ async def _run_new_outline_bg(
     generation_language = await resolve_user_generation_language(
         db, user_id_for_mcp, data.get("content_language")
     )
+    volume_context = await _load_generation_volume_context(
+        db, project_id, data.get("volume_id")
+    )
     template = await PromptService.get_template("OUTLINE_CREATE", user_id_for_mcp, db)
     prompt = PromptService.format_prompt(
         template,
@@ -2076,7 +2165,9 @@ async def _run_new_outline_bg(
         atmosphere=project.world_atmosphere or "未设定",
         rules=project.world_rules or "未设定",
         characters_info=characters_info or "暂无角色信息",
-        requirements=data.get("requirements") or "",
+        requirements=_merge_volume_requirements(
+            data.get("requirements") or "", volume_context
+        ),
         mcp_references="",
         content_language=generation_language
     )
@@ -2166,7 +2257,10 @@ async def _run_new_outline_bg(
     logger.info(f"✅ 旧数据清理完成: 删除 {len(old_chapter_ids)} 个旧章节")
 
     await tracker.saving("保存新大纲到数据库...", 0.6)
-    outlines = await _save_outlines(project_id, outline_data, db, start_index=1)
+    outlines = await _save_outlines(
+        project_id, outline_data, db, start_index=1,
+        volume_id=data.get("volume_id"),
+    )
     logger.info(f"✅ 新大纲已保存: {len(outlines)} 章")
 
     # 角色校验
@@ -2279,7 +2373,8 @@ async def _run_continue_outline_bg(
             chapter_count=current_batch_size,
             plot_stage=data.get("plot_stage", "development"),
             story_direction=data.get("story_direction", "自然延续"),
-            requirements=data.get("requirements", ""), db=db
+            requirements=data.get("requirements", ""), db=db,
+            volume_id=data.get("volume_id"),
         )
 
         user_ai_service.user_id = user_id
@@ -2320,7 +2415,9 @@ async def _run_continue_outline_bg(
             current_chapter_count=len(latest_outlines),
             plot_stage_instruction=stage_instruction,
             story_direction=data.get("story_direction", "自然延续"),
-            requirements=data.get("requirements", ""),
+            requirements=_merge_volume_requirements(
+                data.get("requirements", ""), context.get("volume_context")
+            ),
             mcp_references="",
             content_language=generation_language
         )
@@ -2376,7 +2473,8 @@ async def _run_continue_outline_bg(
         # 保存当前批次
         await tracker.saving(f"保存第{batch_num + 1}批大纲...", 0.5)
         batch_outlines = await _save_outlines(
-            project_id, outline_data, db, start_index=current_start_chapter
+            project_id, outline_data, db, start_index=current_start_chapter,
+            volume_id=data.get("volume_id"),
         )
         await db.commit()
         all_new_outlines.extend(batch_outlines)
@@ -2454,9 +2552,6 @@ async def generate_outline_stream(
     user_id = getattr(request.state, 'user_id', None)
     project = await verify_project_access(data.get("project_id"), user_id, db)
     
-    # 判断模式
-    mode = data.get("mode", "auto")
-    
     # 获取现有大纲
     existing_result = await db.execute(
         select(Outline)
@@ -2464,15 +2559,16 @@ async def generate_outline_stream(
         .order_by(Outline.order_index)
     )
     existing_outlines = existing_result.scalars().all()
-    
-    # 自动判断模式
-    if mode == "auto":
-        mode = "continue" if existing_outlines else "new"
-        logger.info(f"自动判断模式：{'续写' if existing_outlines else '新建'}")
-    
+
+    # 判断模式（指定分卷且已有大纲时强制续写）
+    mode = _normalize_outline_generation_mode(data, existing_outlines)
+    await ensure_volume_in_project(db, project.id, data.get("volume_id"))
+    logger.info(f"大纲生成模式：{mode}")
+
     # 获取用户ID
     user_id = getattr(request.state, "user_id", "system")
     data["user_id"] = user_id
+    data["mode"] = mode
     # 根据模式选择生成器
     if mode == "new":
         return create_sse_response(new_outline_generator(data, db, user_ai_service))
@@ -2999,6 +3095,7 @@ async def create_single_chapter_from_outline(
             chapter_number=outline.order_index,
             sub_index=1,  # 一对一模式固定为1
             outline_id=None,  # 传统模式不关联outline_id
+            volume_id=outline.volume_id,
             status='pending'
         )
         

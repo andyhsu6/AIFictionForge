@@ -6,7 +6,7 @@
 import { useCallback } from 'react';
 import { App } from 'antd';
 import { useStore } from './index';
-import { projectApi, outlineApi, characterApi, chapterApi } from '../services/api';
+import { projectApi, outlineApi, characterApi, chapterApi, volumeApi } from '../services/api';
 import { mapErrorPayload, mapSSEError } from '../services/errorMapper';
 import { maybeShowModelGateGuidance } from '../services/modelGateGuidance';
 import type { ContentLanguage } from '../utils/languageSync';
@@ -24,7 +24,9 @@ import type {
   ChapterUpdate,
   GenerateOutlineRequest,
   GenerateCharacterRequest,
-  StyleCheckResult
+  StyleCheckResult,
+  Volume,
+  VolumeListResponse,
 } from '../types';
 
 /**
@@ -454,4 +456,34 @@ export function useChapterSync() {
     deleteChapter,
     generateChapterContentStream,
   };
+}
+
+
+/**
+ * 分卷数据同步 Hook
+ *
+ * `refreshVolumes` 返回完整 `VolumeListResponse`：调用方既能拿 `items` 渲染折叠分组，
+ * 也能用 `unassigned_*` 展示「未分卷」组的统计。
+ */
+export function useVolumeSync() {
+  const { message } = App.useApp();
+  const { currentProject, setVolumes } = useStore();
+
+  const refreshVolumes = useCallback(async (projectId?: string): Promise<VolumeListResponse | null> => {
+    const id = projectId || currentProject?.id;
+    if (!id) return null;
+
+    try {
+      const data = await volumeApi.getVolumes(id);
+      const volumes: Volume[] = data.items || [];
+      setVolumes(volumes);
+      return data;
+    } catch (error) {
+      console.error('刷新分卷列表失败:', error);
+      message.error('刷新分卷列表失败');
+      return null;
+    }
+  }, [currentProject?.id, setVolumes, message]);
+
+  return { refreshVolumes };
 }

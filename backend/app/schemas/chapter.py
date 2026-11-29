@@ -17,6 +17,7 @@ class ChapterBase(BaseModel):
     outline_id: Optional[str] = Field(None, description="关联的大纲ID")
     sub_index: Optional[int] = Field(1, description="大纲下的子章节序号")
     expansion_plan: Optional[str] = Field(None, description="展开规划详情(JSON)")
+    volume_id: Optional[str] = Field(None, description="所属分卷ID（None=未分卷）")
 
 
 class ChapterCreate(BaseModel):
@@ -30,6 +31,7 @@ class ChapterCreate(BaseModel):
     outline_id: Optional[str] = Field(None, description="关联的大纲ID")
     sub_index: Optional[int] = Field(1, description="大纲下的子章节序号")
     expansion_plan: Optional[str] = Field(None, description="展开规划详情(JSON)")
+    volume_id: Optional[str] = Field(None, description="所属分卷ID（None=未分卷）")
 
 
 class ChapterUpdate(BaseModel):
@@ -40,6 +42,7 @@ class ChapterUpdate(BaseModel):
     summary: Optional[str] = None
     # word_count 自动计算，不允许手动修改
     status: Optional[str] = None
+    volume_id: Optional[str] = Field(None, description="所属分卷ID（None=未分卷）")
 
 
 class ChapterResponse(BaseModel):
@@ -57,6 +60,10 @@ class ChapterResponse(BaseModel):
     expansion_plan: Optional[str] = None
     outline_title: Optional[str] = None  # 大纲标题（从Outline表联查）
     outline_order: Optional[int] = None  # 大纲排序序号（从Outline表联查）
+    volume_id: Optional[str] = None
+    volume_title: Optional[str] = None
+    volume_number: Optional[int] = None
+    volume_order: Optional[int] = None
     created_at: datetime
     updated_at: datetime
     

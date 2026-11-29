@@ -17,6 +17,19 @@ class ExportOptions(BaseModel):
     )
 
 
+class VolumeExportData(BaseModel):
+    """分卷导出数据（按 order_index / volume_title 在导入端重建）"""
+    volume_number: int
+    title: str
+    summary: Optional[str] = None
+    time_span: Optional[str] = None
+    theme_or_arc: Optional[str] = None
+    boundary_constraints: Optional[str] = None
+    target_chapters: Optional[int] = None
+    status: str = "planning"
+    order_index: int = 0
+
+
 class ChapterExportData(BaseModel):
     """章节导出数据"""
     title: str
@@ -31,6 +44,9 @@ class ChapterExportData(BaseModel):
     outline_title: Optional[str] = None  # 关联的大纲标题（用于导入时重建关联）
     sub_index: Optional[int] = None  # 大纲下的子章节序号
     expansion_plan: Optional[Dict[str, Any]] = None  # 展开规划详情（JSON对象）
+    # 分卷归属（1.3.0 之前无此字段；缺省时导入端按大纲继承）
+    volume_order: Optional[int] = None
+    volume_title: Optional[str] = None
 
 
 class CharacterExportData(BaseModel):
@@ -67,6 +83,9 @@ class OutlineExportData(BaseModel):
     structure: Optional[str] = None
     order_index: Optional[int] = None
     created_at: Optional[str] = None
+    # 分卷归属（增量可选字段，旧备份包无此键）
+    volume_order: Optional[int] = None
+    volume_title: Optional[str] = None
 
 
 class RelationshipExportData(BaseModel):
@@ -233,6 +252,8 @@ class ProjectExportData(BaseModel):
     story_memories: List[StoryMemoryExportData] = []
     plot_analysis: List[PlotAnalysisExportData] = []
     project_default_style: Optional[ProjectDefaultStyleExportData] = None
+    # 分卷（增量可选字段，格式版本保持 1.4.0；旧备份包无此键）
+    volumes: List[VolumeExportData] = []
 
 
 class ImportValidationResult(BaseModel):

@@ -1,6 +1,7 @@
 """数据模型导出"""
 from app.models.project import Project
 from app.models.outline import Outline
+from app.models.volume import Volume
 from app.models.chapter import Chapter
 from app.models.character import Character
 from app.models.relationship import CharacterRelationship, Organization, OrganizationMember, RelationshipType, RelationshipTypeLink
@@ -26,6 +27,7 @@ from app.models.project_agent import AgentConversation, AgentMessage, AgentToolC
 __all__ = [
     "Project",
     "Outline",
+    "Volume",
     "Chapter",
     "Character",
     "CharacterRelationship",

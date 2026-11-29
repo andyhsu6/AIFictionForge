@@ -218,6 +218,7 @@
     "skill": "Skill not found: {{skill_key}}",
     "task": "Task not found",
     "user": "User not found",
+    "volume": "Volume not found",
     "writing_style": "Writing style not found"
   },
   "progress": {
@@ -416,7 +417,11 @@
     "user_delete_blocked": "Cannot delete this user (user does not exist or is an admin)",
     "verification_code_format": "Please enter a 6-digit verification code",
     "verification_code_scene": "Unsupported verification code scene",
+    "volume_assign_empty": "Select at least one outline, chapter or number range",
+    "volume_assign_invalid_range": "Invalid range: the start must not exceed the end",
     "volume_profile_cannot_be_default": "Volume profiles apply only to their chapter range and cannot be set as the project default",
+    "volume_project_mismatch": "The volume or selected items do not belong to this project",
+    "volume_reorder_mismatch": "The order list must contain every volume; refresh and try again",
     "wizard_fields_missing": "{{fields}} is required"
   }
 }

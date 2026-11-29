@@ -18,7 +18,7 @@ Base = declarative_base()
 # 导入所有模型，确保 Base.metadata 能够发现它们
 # 这必须在 Base 创建之后、init_db 之前导入
 from app.models import (
-    Project, Outline, Character, Chapter, GenerationHistory,
+    Project, Outline, Volume, Character, Chapter, GenerationHistory,
     Settings, WritingStyle, ProjectDefaultStyle,
     RelationshipType, CharacterRelationship, RelationshipTypeLink, Organization, OrganizationMember,
     StoryMemory, PlotAnalysis, AnalysisTask, BatchGenerationTask,
