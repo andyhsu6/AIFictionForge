@@ -369,7 +369,8 @@ from app.api import (
     auth, users, settings, writing_styles, memories,
     mcp_plugins, admin, inspiration, prompt_templates,
     changelog, careers, foreshadows, book_import,
-    project_covers, project_agent, tasks, skills, style_consistency
+    project_covers, project_agent, tasks, skills, style_consistency,
+    volumes,
 )
 
 app.include_router(auth.router, prefix="/api")
@@ -383,6 +384,7 @@ app.include_router(project_agent.router, prefix="/api")
 app.include_router(wizard_stream.router, prefix="/api")
 app.include_router(inspiration.router, prefix="/api")
 app.include_router(outlines.router, prefix="/api")
+app.include_router(volumes.router, prefix="/api")  # 分卷（Volume）管理
 app.include_router(outline_transfer.router, prefix="/api")
 app.include_router(characters.router, prefix="/api")
 app.include_router(careers.router, prefix="/api")  # 职业管理API

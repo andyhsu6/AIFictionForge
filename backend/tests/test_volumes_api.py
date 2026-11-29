@@ -257,3 +257,389 @@ async def test_unlink_volume_children_and_project_cleanup(db_session):
     await db_session.commit()
     violations = (await db_session.execute(text("PRAGMA foreign_key_check"))).all()
     assert violations == []
+
+
+# --------------------------------------------------------------------------- #
+# Part 2：分卷 API 契约与主从联动
+# --------------------------------------------------------------------------- #
+from starlette.requests import Request  # noqa: E402
+
+from app.api import volumes as volumes_api  # noqa: E402
+from app.core.errors import ApiError  # noqa: E402
+from app.schemas.volume import (  # noqa: E402
+    VolumeAssignRequest,
+    VolumeCreate,
+    VolumeReorderRequest,
+    VolumeUpdate,
+)
+
+
+def make_request(user_id: str = USER_ID) -> Request:
+    req = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
+    req.state.user_id = user_id
+    return req
+
+
+async def _seed_project(db_session, *, project_id: str = "project-a", outline_mode: str = "one-to-many"):
+    project = Project(
+        id=project_id,
+        user_id=USER_ID,
+        title=f"Project {project_id}",
+        outline_mode=outline_mode,
+        current_words=0,
+    )
+    db_session.add(project)
+    await db_session.commit()
+    return project
+
+
+async def _create_volume(db_session, title="卷之一", project_id="project-a"):
+    return await volumes_api.create_volume(
+        project_id=project_id,
+        payload=VolumeCreate(title=title),
+        request=make_request(),
+        db=db_session,
+    )
+
+
+async def _list(db_session):
+    return await volumes_api.list_volumes(
+        project_id="project-a", request=make_request(), db=db_session
+    )
+
+
+async def _volume_of(db_session, model, row_id: str):
+    return (
+        await db_session.execute(select(model.volume_id).where(model.id == row_id))
+    ).scalar_one()
+
+
+@pytest.mark.anyio
+async def test_volume_crud_and_stats_aggregation(db_session):
+    await _seed_project(db_session)
+    first = await _create_volume(db_session, "卷一")
+    second = await _create_volume(db_session, "卷二")
+
+    assert (first.order_index, first.volume_number) == (1, 1)
+    assert (second.order_index, second.volume_number) == (2, 2)
+
+    db_session.add_all(
+        [
+            Outline(id="o1", project_id="project-a", title="O1", order_index=1, volume_id=first.id),
+            Outline(id="o2", project_id="project-a", title="O2", order_index=2, volume_id=first.id),
+            Outline(id="o3", project_id="project-a", title="O3", order_index=3),
+            Chapter(id="c1", project_id="project-a", chapter_number=1, title="C1",
+                    word_count=100, volume_id=first.id, outline_id="o1"),
+            Chapter(id="c2", project_id="project-a", chapter_number=2, title="C2",
+                    word_count=200, volume_id=first.id, outline_id="o2"),
+            Chapter(id="c3", project_id="project-a", chapter_number=3, title="C3",
+                    word_count=50, volume_id=second.id, outline_id=None),
+            Chapter(id="c4", project_id="project-a", chapter_number=4, title="C4",
+                    word_count=7, outline_id=None),
+        ]
+    )
+    await db_session.commit()
+
+    listing = await _list(db_session)
+    assert listing.total == 2
+    assert [item.title for item in listing.items] == ["卷一", "卷二"]
+
+    first_stats = listing.items[0]
+    assert first_stats.outline_count == 2
+    assert first_stats.chapter_count == 2
+    assert first_stats.word_count == 300
+    assert (first_stats.start_chapter_number, first_stats.end_chapter_number) == (1, 2)
+
+    second_stats = listing.items[1]
+    assert second_stats.outline_count == 0
+    assert second_stats.chapter_count == 1
+    assert second_stats.word_count == 50
+    assert (second_stats.start_chapter_number, second_stats.end_chapter_number) == (3, 3)
+
+    assert listing.unassigned_outline_count == 1
+    assert listing.unassigned_chapter_count == 1
+    assert listing.unassigned_word_count == 7
+
+    updated = await volumes_api.update_volume(
+        project_id="project-a",
+        volume_id=first.id,
+        payload=VolumeUpdate(
+            title="卷一（改）",
+            summary="卷纲内容",
+            time_span="第一年",
+            theme_or_arc="成长",
+            boundary_constraints="不得提及终局",
+            target_chapters=12,
+            status="writing",
+        ),
+        request=make_request(),
+        db=db_session,
+    )
+    assert updated.title == "卷一（改）"
+    assert updated.summary == "卷纲内容"
+    assert updated.status == "writing"
+    assert updated.target_chapters == 12
+    # 更新不影响归属统计
+    assert updated.chapter_count == 2
+
+
+@pytest.mark.anyio
+async def test_volume_reorder_valid_and_mismatch(db_session):
+    await _seed_project(db_session)
+    v1 = await _create_volume(db_session, "卷一")
+    v2 = await _create_volume(db_session, "卷二")
+    v3 = await _create_volume(db_session, "卷三")
+
+    reordered = await volumes_api.reorder_volumes(
+        project_id="project-a",
+        payload=VolumeReorderRequest(ordered_ids=[v3.id, v1.id, v2.id]),
+        request=make_request(),
+        db=db_session,
+    )
+    assert [item.title for item in reordered.items] == ["卷三", "卷一", "卷二"]
+    assert [item.order_index for item in reordered.items] == [1, 2, 3]
+    assert [item.volume_number for item in reordered.items] == [1, 2, 3]
+
+    # 保持卷号不变
+    await volumes_api.reorder_volumes(
+        project_id="project-a",
+        payload=VolumeReorderRequest(
+            ordered_ids=[v1.id, v2.id, v3.id], sync_volume_numbers=False
+        ),
+        request=make_request(),
+        db=db_session,
+    )
+    listing = await _list(db_session)
+    assert [item.volume_number for item in listing.items] == [2, 3, 1]
+
+    with pytest.raises(ApiError) as missing:
+        await volumes_api.reorder_volumes(
+            project_id="project-a",
+            payload=VolumeReorderRequest(ordered_ids=[v1.id, v2.id]),
+            request=make_request(),
+            db=db_session,
+        )
+    assert missing.value.code == "validation.volume_reorder_mismatch"
+
+    await _seed_project(db_session, project_id="project-b")
+    foreign = await _create_volume(db_session, "外部卷", project_id="project-b")
+    with pytest.raises(ApiError) as cross:
+        await volumes_api.reorder_volumes(
+            project_id="project-a",
+            payload=VolumeReorderRequest(ordered_ids=[foreign.id, v1.id, v2.id]),
+            request=make_request(),
+            db=db_session,
+        )
+    assert cross.value.code == "validation.volume_reorder_mismatch"
+
+
+@pytest.mark.anyio
+async def test_volume_assign_one_to_many_cascade_and_range(db_session):
+    await _seed_project(db_session, outline_mode="one-to-many")
+    volume = await _create_volume(db_session)
+    other = await _create_volume(db_session, "卷二")
+
+    db_session.add_all(
+        [
+            Outline(id="o1", project_id="project-a", title="O1", order_index=1),
+            Outline(id="o2", project_id="project-a", title="O2", order_index=2),
+            Chapter(id="c1", project_id="project-a", chapter_number=1, title="C1", outline_id="o1"),
+            Chapter(id="c2", project_id="project-a", chapter_number=2, title="C2", outline_id="o1"),
+            Chapter(id="c3", project_id="project-a", chapter_number=3, title="C3", outline_id="o2"),
+            Chapter(id="c4", project_id="project-a", chapter_number=4, title="C4", outline_id="o2"),
+        ]
+    )
+    await db_session.commit()
+
+    result = await volumes_api.assign_to_volume(
+        project_id="project-a",
+        payload=VolumeAssignRequest(volume_id=volume.id, outline_ids=["o1"]),
+        request=make_request(),
+        db=db_session,
+    )
+    assert result.updated_outlines == 1
+    assert result.updated_chapters == 2
+    assert await _volume_of(db_session, Outline, "o1") == volume.id
+    assert await _volume_of(db_session, Chapter, "c1") == volume.id
+    assert await _volume_of(db_session, Chapter, "c2") == volume.id
+    assert await _volume_of(db_session, Chapter, "c3") is None
+
+    # 按章节号区间归卷
+    result = await volumes_api.assign_to_volume(
+        project_id="project-a",
+        payload=VolumeAssignRequest(
+            volume_id=other.id, chapter_number_range=[3, 4]
+        ),
+        request=make_request(),
+        db=db_session,
+    )
+    assert result.updated_chapters == 2
+    assert await _volume_of(db_session, Chapter, "c3") == other.id
+    assert await _volume_of(db_session, Chapter, "c4") == other.id
+    # 单独移动章节不反向改大纲
+    assert await _volume_of(db_session, Outline, "o2") is None
+
+    # 按大纲序号区间归卷（cascade 关闭时不同步章节）
+    result = await volumes_api.assign_to_volume(
+        project_id="project-a",
+        payload=VolumeAssignRequest(
+            volume_id=other.id, outline_order_range=[1, 2], cascade_chapters=False
+        ),
+        request=make_request(),
+        db=db_session,
+    )
+    assert result.updated_outlines == 2
+    assert result.updated_chapters == 0
+    assert await _volume_of(db_session, Outline, "o1") == other.id
+    assert await _volume_of(db_session, Chapter, "c1") == volume.id
+
+    # 移回未分卷
+    result = await volumes_api.assign_to_volume(
+        project_id="project-a",
+        payload=VolumeAssignRequest(volume_id=None, outline_ids=["o1"], chapter_ids=["c1"]),
+        request=make_request(),
+        db=db_session,
+    )
+    assert result.volume_id is None
+    assert await _volume_of(db_session, Outline, "o1") is None
+    assert await _volume_of(db_session, Chapter, "c1") is None
+
+    # 越权/非法入参
+    with pytest.raises(ApiError) as empty:
+        await volumes_api.assign_to_volume(
+            project_id="project-a",
+            payload=VolumeAssignRequest(volume_id=volume.id),
+            request=make_request(),
+            db=db_session,
+        )
+    assert empty.value.code == "validation.volume_assign_empty"
+
+    with pytest.raises(ApiError) as bad_range:
+        await volumes_api.assign_to_volume(
+            project_id="project-a",
+            payload=VolumeAssignRequest(
+                volume_id=volume.id, chapter_number_range=[5, 2]
+            ),
+            request=make_request(),
+            db=db_session,
+        )
+    assert bad_range.value.code == "validation.volume_assign_invalid_range"
+
+    await _seed_project(db_session, project_id="project-b")
+    foreign = await _create_volume(db_session, "外部卷", project_id="project-b")
+    with pytest.raises(ApiError) as mismatch:
+        await volumes_api.assign_to_volume(
+            project_id="project-a",
+            payload=VolumeAssignRequest(volume_id=foreign.id, chapter_ids=["c1"]),
+            request=make_request(),
+            db=db_session,
+        )
+    assert mismatch.value.code == "not_found.volume"
+
+    with pytest.raises(ApiError) as cross_item:
+        await volumes_api.assign_to_volume(
+            project_id="project-a",
+            payload=VolumeAssignRequest(volume_id=volume.id, chapter_ids=["missing"]),
+            request=make_request(),
+            db=db_session,
+        )
+    assert cross_item.value.code == "validation.volume_project_mismatch"
+
+
+@pytest.mark.anyio
+async def test_volume_assign_one_to_one_bidirectional_including_null_outline_id(db_session):
+    await _seed_project(db_session, outline_mode="one-to-one")
+    volume = await _create_volume(db_session)
+    other = await _create_volume(db_session, "卷二")
+
+    db_session.add_all(
+        [
+            Outline(id="o1", project_id="project-a", title="O1", order_index=1),
+            Outline(id="o2", project_id="project-a", title="O2", order_index=2),
+            Chapter(id="c1", project_id="project-a", chapter_number=1, title="C1", outline_id="o1"),
+            # 历史数据：outline_id 为空，仅靠 chapter_number == order_index 绑定
+            Chapter(id="c2", project_id="project-a", chapter_number=2, title="C2", outline_id=None),
+        ]
+    )
+    await db_session.commit()
+
+    await volumes_api.assign_to_volume(
+        project_id="project-a",
+        payload=VolumeAssignRequest(volume_id=volume.id, outline_ids=["o1", "o2"]),
+        request=make_request(),
+        db=db_session,
+    )
+    assert await _volume_of(db_session, Chapter, "c1") == volume.id
+    assert await _volume_of(db_session, Chapter, "c2") == volume.id
+
+    # 移动章节反向同步大纲（含 outline_id 为空的历史特例）
+    await volumes_api.assign_to_volume(
+        project_id="project-a",
+        payload=VolumeAssignRequest(volume_id=other.id, chapter_ids=["c2"]),
+        request=make_request(),
+        db=db_session,
+    )
+    assert await _volume_of(db_session, Outline, "o2") == other.id
+
+    await volumes_api.assign_to_volume(
+        project_id="project-a",
+        payload=VolumeAssignRequest(volume_id=other.id, chapter_ids=["c1"]),
+        request=make_request(),
+        db=db_session,
+    )
+    assert await _volume_of(db_session, Outline, "o1") == other.id
+
+    # 移回未分卷时双向同步
+    await volumes_api.assign_to_volume(
+        project_id="project-a",
+        payload=VolumeAssignRequest(volume_id=None, chapter_ids=["c1"]),
+        request=make_request(),
+        db=db_session,
+    )
+    assert await _volume_of(db_session, Outline, "o1") is None
+
+
+@pytest.mark.anyio
+async def test_volume_delete_unlinks_and_renumbers(db_session):
+    await _seed_project(db_session)
+    v1 = await _create_volume(db_session, "卷一")
+    v2 = await _create_volume(db_session, "卷二")
+    v3 = await _create_volume(db_session, "卷三")
+
+    db_session.add_all(
+        [
+            Outline(id="o1", project_id="project-a", title="O1", order_index=1, volume_id=v2.id),
+            Chapter(id="c1", project_id="project-a", chapter_number=1, title="C1",
+                    content="保留", word_count=2, outline_id="o1", volume_id=v2.id),
+        ]
+    )
+    await db_session.commit()
+
+    result = await volumes_api.delete_volume(
+        project_id="project-a", volume_id=v2.id, request=make_request(), db=db_session
+    )
+    assert result.unlinked_outlines == 1
+    assert result.unlinked_chapters == 1
+
+    chapter_row = (
+        await db_session.execute(
+            select(Chapter.volume_id, Chapter.content).where(Chapter.id == "c1")
+        )
+    ).one()
+    assert chapter_row.volume_id is None
+    assert chapter_row.content == "保留"
+    assert await _volume_of(db_session, Outline, "o1") is None
+
+    listing = await _list(db_session)
+    assert listing.total == 2
+    assert [item.title for item in listing.items] == ["卷一", "卷三"]
+    assert [item.order_index for item in listing.items] == [1, 2]
+    assert [item.volume_number for item in listing.items] == [1, 2]
+
+    await _seed_project(db_session, project_id="project-b")
+    foreign = await _create_volume(db_session, "外部卷", project_id="project-b")
+    with pytest.raises(ApiError) as not_found:
+        await volumes_api.delete_volume(
+            project_id="project-a", volume_id=foreign.id, request=make_request(), db=db_session
+        )
+    assert not_found.value.code == "not_found.volume"

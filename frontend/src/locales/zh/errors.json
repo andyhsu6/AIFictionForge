@@ -218,6 +218,7 @@
     "skill": "未找到 Skill: {{skill_key}}",
     "task": "任务不存在",
     "user": "用户不存在",
+    "volume": "分卷不存在",
     "writing_style": "写作风格不存在"
   },
   "progress": {
@@ -416,7 +417,11 @@
     "user_delete_blocked": "无法删除该用户（用户不存在或为管理员）",
     "verification_code_format": "请输入6位数字验证码",
     "verification_code_scene": "不支持的验证码场景",
+    "volume_assign_empty": "请至少选择一个大纲、章节或序号区间",
+    "volume_assign_invalid_range": "序号区间不合法，请确认起始值不大于结束值",
     "volume_profile_cannot_be_default": "分卷画像只作用于其章节区间，不能设为项目默认风格",
+    "volume_project_mismatch": "分卷或条目不属于当前项目",
+    "volume_reorder_mismatch": "排序列表必须包含项目全部分卷，请刷新后重试",
     "wizard_fields_missing": "{{fields}} 是必需的参数"
   }
 }
