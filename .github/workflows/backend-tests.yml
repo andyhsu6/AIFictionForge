@@ -62,4 +62,5 @@ jobs:
             backend/tests/test_proxy_env_sanitize.py \
             backend/tests/test_stream_output_cap_retry.py \
             backend/tests/test_output_cap_recovery.py \
+            backend/tests/test_app_version_source.py \
             -q

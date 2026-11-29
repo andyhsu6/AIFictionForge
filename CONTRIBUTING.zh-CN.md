@@ -120,6 +120,8 @@ feat(skill-chat): skill management page refs #21
 - 在 PR **正文**写 `closes #N` 关联 issue（合并自动关闭）；说明改动如何测试。
 - 确认 diff 中不含密钥、`.env` 内容或用户/原文数据。
 - 影响用户可见行为的改动请同步更新文档与 CHANGELOG。
+- **禁止**在普通 PR 中修改 `frontend/package.json` 的 `version` 或新增已发布 `## [x.y.z]` 小节——
+  版本号仅由发版流程统一维护（参见 `docs/releasing.md`）；用户可见变更请写在 `## [Unreleased]` 或 PR 描述中。
 
 ## 报告安全问题
 
