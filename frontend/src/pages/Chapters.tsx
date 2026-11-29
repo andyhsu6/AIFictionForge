@@ -874,6 +874,14 @@ export default function Chapters() {
     return gateMap;
   }, [sortedChapters, analysisTasksMap, t]);
 
+  // 当前编辑章节若被前置章节门禁挡住，在编辑器内直接给出原因
+  // （必须放在早返回之前，保证 Hook 调用顺序稳定）
+  const editorGateReason = useMemo(() => {
+    if (!editingId) return '';
+    const gate = chapterGenerateGateMap[editingId];
+    return gate && !gate.canGenerate ? gate.reason || '' : '';
+  }, [editingId, chapterGenerateGateMap]);
+
   // 当前可被“一键分析”的章节（有内容且未处于完成/进行中）
   const batchAnalyzableChapterCount = useMemo(() => {
     return sortedChapters.filter((chapter) => {
@@ -2742,6 +2750,17 @@ export default function Chapters() {
               })()}
             </Space.Compact>
           </Form.Item>
+
+          {/* 门禁原因常驻展示：按钮置灰仅靠 title 提示太隐蔽，容易误判为按钮坏了 */}
+          {editorGateReason && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 12 }}
+              message={t('gate.lockedTitle')}
+              description={t('gate.lockedHint', { reason: editorGateReason })}
+            />
+          )}
 
 
           {/* 第一行：写作风格 + 叙事角度 */}

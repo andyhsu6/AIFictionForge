@@ -736,6 +736,8 @@ export default interface Resources {
     },
     "gate": {
       "listSep": "、",
+      "lockedHint": "{{reason}}。完成并分析前置章节后，本章的 AI 创作与后台生成会自动解锁（AI 续写需先有正文并选中片段）。",
+      "lockedTitle": "AI 创作已锁定",
       "needAnalyzedPrefix": "需要先分析前置章节：第 {{chapters}} 章 ({{reasons}})",
       "needCompletedPrefix": "需要先完成前置章节：第 {{chapters}} 章",
       "reasonFailed": "分析失败",
