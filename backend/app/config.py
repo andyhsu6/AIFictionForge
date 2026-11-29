@@ -1,7 +1,9 @@
 """应用配置管理"""
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
 from typing import Optional
 from pathlib import Path
+import json
 import logging
 import os
 import uuid
@@ -24,12 +26,41 @@ DATABASE_URL = os.getenv(
 config_logger.debug("数据库类型: SQLite")
 config_logger.debug(f"数据库URL: {DATABASE_URL}")
 
+# ==================== 版本号单一真源 ====================
+# 优先级链：非空 env APP_VERSION > 仓库 frontend/package.json > "dev"。
+# 禁止在此写版本号字面量：真源只有 frontend/package.json，改版本由 scripts/release.sh 负责，
+# 判据见 scripts/check_version_consistency.sh。
+APP_VERSION_PACKAGE_JSON = PROJECT_ROOT.parent / "frontend" / "package.json"
+
+
+def _read_version_from_package_json(path: Path) -> str:
+    """读 package.json 的 version；缺失、JSON 非法、字段非字符串或路径是目录都返回空串。"""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return ""
+    value = raw.get("version") if isinstance(raw, dict) else None
+    return value.strip() if isinstance(value, str) else ""
+
+
+def resolve_app_version() -> str:
+    """解析应用版本号；任何一级取不到就继续下一级，全失败给 "dev"。"""
+    for candidate in (
+        (os.environ.get("APP_VERSION") or "").strip(),
+        _read_version_from_package_json(APP_VERSION_PACKAGE_JSON),
+    ):
+        if candidate:
+            return candidate
+    return "dev"
+
+
 class Settings(BaseSettings):
     """应用配置"""
     
     # 应用配置
     app_name: str = "AIFictionForge"
-    app_version: str = "1.6.0"
+    # 默认值来自 resolve_app_version()；显式设置的非空 APP_VERSION 仍由 pydantic 的环境覆盖胜出
+    app_version: str = Field(default_factory=resolve_app_version)
     app_host: str = "0.0.0.0"
     app_port: int = 8008
     debug: bool = False
@@ -178,6 +209,14 @@ class Settings(BaseSettings):
     WORKSHOP_CLOUD_URL: str = ""  # 云端服务地址（默认空，不指向上游）
     WORKSHOP_API_TIMEOUT: int = 30  # 云端API请求超时时间（秒）
     
+    @field_validator("app_version")
+    @classmethod
+    def _empty_app_version_means_unset(cls, value: str) -> str:
+        # pydantic 把"存在但为空"的环境变量（如 .env 里的 APP_VERSION=）当成已设置，
+        # 此时 default_factory 不会被调用 → /docs 与 /openapi.json 显示空版本。
+        # 空串/纯空白在这里交还解析链，非空显式值原样保留。
+        return value.strip() or resolve_app_version()
+
     class Config:
         env_file = ".env"
         case_sensitive = False
