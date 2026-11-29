@@ -181,6 +181,57 @@ async def test_generated_content_is_preserved_when_save_fails(tmp_path, monkeypa
 
 
 @pytest.mark.anyio
+async def test_batch_creates_and_closes_own_ai_session(tmp_path, monkeypatch):
+    """后台批量任务必须自建 AI 会话并在结束时关闭（不得复用请求级 session）。"""
+    import app.api.settings as settings_api
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    engine, factory = await _make_env(tmp_path)
+    _patch_common(monkeypatch, engine)
+
+    async with factory() as session:
+        session.add(_make_task("b-ai", ["c-lock-1"]))
+        await session.commit()
+
+    recorded = {}
+
+    async def _fake_ai_service(*, user_id, db, usage="default"):
+        recorded["db"] = db
+        return object()
+
+    monkeypatch.setattr(
+        settings_api, "get_user_ai_service_from_db_by_usage", _fake_ai_service
+    )
+
+    closed = []
+    original_close = AsyncSession.close
+
+    async def _record_close(self):
+        closed.append(self)
+        await original_close(self)
+
+    monkeypatch.setattr(AsyncSession, "close", _record_close)
+
+    async def _fake_generate(*args, **kwargs):
+        return {"summary": "ok"}
+
+    monkeypatch.setattr(
+        chapters_api, "generate_single_chapter_for_batch", _fake_generate
+    )
+
+    await chapters_api.execute_batch_generation_in_order(
+        batch_id="b-ai",
+        user_id="u-lock",
+        ai_service=None,
+        enable_mcp=False,
+    )
+
+    assert "db" in recorded, "未在后台自建 AI 服务"
+    assert recorded["db"] in closed, "后台 AI 会话未关闭（NullPool 连接泄漏）"
+    await engine.dispose()
+
+
+@pytest.mark.anyio
 async def test_batch_level_crash_records_real_reason(tmp_path, monkeypatch):
     """批量协程真抛异常（非锁）→ 独立短会话落 failed，error_message 记录真实原因。"""
     engine, factory = await _make_env(tmp_path)

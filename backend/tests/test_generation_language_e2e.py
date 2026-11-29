@@ -334,7 +334,9 @@ def test_batch_endpoint_threads_content_language_into_worker_payload(env, monkey
     )
     assert resp.status_code == 200, resp.text
     assert captured.get("content_language") == "en"
-    assert captured.get("ai_service") is env.fake_ai
+    # issue #327：端点不再透传 HTTP 请求级 AI 服务（其 session 在响应后已关闭），
+    # 后台任务一律自建会话加载配置，避免 NullPool 连接泄漏。
+    assert captured.get("ai_service") is None
 
 
 def test_batch_worker_prompt_construction_resolves_per_gen_language(env):

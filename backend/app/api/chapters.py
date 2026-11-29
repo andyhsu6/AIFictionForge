@@ -2946,7 +2946,6 @@ async def generate_chapter_content_stream(
                     user_id=current_user_id,
                     project_id=project.id,
                     task_id=task_id,
-                    ai_service=user_ai_service
                 )
                 
                 yield await tracker.saving("章节保存完成", 0.8)
@@ -4529,7 +4528,6 @@ async def batch_generate_chapters_in_order(
     batch_request: BatchGenerateRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user_ai_service: AIService = Depends(get_user_ai_service)
 ):
     """
     从指定章节开始，按顺序批量生成指定数量的章节
@@ -4631,7 +4629,6 @@ async def batch_generate_chapters_in_order(
         execute_batch_generation_in_order(
             batch_id=batch_id,
             user_id=user_id,
-            ai_service=user_ai_service,
             custom_model=batch_request.model,
             skill_key=batch_request.skill_key,
             enable_mcp=batch_request.enable_mcp,
@@ -4853,7 +4850,7 @@ async def _update_batch_status_if_running(
 async def execute_batch_generation_in_order(
     batch_id: str,
     user_id: str,
-    ai_service: AIService,
+    ai_service: Optional[AIService] = None,
     custom_model: Optional[str] = None,
     skill_key: Optional[str] = None,
     enable_mcp: bool = True,
@@ -4870,16 +4867,17 @@ async def execute_batch_generation_in_order(
     - 可选同步分析
     """
     db_session = None
+    ai_session = None
     task = None
     write_lock = await get_db_write_lock(user_id)
-    
+
     try:
         logger.info(f"📦 开始执行顺序批量生成任务: {batch_id}")
-        
+
         # 创建独立数据库会话
         from app.database import get_engine
         from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
-        
+
         engine = await get_engine(user_id)
         AsyncSessionLocal = async_sessionmaker(
             engine,
@@ -4887,6 +4885,23 @@ async def execute_batch_generation_in_order(
             expire_on_commit=False
         )
         db_session = AsyncSessionLocal()
+
+        # issue #327：AI 服务必须绑定后台自有会话，绝不复用 HTTP 请求级 session。
+        # 请求会话在响应返回后已被 get_db 关闭，后台继续使用会从 NullPool 静默新开连接
+        # 且无人关闭（GC 报 non-checked-in connection）。
+        if ai_service is None:
+            ai_session_factory = async_sessionmaker(
+                engine,
+                class_=AsyncSession,
+                expire_on_commit=False,
+                autoflush=False,
+            )
+            ai_session = ai_session_factory()
+            from app.api.settings import get_user_ai_service_from_db_by_usage
+
+            ai_service = await get_user_ai_service_from_db_by_usage(
+                user_id=user_id, db=ai_session, usage="default"
+            )
         
         # 获取任务
         task_result = await db_session.execute(
@@ -5288,6 +5303,10 @@ async def execute_batch_generation_in_order(
                 )
         await _mark_batch_failed_after_crash(batch_id, user_id, e)
     finally:
+        # issue #327：AI 服务的后台会话必须显式关闭，NullPool 下漏关就是连接泄漏。
+        if ai_session is not None:
+            with suppress(Exception):
+                await ai_session.close()
         if db_session:
             await db_session.close()
 
