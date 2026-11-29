@@ -5138,11 +5138,41 @@ async def execute_batch_generation_in_order(
                     
                 except Exception as e:
                     last_error = str(e) or type(e).__name__
-                    await db_session.refresh(task)
+                    # issue #327：commit/flush 失败后会话进入 pending-rollback，且已加载的
+                    # ORM 实例被 expire——必须先回滚再按 id 重取；任何实例属性访问都不得
+                    # 发生在回滚之前，否则二次抛 PendingRollbackError 直接打死整批。
+                    try:
+                        await db_session.rollback()
+                    except Exception as rollback_error:
+                        logger.error(
+                            f"❌ 批量任务会话回滚失败: {batch_id}: {rollback_error}"
+                        )
+                    try:
+                        refreshed_task = await db_session.get(
+                            BatchGenerationTask, batch_id
+                        )
+                        refreshed_chapter = (
+                            await db_session.get(Chapter, chapter_id)
+                            if chapter_id
+                            else None
+                        )
+                    except Exception as refresh_error:
+                        refreshed_task, refreshed_chapter = None, None
+                        logger.error(
+                            f"❌ 批量任务会话已不可用，交由外层兜底落真实原因: "
+                            f"{batch_id}: {refresh_error}"
+                        )
+                    if refreshed_task is None:
+                        raise
+                    task = refreshed_task
+                    chapter = refreshed_chapter
                     if task.status in ('cancelled', 'failed'):
                         logger.warning(f"批量任务已被外部标记为 {task.status}，协程退出: {batch_id}")
                         return
-                    error_msg = f"第{chapter.chapter_number if chapter else '?'}章出错: {last_error}"
+                    chapter_number = chapter.chapter_number if chapter else -1
+                    chapter_title = chapter.title if chapter else "未知"
+                    chapter_label = chapter_number if chapter_number != -1 else '?'
+                    error_msg = f"第{chapter_label}章出错: {last_error}"
                     logger.error(f"❌ {error_msg}")
                     
                     retry_count += 1
@@ -5160,12 +5190,12 @@ async def execute_batch_generation_in_order(
                         await asyncio.sleep(wait_time)
                     else:
                         # 达到该异常类型的重试上限，记录失败信息
-                        logger.error(f"❌ 章节生成失败，已达重试上限({retry_allowance}): 第{chapter.chapter_number if chapter else '?'}章")
+                        logger.error(f"❌ 章节生成失败，已达重试上限({retry_allowance}): 第{chapter_label}章")
                         
                         failed_info = {
                             'chapter_id': chapter_id,
-                            'chapter_number': chapter.chapter_number if chapter else -1,
-                            'title': chapter.title if chapter else '未知',
+                            'chapter_number': chapter_number,
+                            'title': chapter_title,
                             'error': last_error,
                             'retry_count': retry_count - 1
                         }
@@ -5178,7 +5208,7 @@ async def execute_batch_generation_in_order(
 
                         # 单章失败只记账，不中断整批：后续章节继续生成，最终汇总统一报告。
                         logger.error(
-                            f"🛑 第{chapter.chapter_number if chapter else '?'}章失败，"
+                            f"🛑 第{chapter_label}章失败，"
                             f"记录后继续下一章（原因: {last_error}）"
                         )
                         # 必须显式退出「单章重试 while」：否则控制流回到
@@ -5239,22 +5269,17 @@ async def execute_batch_generation_in_order(
         
     except Exception as e:
         logger.error(f"❌ 批量生成任务异常: {str(e)}", exc_info=True)
-        if db_session and task:
+        # issue #327：本会话可能停在 pending-rollback（commit 或 autoflush 失败）。复用它
+        # 写终态只会再抛 PendingRollbackError 并被吞掉，真实原因永不落库、兜底回调也因
+        # 协程「正常返回」而失效。先回滚，再用独立短会话条件落 failed。
+        if db_session is not None:
             try:
-                async with write_lock:
-                    updated = await _update_batch_status_if_running(
-                        db_session,
-                        batch_id,
-                        status='failed',
-                        error_message=str(e)[:500],
-                        clear_current=True,
-                    )
-                    if not updated:
-                        logger.warning(
-                            f"⚠️ 批量任务终态已被其他路径写入，跳过异常态覆盖: {batch_id}"
-                        )
-            except Exception as commit_error:
-                logger.error(f"❌ 更新任务失败状态失败: {str(commit_error)}")
+                await db_session.rollback()
+            except Exception as rollback_error:
+                logger.error(
+                    f"❌ 批量任务会话回滚失败: {batch_id}: {rollback_error}"
+                )
+        await _mark_batch_failed_after_crash(batch_id, user_id, e)
     finally:
         if db_session:
             await db_session.close()
