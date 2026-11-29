@@ -10,7 +10,10 @@ import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from datetime import datetime, timedelta
 from asyncio import Queue, Lock
+from contextlib import suppress
 from math import ceil
+
+from sqlalchemy.exc import OperationalError
 
 from app.database import get_db, get_engine
 from app.api.common import verify_project_access
@@ -133,6 +136,10 @@ BATCH_HEARTBEAT_INTERVAL_SECONDS = 60
 # 心跳 ticker 连续失败上限：瞬时 DB 抖动（database is locked）不应让 ticker 永久退出，
 # 连续失败达到该次数才放弃（放弃后由陈旧回收兜底）。
 BATCH_HEARTBEAT_MAX_FAILURES = 3
+
+# 成稿落库（issue #327）：遇写锁冲突重试整个写单元的尝试次数。重试全部失败时先把正文
+# 写进断点草稿再抛错，确保「生成完了却白丢」不再发生。
+BATCH_SAVE_ATTEMPTS = 3
 
 # 章内 AI 续写（continue 模式）分段/能力参数（W5 冻结契约；字数即 len(str)）
 SINGLE_REQUEST_MAX_CHARS = 12000
@@ -5285,6 +5292,107 @@ async def execute_batch_generation_in_order(
             await db_session.close()
 
 
+async def _write_batch_chapter_once(
+    db_session: AsyncSession,
+    *,
+    chapter_id: str,
+    project_id: str,
+    content: str,
+    history_prompt: str,
+) -> int:
+    """单次写单元：按 id 重取 → 覆盖成稿 → 计数/历史 → commit，返回字数。"""
+    chapter = await db_session.get(Chapter, chapter_id)
+    if chapter is None:
+        raise RuntimeError(f"章节不存在: {chapter_id}")
+    project = await db_session.get(Project, project_id)
+    if project is None:
+        raise RuntimeError(f"项目不存在: {project_id}")
+
+    old_word_count = chapter.word_count or 0
+    new_word_count = len(content)
+    chapter.content = content
+    chapter.word_count = new_word_count
+    chapter.status = "completed"
+    chapter.summary = _build_lightweight_chapter_summary(content)
+    project.current_words = (project.current_words or 0) - old_word_count + new_word_count
+    db_session.add(
+        GenerationHistory(
+            project_id=project_id,
+            chapter_id=chapter_id,
+            prompt=history_prompt,
+            generated_content=content[:500],
+            model="default",
+        )
+    )
+    await db_session.commit()
+    return new_word_count
+
+
+async def _preserve_generated_content(
+    db_session: AsyncSession, chapter_id: str, content: str
+) -> None:
+    """落库彻底失败时把正文写进断点草稿（独立短会话），正文绝不白丢。"""
+    try:
+        chapter = await db_session.get(Chapter, chapter_id)
+        if chapter is None:
+            return
+        checkpointer = ChapterCheckpointer(db_session, chapter)
+        if not checkpointer.enabled:
+            return
+        await checkpointer.maybe_checkpoint(content, force=True)
+        logger.warning(
+            f"💾 成稿落库失败，已将正文写入断点草稿: chapter={chapter_id}, chars={len(content)}"
+        )
+    except Exception as exc:  # noqa: BLE001 - 保底动作失败只记日志，不得掩盖原始错误
+        logger.error(f"❌ 保存已生成正文失败: chapter={chapter_id}: {exc}")
+
+
+async def _save_batch_chapter_content(
+    db_session: AsyncSession,
+    *,
+    write_lock: Lock,
+    chapter_id: str,
+    project_id: str,
+    content: str,
+    history_prompt: str,
+) -> int:
+    """把成稿写回章节行：遇 `database is locked` 重试**整个写单元**（issue #327）。
+
+    直接重试 `commit()` 没有意义——失败后会话停在 pending-rollback，必须 rollback 再
+    按 id 重取并重新赋值。重试全部失败时先把正文写进断点草稿，再抛错让上层记失败，
+    保证「生成完了却白丢」不再发生。
+    """
+    last_error: Optional[BaseException] = None
+    for attempt in range(1, BATCH_SAVE_ATTEMPTS + 1):
+        async with write_lock:
+            try:
+                return await _write_batch_chapter_once(
+                    db_session,
+                    chapter_id=chapter_id,
+                    project_id=project_id,
+                    content=content,
+                    history_prompt=history_prompt,
+                )
+            except OperationalError as exc:
+                last_error = exc
+                with suppress(Exception):
+                    await db_session.rollback()
+                retryable = "locked" in str(exc).lower()
+                if not retryable or attempt >= BATCH_SAVE_ATTEMPTS:
+                    break
+                logger.warning(
+                    f"⚠️ 成稿落库遭遇写锁冲突（{attempt}/{BATCH_SAVE_ATTEMPTS}），"
+                    f"回滚后重试整个写单元: chapter={chapter_id}"
+                )
+        # 退避放在进程内写锁之外：不占着锁空等 SQLite 释放
+        await asyncio.sleep(min(2 ** attempt, 10))
+
+    await _preserve_generated_content(db_session, chapter_id, content)
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError(f"成稿落库失败: chapter={chapter_id}")
+
+
 async def generate_single_chapter_for_batch(
     db_session: AsyncSession,
     chapter: Chapter,
@@ -5677,31 +5785,16 @@ async def generate_single_chapter_for_batch(
         logger.info(f"🛑 批量生成保存前被取消: batch={batch_id}, chapter={chapter.id}")
         raise Exception("批量生成任务已取消")
     
-    # 更新章节内容到数据库（使用锁保护）
-    async with write_lock:
-        old_word_count = chapter.word_count or 0
-        chapter.content = full_content
-        new_word_count = len(full_content)
-        chapter.word_count = new_word_count
-        chapter.status = "completed"
-        chapter.summary = _build_lightweight_chapter_summary(full_content)
-        
-        # 更新项目字数
-        project.current_words = project.current_words - old_word_count + new_word_count
-        
-        # 记录生成历史
-        history = GenerationHistory(
-            project_id=chapter.project_id,
-            chapter_id=chapter.id,
-            prompt=f"批量生成: 第{chapter.chapter_number}章 {chapter.title}",
-            generated_content=full_content[:500] if len(full_content) > 500 else full_content,
-            model="default"
-        )
-        db_session.add(history)
-        
-        await db_session.commit()
-        await db_session.refresh(chapter)
-    
+    # 更新章节内容到数据库（issue #327：重试整个写单元，失败前先保住正文）
+    new_word_count = await _save_batch_chapter_content(
+        db_session,
+        write_lock=write_lock,
+        chapter_id=chapter.id,
+        project_id=chapter.project_id,
+        content=full_content,
+        history_prompt=f"批量生成: 第{chapter.chapter_number}章 {chapter.title}",
+    )
+
     logger.info(f"✅ 单章节生成完成: 第{chapter.chapter_number}章，共 {new_word_count} 字")
     
     # 生成简短摘要返回

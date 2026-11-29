@@ -16,6 +16,7 @@ import asyncio
 from datetime import datetime
 
 import pytest
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.database
@@ -140,6 +141,42 @@ async def test_commit_failure_rolls_back_and_keeps_batch_alive(tmp_path, monkeyp
         # 真实原因必须落库，不得退化成心跳超时
         assert "心跳超时" not in (row.error_message or "")
 
+    await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_generated_content_is_preserved_when_save_fails(tmp_path, monkeypatch):
+    """落库彻底失败时正文必须写进断点草稿（这一条对应事故里 7709 字白丢）。"""
+    engine, factory = await _make_env(tmp_path)
+
+    async def _always_locked(*args, **kwargs):
+        raise OperationalError(
+            "UPDATE chapters", {}, Exception("database is locked")
+        )
+
+    async def _no_sleep(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(chapters_api, "_write_batch_chapter_once", _always_locked)
+    monkeypatch.setattr(chapters_api, "BATCH_SAVE_ATTEMPTS", 2)
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+
+    body = "生" * 600
+    async with factory() as session:
+        with pytest.raises(OperationalError):
+            await chapters_api._save_batch_chapter_content(
+                session,
+                write_lock=asyncio.Lock(),
+                chapter_id="c-lock-1",
+                project_id="p-lock",
+                content=body,
+                history_prompt="stub",
+            )
+
+    async with factory() as session:
+        chapter = await session.get(Chapter, "c-lock-1")
+        assert chapter.content == body, "落库失败时正文必须已写入断点草稿"
+        assert chapter.status == "writing"
     await engine.dispose()
 
 
