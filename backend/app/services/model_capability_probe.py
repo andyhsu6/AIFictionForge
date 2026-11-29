@@ -69,6 +69,7 @@ from app.core.errors import ApiError
 from app.logger import get_logger
 from app.models.settings import Settings
 from app.services.ai_clients.output_caps import learn_output_ceiling
+from app.services.ai_config import HTTPClientConfig
 
 logger = get_logger(__name__)
 
@@ -288,6 +289,9 @@ def create_probe_client(transport: Optional[httpx.AsyncBaseTransport] = None) ->
             pool=PROBE_CONNECT_TIMEOUT_SECONDS,
         ),
         follow_redirects=False,
+        # 与主链路一致：AI_HTTP_TRUST_ENV=false 时探测也必须直连，
+        # 否则用户排障时会出现「探测走代理、正文直连」的分裂行为。
+        trust_env=HTTPClientConfig().trust_env,
     )
 
 

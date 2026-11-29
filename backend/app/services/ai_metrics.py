@@ -134,7 +134,17 @@ class AICallMetrics:
             self.usage = usage
         if error is not None:
             self.error_type = type(error).__name__
-            self.error_message = self._truncate(str(error), 180)
+            # httpx 的 ConnectError('')/ConnectTimeout('') 自身没有 message，
+            # 只记 str(error) 会让日志里的异常摘要变成空值（真正的成因在异常链里）。
+            raw_msg = str(error).strip()
+            if not raw_msg:
+                try:
+                    from app.services.ai_clients.base_client import format_exception_chain
+
+                    raw_msg = format_exception_chain(error)
+                except Exception:
+                    raw_msg = repr(error)
+            self.error_message = self._truncate(raw_msg, 180)
 
     def merge_tool_metrics(self, tool_metrics: ToolCallMetrics) -> None:
         self.tool_metrics = tool_metrics

@@ -5,7 +5,7 @@ import json
 import time
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
-from typing import Any, AsyncGenerator, Dict, Optional
+from typing import Any, AsyncGenerator, AsyncIterator, Dict, Optional
 
 import httpx
 
@@ -40,6 +40,64 @@ UPSTREAM_BODY_MARKER = "上游响应: "
 UPSTREAM_BODY_PREVIEW_CHARS = 200
 # 配合 TaskProgressTracker.error 前缀「失败: 」不超 status_message String(500)（models/background_task.py）
 UPSTREAM_ENRICHED_MAX_CHARS = 450
+
+
+def format_exception_chain(exc: Optional[BaseException], max_depth: int = 6) -> str:
+    """沿 __cause__ / __context__ 拼接异常链。
+
+    httpx 抛出的 ConnectError('') / ConnectTimeout('') 常常自身没有 message，
+    真正的成因（EndOfStream / TimeoutError）只在异常链里。日志不带链就等于悬案。
+    """
+    parts: list = []
+    seen: set = set()
+    current = exc
+    while current is not None and len(parts) < max_depth and id(current) not in seen:
+        seen.add(id(current))
+        name = type(current).__name__
+        message = str(current).strip()
+        parts.append(f"{name}: {message}" if message else name)
+        current = current.__cause__ or current.__context__
+    return " -> ".join(parts) if parts else "unknown"
+
+
+def _decode_route_part(value: Any) -> str:
+    """把 httpx URL 的 bytes/str/int 片段解码为纯文本（仅用于脱敏展示）。"""
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        try:
+            return value.decode("utf-8", "replace")
+        except Exception:
+            return ""
+    return str(value)
+
+
+def describe_transport_route(client: httpx.AsyncClient, url: str) -> str:
+    """描述请求实际走的传输路由（脱敏）：direct / proxy(scheme://host:port)。
+
+    兼容直连（pool 无 _proxy_url）、MockTransport（transport 无 _pool）、
+    HTTP/SOCKS5 代理（URL 通常含 user:pass@）。刻意只取 scheme/host/port，
+    绝不读取或输出 userinfo，任何反射失败都降级为 unknown 而不是抛错。
+    """
+    try:
+        transport_for_url = getattr(client, "_transport_for_url", None)
+        transport = transport_for_url(httpx.URL(url)) if callable(transport_for_url) else None
+        pool = getattr(transport, "_pool", None)
+        proxy_url = getattr(pool, "_proxy_url", None)
+        if proxy_url is None:
+            return "direct"
+        scheme = _decode_route_part(getattr(proxy_url, "scheme", None))
+        host = _decode_route_part(getattr(proxy_url, "host", None))
+        port = _decode_route_part(getattr(proxy_url, "port", None))
+        if not host:
+            return "proxy"
+        if scheme and port:
+            return f"proxy({scheme}://{host}:{port})"
+        if scheme:
+            return f"proxy({scheme}://{host})"
+        return "proxy"
+    except Exception:
+        return "unknown"
 
 
 def _debug_response_headers(response: httpx.Response) -> Dict[str, Optional[str]]:
@@ -361,9 +419,10 @@ class BaseAIClient(ABC):
         self.http_client = self._get_or_create_client()
 
     def _get_client_key(self) -> str:
-        """生成客户端唯一键"""
+        """生成客户端唯一键（含 trust_env 标识，避免同一 (base_url, api_key) 串池）"""
         key_hash = hashlib.md5(self.api_key.encode()).hexdigest()[:8]
-        return f"{self.__class__.__name__}_{self.base_url}_{key_hash}"
+        env_tag = "env" if self.config.http.trust_env else "direct"
+        return f"{self.__class__.__name__}_{self.base_url}_{key_hash}_{env_tag}"
 
     def _get_or_create_client(self) -> httpx.AsyncClient:
         """获取或创建 HTTP 客户端"""
@@ -388,9 +447,15 @@ class BaseAIClient(ABC):
                 max_connections=http_cfg.max_connections,
                 keepalive_expiry=http_cfg.keepalive_expiry,
             ),
+            trust_env=http_cfg.trust_env,
         )
         _http_client_pool[client_key] = client
-        logger.info(f"✅ 创建 HTTP 客户端: {client_key}")
+        logger.info(
+            "✅ 创建 HTTP 客户端: %s (trust_env=%s, route=%s)",
+            client_key,
+            http_cfg.trust_env,
+            describe_transport_route(client, self.base_url),
+        )
         return client
 
     def _reset_http_client(self, failed_client: Optional[httpx.AsyncClient] = None) -> httpx.AsyncClient:
@@ -518,6 +583,78 @@ class BaseAIClient(ABC):
                     self._reset_http_client(req_client)
                     if attempt == retry_cfg.max_retries - 1:
                         raise
+
+    @asynccontextmanager
+    async def _stream_with_retry(
+        self,
+        method: str,
+        endpoint: str,
+        payload: Dict[str, Any],
+    ) -> AsyncIterator[tuple]:
+        """建立流式连接，并在建连阶段独立重试。
+
+        语义：总建连尝试 = 1 + retry.stream_connect_max_retries；只有
+        httpx.TransportError（建连/取响应头失败）才重试，退避 1s/2s/4s。
+        信号量覆盖整个流式响应生命周期（yield 结束后才释放），因此真实并发
+        受 rate_limit.max_concurrent_requests 约束。
+
+        调用方必须在响应体迭代完毕后正常退出；若在 yield 中抛错，这里负责
+        关闭响应流，绝不对未进入的上下文管理器调用 __aexit__。
+        """
+        url = f"{self.base_url}{endpoint}"
+        headers = self._build_headers()
+        retry_cfg = self.config.retry
+        rate_cfg = self.config.rate_limit
+        semaphore = _get_semaphore(rate_cfg.max_concurrent_requests)
+        total_attempts = 1 + max(0, int(retry_cfg.stream_connect_max_retries))
+
+        async with _acquire_slot(semaphore, rate_cfg.max_concurrent_requests, endpoint):
+            await asyncio.sleep(rate_cfg.request_delay)
+
+            for attempt in range(total_attempts):
+                if attempt > 0:
+                    delay = min(
+                        retry_cfg.stream_connect_base_delay
+                        * (retry_cfg.exponential_base ** (attempt - 1)),
+                        retry_cfg.max_delay,
+                    )
+                    logger.warning(
+                        "⚠️ 流式建连重试 %s/%s，等待 %.1fs",
+                        attempt,
+                        total_attempts - 1,
+                        delay,
+                    )
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+
+                req_client = self.http_client
+                stream_cm = req_client.stream(method, url, headers=headers, json=payload)
+                try:
+                    response = await stream_cm.__aenter__()
+                except httpx.TransportError as e:
+                    self._reset_http_client(req_client)
+                    logger.error(
+                        "流式建连失败: stage=connect_or_headers attempt=%s/%s endpoint=%s "
+                        "route=%s trust_env=%s exception_chain=%s",
+                        attempt + 1,
+                        total_attempts,
+                        endpoint,
+                        describe_transport_route(req_client, url),
+                        self.config.http.trust_env,
+                        format_exception_chain(e),
+                    )
+                    if attempt == total_attempts - 1:
+                        raise
+                    continue
+
+                try:
+                    yield response, req_client
+                except BaseException as e:
+                    await stream_cm.__aexit__(type(e), e, e.__traceback__)
+                    raise
+                else:
+                    await stream_cm.__aexit__(None, None, None)
+                return
 
     @abstractmethod
     async def chat_completion(

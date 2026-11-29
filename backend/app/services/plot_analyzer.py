@@ -2,6 +2,7 @@
 from typing import Dict, Any, List, Optional, Callable, Awaitable
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.ai_service import AIService
+from app.services.ai_clients.base_client import format_exception_chain
 from app.services.json_helper import loads_json
 from app.services.prompt_service import prompt_service, PromptService
 from app.logger import get_logger, safe_preview
@@ -95,11 +96,11 @@ class PlotAnalyzer:
         self.last_error: Optional[str] = None
         logger.debug(f"章节分析提示词完成: chapter_number={chapter_number}, prompt_length={len(prompt)}")
         for attempt in range(1, max_retries + 1):
+            accumulated_text = ""
             try:
                 # 调用AI进行分析
                 logger.info(f"  📡 调用AI分析(内容长度: {len(analysis_content)}字, 尝试 {attempt}/{max_retries})...")
-                accumulated_text = ""
-                
+
                 try:
                     async for chunk in self.ai_service.generate_text_stream(
                         prompt=prompt,
@@ -120,6 +121,8 @@ class PlotAnalyzer:
                 except Exception as stream_error:
                     logger.error(
                         f"❌ 流式生成出错: {str(stream_error) or type(stream_error).__name__}"
+                        f"; exception_chain={format_exception_chain(stream_error)}"
+                        f"; 已累积={len(accumulated_text)}字"
                     )
                     raise
                 
@@ -180,9 +183,18 @@ class PlotAnalyzer:
             except asyncio.CancelledError:
                 raise
             except Exception as e:
+                chain = format_exception_chain(e)
                 last_error = str(e) or type(e).__name__
-                self.last_error = last_error
-                logger.error(f"❌ 章节分析异常(尝试 {attempt}/{max_retries}): {last_error}")
+                self.last_error = (
+                    last_error
+                    if chain in (last_error, type(e).__name__)
+                    else f"{last_error}（异常链: {chain}）"
+                )
+                logger.error(
+                    f"❌ 章节分析异常(尝试 {attempt}/{max_retries}): {last_error}"
+                    f"; exception_chain={chain}"
+                    f"; 已累积={len(accumulated_text)}字"
+                )
                 
                 if attempt < max_retries:
                     wait_time = (

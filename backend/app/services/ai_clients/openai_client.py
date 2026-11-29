@@ -17,7 +17,12 @@ from app.utils.reasoning_text import (
     strip_think_tags,
     uses_minimax_api,
 )
-from .base_client import BaseAIClient, _enrich_http_status_error
+from .base_client import (
+    BaseAIClient,
+    _enrich_http_status_error,
+    describe_transport_route,
+    format_exception_chain,
+)
 
 logger = get_logger(__name__)
 
@@ -265,20 +270,37 @@ class OpenAIClient(BaseAIClient):
         # 该网关已被证明不接受此字段时不再发（否则每次生成都要先吃一次 400）。
         if reasoning_effort and reasoning_effort_supported(self.base_url):
             payload["reasoning_effort"] = reasoning_effort
-        
+
         tool_calls_buffer = {}  # 收集工具调用块
         content_chars = 0
         reasoning_chars = 0
         finish_reason = None
-        
-        stream_client = self.http_client
+
+        # 降级重试所需的参数必须带到 async with 之外：信号量在退出流上下文时才释放，
+        # 递归重试若发生在上下文内就会自死锁（max_concurrent_requests=1 时必现）。
+        stream_client: Optional[httpx.AsyncClient] = None
+        retry_kwargs: Optional[Dict[str, Any]] = None
+        remember_ceiling_after_success: Optional[int] = None
+        # 终态事件（tool_calls / done）延后到信号量释放之后再抛给调用方：
+        # 调用方收到 tool_calls 会去跑 MCP 并再次发起流式请求，持有槽位时会重入死锁。
+        terminal_events: list = []
+        stage = "connect_or_headers"
+        cf_ray: Optional[str] = None
+        x_request_id: Optional[str] = None
+
         try:
-            async with await self._request_with_retry("POST", "/chat/completions", payload, stream=True) as response:
+            async with self._stream_with_retry("POST", "/chat/completions", payload) as (
+                response,
+                stream_client,
+            ):
+                cf_ray = response.headers.get("cf-ray")
+                x_request_id = response.headers.get("x-request-id") or response.headers.get("request-id")
                 try:
                     response.raise_for_status()
                 except httpx.HTTPStatusError as e:
                     # 必须在流上下文内 await 读取 body，退出 async with 后将无法再读取
                     enriched = await _enrich_http_status_error(e)
+                    status_code = getattr(e.response, "status_code", None)
                     # 兼容不支持 stream_options.include_usage 的网关：去掉该字段重试一次。
                     # 先记忆 base_url 再递归，嵌套调用的 _build_payload 就不会再加回来，
                     # 因此不会无限递归；该 base_url 后续请求也不再先撞一次 400。
@@ -288,22 +310,20 @@ class OpenAIClient(BaseAIClient):
                             "网关不接受 stream_options.include_usage，去掉该字段重试一次: "
                             "model=%s, status=%s, body=%s",
                             model,
-                            getattr(e.response, "status_code", None),
+                            status_code,
                             str(enriched)[:200],
                         )
-                        async for retry_chunk in self.chat_completion_stream(
-                            messages=messages,
-                            model=model,
-                            temperature=temperature,
-                            max_tokens=max_tokens,
-                            tools=tools,
-                            tool_choice=tool_choice,
-                            response_format=response_format,
-                            reasoning_effort=reasoning_effort,
-                        ):
-                            yield retry_chunk
-                        return
-                    if reasoning_effort and _mentions_reasoning_effort(str(enriched)):
+                        retry_kwargs = {
+                            "messages": messages,
+                            "model": model,
+                            "temperature": temperature,
+                            "max_tokens": max_tokens,
+                            "tools": tools,
+                            "tool_choice": tool_choice,
+                            "response_format": response_format,
+                            "reasoning_effort": reasoning_effort,
+                        }
+                    elif reasoning_effort and _mentions_reasoning_effort(str(enriched)):
                         # 网关不认这个字段：记忆到 base_url，去掉字段原地重试一次。
                         # 递归有界：重试时 reasoning_effort=None，不再进入本分支。
                         mark_reasoning_effort_unsupported(self.base_url)
@@ -312,24 +332,22 @@ class OpenAIClient(BaseAIClient):
                             "model=%s, effort=%s, status=%s, body=%s",
                             model,
                             reasoning_effort,
-                            getattr(e.response, "status_code", None),
+                            status_code,
                             str(enriched)[:200],
                         )
-                        async for retry_chunk in self.chat_completion_stream(
-                            messages=messages,
-                            model=model,
-                            temperature=temperature,
-                            max_tokens=max_tokens,
-                            tools=tools,
-                            tool_choice=tool_choice,
-                            response_format=response_format,
-                            reasoning_effort=None,
-                        ):
-                            yield retry_chunk
-                        return
-                    if (
+                        retry_kwargs = {
+                            "messages": messages,
+                            "model": model,
+                            "temperature": temperature,
+                            "max_tokens": max_tokens,
+                            "tools": tools,
+                            "tool_choice": tool_choice,
+                            "response_format": response_format,
+                            "reasoning_effort": None,
+                        }
+                    elif (
                         response_format
-                        and getattr(e.response, "status_code", None) == 400
+                        and status_code == 400
                         and "response_format" in str(enriched).lower()
                     ):
                         # 网关/模型不接受 response_format：去掉该字段原地重试一次。
@@ -338,177 +356,215 @@ class OpenAIClient(BaseAIClient):
                             "网关不接受 response_format，去掉该字段重试一次: "
                             "model=%s, status=%s, body=%s",
                             model,
-                            getattr(e.response, "status_code", None),
+                            status_code,
                             str(enriched)[:200],
                         )
-                        async for retry_chunk in self.chat_completion_stream(
-                            messages=messages,
-                            model=model,
-                            temperature=temperature,
-                            max_tokens=max_tokens,
-                            tools=tools,
-                            tool_choice=tool_choice,
-                            response_format=None,
-                            reasoning_effort=reasoning_effort,
-                        ):
-                            yield retry_chunk
-                        return
-                    # 网关报出了更低的上限（issue #147）：预算给足后第一次撞上就在这里
-                    # 原地重发，不让这次生成白失败。`clamp_to_known_ceiling` 保证下一次
-                    # payload 的 max_tokens <= learned；学到同值不会再次变小（learn 只在
-                    # value < requested 时记录），故递归有界。
-                    learned = learn_output_ceiling(
-                        base_url=self.base_url,
-                        model=model,
-                        body=str(enriched),
-                        requested_max_tokens=payload["max_tokens"],
-                    )
-                    if (
-                        learned is None
-                        and payload["max_tokens"] > _MAX_TOKENS_REJECTION_FALLBACK
-                        and _mentions_max_tokens_limit(str(enriched))
-                    ):
-                        # 报错没给数字（学不到上限）：退到保守预算原地重试一次。
-                        # 递归有界：退到 64000 后再被拒时该分支不再成立，直接抛错。
-                        # 下界：请求值本身 ≤ 64000 时不走这条（否则等于空试一次），
-                        # 这类模型维持原来的"拒绝即失败"行为。
-                        logger.warning(
-                            "网关拒绝 max_tokens 但未报出上限，退到保守预算重试一次: "
-                            "model=%s, max_tokens=%s -> %s, body=%s",
-                            model,
-                            payload["max_tokens"],
-                            _MAX_TOKENS_REJECTION_FALLBACK,
-                            str(enriched)[:200],
-                        )
-                        async for retry_chunk in self.chat_completion_stream(
-                            messages=messages,
-                            model=model,
-                            temperature=temperature,
-                            max_tokens=_MAX_TOKENS_REJECTION_FALLBACK,
-                            tools=tools,
-                            tool_choice=tool_choice,
-                            response_format=response_format,
-                            reasoning_effort=reasoning_effort,
-                        ):
-                            yield retry_chunk
-                        # 重试成功才记：该 (网关, 模型) 下次直接用已验证的预算，
-                        # 不再固定多付一次注定失败的 400。
-                        remember_output_ceiling(
+                        retry_kwargs = {
+                            "messages": messages,
+                            "model": model,
+                            "temperature": temperature,
+                            "max_tokens": max_tokens,
+                            "tools": tools,
+                            "tool_choice": tool_choice,
+                            "response_format": None,
+                            "reasoning_effort": reasoning_effort,
+                        }
+                    else:
+                        # 网关报出了更低的上限（issue #147）：预算给足后第一次撞上就在这里
+                        # 原地重发，不让这次生成白失败。`clamp_to_known_ceiling` 保证下一次
+                        # payload 的 max_tokens <= learned；学到同值不会再次变小（learn 只在
+                        # value < requested 时记录），故递归有界。
+                        learned = learn_output_ceiling(
                             base_url=self.base_url,
                             model=model,
-                            ceiling=_MAX_TOKENS_REJECTION_FALLBACK,
+                            body=str(enriched),
+                            requested_max_tokens=payload["max_tokens"],
                         )
-                        return
-                    if learned is not None and learned < payload["max_tokens"]:
-                        logger.warning(
-                            "网关报出更低的输出上限，按该上限原地重试一次: "
-                            "model=%s, max_tokens=%s -> %s, status=%s, body=%s",
-                            model,
-                            payload["max_tokens"],
-                            learned,
-                            getattr(e.response, "status_code", None),
-                            str(enriched)[:200],
-                        )
-                        async for retry_chunk in self.chat_completion_stream(
-                            messages=messages,
-                            model=model,
-                            temperature=temperature,
-                            max_tokens=learned,
-                            tools=tools,
-                            tool_choice=tool_choice,
-                            response_format=response_format,
-                            reasoning_effort=reasoning_effort,
+                        if (
+                            learned is None
+                            and payload["max_tokens"] > _MAX_TOKENS_REJECTION_FALLBACK
+                            and _mentions_max_tokens_limit(str(enriched))
                         ):
-                            yield retry_chunk
-                        return
-                    raise enriched from e
-                try:
-                    async for line in response.aiter_lines():
-                        data_str = sse_data_payload(line)
-                        if data_str is None:
-                            continue
-                        if data_str == "[DONE]":
-                            if tool_calls_buffer:
-                                yield {"tool_calls": list(tool_calls_buffer.values()), "done": True}
-                            if not content_chars:
-                                logger.warning(
-                                    "流式响应结束但正文为空: model=%s reasoning_chars=%s finish_reason=%s tool_calls=%s",
-                                    model,
-                                    reasoning_chars,
-                                    finish_reason,
-                                    bool(tool_calls_buffer),
-                                )
-                            yield {"done": True, "finish_reason": finish_reason}
-                            break
-                        try:
-                            data = json.loads(data_str)
-                            choices = data.get("choices", [])
-                            # usage 必须在 choices 之外解析：开启 include_usage 后，
-                            # 携带 usage 的最后一个 chunk 是 `choices: []`（实测 glm 网关），
-                            # 放在 if choices 里会把它整个丢掉 → reasoning_tokens 永远拿不到。
-                            usage = data.get("usage")
-                            if usage:
-                                yield {
-                                    "usage": {
-                                        "prompt_tokens": usage.get("prompt_tokens"),
-                                        "completion_tokens": usage.get("completion_tokens"),
-                                        "total_tokens": usage.get("total_tokens"),
-                                        "completion_tokens_details": usage.get("completion_tokens_details"),
-                                    }
-                                }
-                            if choices and len(choices) > 0:
-                                choice = choices[0]
-                                finish_reason = choice.get("finish_reason") or finish_reason
-                                delta = choice.get("delta") or {}
-                                content, reasoning = split_content_and_reasoning(delta)
-                                if not content:
-                                    content = ""
-                                
-                                # 检查工具调用
-                                tc_list = delta.get("tool_calls")
-                                if tc_list:
-                                    for tc in tc_list:
-                                        index = tc.get("index", 0)
-                                        if index not in tool_calls_buffer:
-                                            tool_calls_buffer[index] = tc
-                                        else:
-                                            existing = tool_calls_buffer[index]
-                                            # 合并 function.arguments
-                                            if "function" in tc and "function" in existing:
-                                                if tc["function"].get("arguments"):
-                                                    existing["function"]["arguments"] = (
-                                                        existing["function"].get("arguments", "") +
-                                                        tc["function"]["arguments"]
-                                                    )
+                            # 报错没给数字（学不到上限）：退到保守预算原地重试一次。
+                            # 递归有界：退到 64000 后再被拒时该分支不再成立，直接抛错。
+                            # 下界：请求值本身 ≤ 64000 时不走这条（否则等于空试一次），
+                            # 这类模型维持原来的"拒绝即失败"行为。
+                            logger.warning(
+                                "网关拒绝 max_tokens 但未报出上限，退到保守预算重试一次: "
+                                "model=%s, max_tokens=%s -> %s, body=%s",
+                                model,
+                                payload["max_tokens"],
+                                _MAX_TOKENS_REJECTION_FALLBACK,
+                                str(enriched)[:200],
+                            )
+                            retry_kwargs = {
+                                "messages": messages,
+                                "model": model,
+                                "temperature": temperature,
+                                "max_tokens": _MAX_TOKENS_REJECTION_FALLBACK,
+                                "tools": tools,
+                                "tool_choice": tool_choice,
+                                "response_format": response_format,
+                                "reasoning_effort": reasoning_effort,
+                            }
+                            # 重试成功才记：该 (网关, 模型) 下次直接用已验证的预算，
+                            # 不再固定多付一次注定失败的 400。失败时绝不污染缓存。
+                            remember_ceiling_after_success = _MAX_TOKENS_REJECTION_FALLBACK
+                        elif learned is not None and learned < payload["max_tokens"]:
+                            logger.warning(
+                                "网关报出更低的输出上限，按该上限原地重试一次: "
+                                "model=%s, max_tokens=%s -> %s, status=%s, body=%s",
+                                model,
+                                payload["max_tokens"],
+                                learned,
+                                status_code,
+                                str(enriched)[:200],
+                            )
+                            retry_kwargs = {
+                                "messages": messages,
+                                "model": model,
+                                "temperature": temperature,
+                                "max_tokens": learned,
+                                "tools": tools,
+                                "tool_choice": tool_choice,
+                                "response_format": response_format,
+                                "reasoning_effort": reasoning_effort,
+                            }
+                        else:
+                            raise enriched from e
 
-                                if reasoning:
-                                    reasoning_chars += len(reasoning)
-                                    logger.debug(
-                                        "丢弃推理增量以免混入正文: model=%s reasoning_chars=%s",
-                                        model,
-                                        len(reasoning),
+                if retry_kwargs is None:
+                    stage = "stream_body"
+                    try:
+                        async for line in response.aiter_lines():
+                            data_str = sse_data_payload(line)
+                            if data_str is None:
+                                continue
+                            if data_str == "[DONE]":
+                                if tool_calls_buffer:
+                                    terminal_events.append(
+                                        {"tool_calls": list(tool_calls_buffer.values()), "done": True}
                                     )
+                                if not content_chars:
+                                    logger.warning(
+                                        "流式响应结束但正文为空: model=%s reasoning_chars=%s finish_reason=%s tool_calls=%s",
+                                        model,
+                                        reasoning_chars,
+                                        finish_reason,
+                                        bool(tool_calls_buffer),
+                                    )
+                                terminal_events.append({"done": True, "finish_reason": finish_reason})
+                                break
+                            try:
+                                data = json.loads(data_str)
+                                choices = data.get("choices", [])
+                                # usage 必须在 choices 之外解析：开启 include_usage 后，
+                                # 携带 usage 的最后一个 chunk 是 `choices: []`（实测 glm 网关），
+                                # 放在 if choices 里会把它整个丢掉 → reasoning_tokens 永远拿不到。
+                                usage = data.get("usage")
+                                if usage:
+                                    yield {
+                                        "usage": {
+                                            "prompt_tokens": usage.get("prompt_tokens"),
+                                            "completion_tokens": usage.get("completion_tokens"),
+                                            "total_tokens": usage.get("total_tokens"),
+                                            "completion_tokens_details": usage.get("completion_tokens_details"),
+                                        }
+                                    }
+                                if choices and len(choices) > 0:
+                                    choice = choices[0]
+                                    finish_reason = choice.get("finish_reason") or finish_reason
+                                    delta = choice.get("delta") or {}
+                                    content, reasoning = split_content_and_reasoning(delta)
+                                    if not content:
+                                        content = ""
 
-                                if content:
-                                    content = strip_think_tags(content)
+                                    # 检查工具调用
+                                    tc_list = delta.get("tool_calls")
+                                    if tc_list:
+                                        for tc in tc_list:
+                                            index = tc.get("index", 0)
+                                            if index not in tool_calls_buffer:
+                                                tool_calls_buffer[index] = tc
+                                            else:
+                                                existing = tool_calls_buffer[index]
+                                                # 合并 function.arguments
+                                                if "function" in tc and "function" in existing:
+                                                    if tc["function"].get("arguments"):
+                                                        existing["function"]["arguments"] = (
+                                                            existing["function"].get("arguments", "") +
+                                                            tc["function"]["arguments"]
+                                                        )
+
+                                    if reasoning:
+                                        reasoning_chars += len(reasoning)
+                                        logger.debug(
+                                            "丢弃推理增量以免混入正文: model=%s reasoning_chars=%s",
+                                            model,
+                                            len(reasoning),
+                                        )
+
                                     if content:
-                                        content_chars += len(content)
-                                        yield {"content": content}
-                                        
-                        except json.JSONDecodeError:
-                            continue
-                except GeneratorExit:
-                    # 生成器被关闭，这是正常的清理过程
-                    logger.debug("流式响应生成器被关闭(GeneratorExit)")
-                    raise
-                except Exception as iter_error:
-                    logger.error(f"流式响应迭代出错: {str(iter_error) or repr(iter_error)}")
-                    raise
+                                        content = strip_think_tags(content)
+                                        if content:
+                                            content_chars += len(content)
+                                            yield {"content": content}
+
+                            except json.JSONDecodeError:
+                                continue
+                    except GeneratorExit:
+                        # 生成器被关闭，这是正常的清理过程
+                        logger.debug("流式响应生成器被关闭(GeneratorExit)")
+                        raise
+                    except Exception as iter_error:
+                        logger.error(
+                            "流式响应迭代出错: stage=stream_body exception_chain=%s",
+                            format_exception_chain(iter_error),
+                        )
+                        raise
         except GeneratorExit:
             # 重新抛出GeneratorExit，让调用方处理
             raise
         except Exception as e:
-            if isinstance(e, httpx.TransportError):
+            # 仅当流上下文确实进入过（stream_client 不为 None）才重置连接池：
+            # 建连阶段已在 _stream_with_retry 内按次重置，这里再重置会二次淘汰
+            # 刚建好的客户端，把一次正常运行变成无池可用。
+            if stream_client is not None and isinstance(e, httpx.TransportError):
                 self._reset_http_client(stream_client)
-            logger.error(f"流式请求出错: {str(e) or repr(e)}")
+            logger.error(
+                "流式请求出错: stage=%s endpoint=/chat/completions model=%s route=%s trust_env=%s "
+                "cf_ray=%s x_request_id=%s reasoning_chars=%s content_chars=%s exception_chain=%s",
+                stage,
+                model,
+                describe_transport_route(
+                    stream_client or self.http_client,
+                    f"{self.base_url}/chat/completions",
+                ),
+                self.config.http.trust_env,
+                cf_ray,
+                x_request_id,
+                reasoning_chars,
+                content_chars,
+                format_exception_chain(e),
+            )
             raise
+
+        # 走到这里说明流上下文已退出、信号量已释放：可以安全地递归重试或交付终态事件。
+        if retry_kwargs is not None:
+            retry_stream = self.chat_completion_stream(**retry_kwargs)
+            try:
+                async for retry_chunk in retry_stream:
+                    yield retry_chunk
+            finally:
+                # 调用方提前 break 时也要把嵌套生成器关掉，否则它持有信号量到 GC。
+                await retry_stream.aclose()
+            if remember_ceiling_after_success is not None:
+                remember_output_ceiling(
+                    base_url=self.base_url,
+                    model=model,
+                    ceiling=remember_ceiling_after_success,
+                )
+            return
+
+        for evt in terminal_events:
+            yield evt
