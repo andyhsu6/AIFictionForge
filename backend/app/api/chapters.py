@@ -5090,9 +5090,14 @@ async def execute_batch_generation_in_order(
                             )
                         await db_session.refresh(task)
                         if batch_style_check:
-                            # 必须在 refresh 之后赋值：refresh 会用 DB 值覆盖未提交的
-                            # in-memory 变更（issue #254 审核 BLOCKER）。
-                            task.style_check = batch_style_check
+                            # 必须在 refresh 之后赋值，并**立即提交**：同步分析前还会
+                            # refresh(task)，而 Session.refresh() 先 expire（丢弃该属性
+                            # 未提交的赋值）再 autoflush —— 此时已无内容可刷，重载拿到
+                            # 的是 DB 旧值，style_check 就静默丢失了
+                            # （issue #254 审核 BLOCKER；issue #327 项 4 回归钉住）。
+                            async with write_lock:
+                                task.style_check = batch_style_check
+                                await db_session.commit()
                         if task.status in ('cancelled', 'failed'):
                             logger.warning(f"批量任务已被外部标记为 {task.status}，协程退出: {batch_id}")
                             return
