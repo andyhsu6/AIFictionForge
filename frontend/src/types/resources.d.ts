@@ -1462,6 +1462,7 @@ export default interface Resources {
       "skill": "未找到 Skill: {{skill_key}}",
       "task": "任务不存在",
       "user": "用户不存在",
+      "volume": "分卷不存在",
       "writing_style": "写作风格不存在"
     },
     "progress": {
@@ -1660,7 +1661,11 @@ export default interface Resources {
       "user_delete_blocked": "无法删除该用户（用户不存在或为管理员）",
       "verification_code_format": "请输入6位数字验证码",
       "verification_code_scene": "不支持的验证码场景",
+      "volume_assign_empty": "请至少选择一个大纲、章节或序号区间",
+      "volume_assign_invalid_range": "序号区间不合法，请确认起始值不大于结束值",
       "volume_profile_cannot_be_default": "分卷画像只作用于其章节区间，不能设为项目默认风格",
+      "volume_project_mismatch": "分卷或条目不属于当前项目",
+      "volume_reorder_mismatch": "排序列表必须包含项目全部分卷，请刷新后重试",
       "wizard_fields_missing": "{{fields}} 是必需的参数"
     }
   },
@@ -3992,6 +3997,72 @@ export default interface Resources {
     "trust": {
       "disabled": "已禁用"
     }
+  },
+  "volumes": {
+    "action": {
+      "cancel": "取消",
+      "create": "新建",
+      "delete": "删除",
+      "down": "下移",
+      "edit": "编辑",
+      "save": "保存",
+      "up": "上移"
+    },
+    "assign": "批量归卷",
+    "assignForm": {
+      "cascadeChapters": "同步移动下属章节",
+      "endOrder": "结束序号",
+      "modeRange": "按序号区间",
+      "modeSelected": "按选中项",
+      "rangeHint": "按序号闭区间归卷，区间内条目会全部移动。",
+      "selectChapters": "选择章节",
+      "selectOutlines": "选择大纲",
+      "startOrder": "起始序号",
+      "target": "目标分卷",
+      "targetUnassigned": "未分卷"
+    },
+    "assignSuccess": "已更新 {{outlines}} 条大纲 / {{chapters}} 个章节",
+    "create": "新建分卷",
+    "createInVolume": "在本卷新建",
+    "delete": "删除分卷",
+    "deleteConfirm": "删除后本卷大纲与章节将退回「未分卷」，正文不会删除。确认删除《{{title}}》？",
+    "deleteSuccess": "分卷已删除",
+    "edit": "编辑分卷",
+    "empty": "暂无分卷",
+    "filter": {
+      "all": "全部分卷",
+      "label": "按卷筛选"
+    },
+    "form": {
+      "boundaryConstraints": "边界约束",
+      "boundaryConstraintsPlaceholder": "本卷必须避免或必须完成的事项",
+      "status": "状态",
+      "statusCompleted": "已完成",
+      "statusPlanning": "计划中",
+      "statusWriting": "写作中",
+      "summary": "卷纲",
+      "summaryPlaceholder": "本卷主线、关键转折与收束目标",
+      "targetChapters": "目标章节数",
+      "themeOrArc": "主题/角色弧光",
+      "timeSpan": "时间跨度",
+      "timeSpanPlaceholder": "如：故事第一年",
+      "title": "卷名",
+      "titleRequired": "请输入卷名"
+    },
+    "group": {
+      "outlineLabel": "第 {{number}} 纲",
+      "volume": "第 {{number}} 卷《{{title}}》"
+    },
+    "saveSuccess": "分卷已保存",
+    "stats": {
+      "chapterRange": "第 {{start}}-{{end}} 章",
+      "chapters": "{{count}} 章",
+      "outlines": "{{count}} 条大纲",
+      "progress": "{{done}}/{{target}} 章",
+      "words": "{{count}} 字"
+    },
+    "title": "分卷",
+    "unassigned": "未分卷"
   },
   "worldSetting": {
     "basics": {

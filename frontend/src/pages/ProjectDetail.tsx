@@ -22,7 +22,7 @@ import {
   SettingOutlined,
 } from '@ant-design/icons';
 import { useStore } from '../store';
-import { useCharacterSync, useOutlineSync, useChapterSync } from '../store/hooks';
+import { useCharacterSync, useOutlineSync, useChapterSync, useVolumeSync } from '../store/hooks';
 import { projectApi } from '../services/api';
 import ThemeSwitch from '../components/ThemeSwitch';
 import { useThemeMode } from '../theme/useThemeMode';
@@ -91,6 +91,7 @@ export default function ProjectDetail() {
   const { refreshCharacters } = useCharacterSync();
   const { refreshOutlines } = useOutlineSync();
   const { refreshChapters } = useChapterSync();
+  const { refreshVolumes } = useVolumeSync();
 
   useEffect(() => {
     const handleAgentDataChanged = (payload?: unknown) => {
@@ -103,6 +104,10 @@ export default function ProjectDetail() {
       if (resources.includes('outlines')) refreshes.push(refreshOutlines(projectId));
       if (resources.includes('characters')) refreshes.push(refreshCharacters(projectId));
       if (resources.includes('chapters')) refreshes.push(refreshChapters(projectId));
+      // 大纲/章节归属变化会影响分卷统计，联动刷新
+      if (resources.includes('outlines') || resources.includes('chapters')) {
+        refreshes.push(refreshVolumes(projectId));
+      }
       void Promise.all(refreshes);
     };
     eventBus.on(EventNames.AGENT_DATA_CHANGED, handleAgentDataChanged);
@@ -117,7 +122,7 @@ export default function ProjectDetail() {
       eventBus.off(EventNames.AGENT_DATA_CHANGED, handleAgentDataChanged);
       eventBus.off(EventNames.BACKGROUND_TASK_SETTLED, handleTaskSettled);
     };
-  }, [projectId, refreshChapters, refreshCharacters, refreshOutlines, setCurrentProject]);
+  }, [projectId, refreshChapters, refreshCharacters, refreshOutlines, refreshVolumes, setCurrentProject]);
 
   useEffect(() => {
     const loadProjectData = async (id: string) => {
@@ -132,6 +137,7 @@ export default function ProjectDetail() {
           refreshOutlines(id),
           refreshCharacters(id),
           refreshChapters(id),
+          refreshVolumes(id),
         ]);
       } catch (error) {
         console.error('加载项目数据失败:', error);
@@ -147,7 +153,7 @@ export default function ProjectDetail() {
     return () => {
       clearProjectData();
     };
-  }, [projectId, clearProjectData, setLoading, setCurrentProject, refreshOutlines, refreshCharacters, refreshChapters]);
+  }, [projectId, clearProjectData, setLoading, setCurrentProject, refreshOutlines, refreshCharacters, refreshChapters, refreshVolumes]);
 
   // 移除事件监听，避免无限循环
   // Hook 内部已经更新了 store，不需要再次刷新

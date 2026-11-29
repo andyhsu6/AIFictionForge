@@ -294,6 +294,11 @@ export interface Outline {
   structure?: string;
   order_index: number;
   has_chapters?: boolean;
+  // 分卷归属（NULL/未提供 = 未分卷）
+  volume_id?: string | null;
+  volume_title?: string | null;
+  volume_number?: number | null;
+  volume_order?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -304,12 +309,14 @@ export interface OutlineCreate {
   content: string;
   structure?: string;
   order_index: number;
+  volume_id?: string | null;
 }
 
 export interface OutlineUpdate {
   title?: string;
   content?: string;
   structure?: string;  // 支持修改structure字段
+  volume_id?: string | null;  // 变更分卷归属（按项目 outline_mode 联动章节）
   // order_index 只能通过 reorder 接口批量调整
 }
 
@@ -569,6 +576,11 @@ export interface Chapter {
   sub_index?: number; // 大纲下的子章节序号
   outline_title?: string; // 大纲标题（从后端联表查询获得）
   outline_order?: number; // 大纲排序序号（从后端联表查询获得）
+  // 分卷归属（NULL/未提供 = 未分卷）
+  volume_id?: string | null;
+  volume_title?: string | null;
+  volume_number?: number | null;
+  volume_order?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -1444,4 +1456,64 @@ export interface BookImportRetryResult {
   project_id: string;
   retry_results: Record<string, number>;
   still_failed: BookImportStepFailure[];
+}
+
+
+// ==================== 分卷（Volume） ====================
+export type VolumeStatus = 'planning' | 'writing' | 'completed';
+
+export interface Volume {
+  id: string;
+  project_id: string;
+  volume_number: number;
+  title: string;
+  summary?: string | null;
+  time_span?: string | null;
+  theme_or_arc?: string | null;
+  boundary_constraints?: string | null;
+  target_chapters?: number | null;
+  status: VolumeStatus;
+  order_index: number;
+  outline_count: number;
+  chapter_count: number;
+  word_count: number;
+  start_chapter_number?: number | null;
+  end_chapter_number?: number | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface VolumeCreate {
+  title: string;
+  summary?: string | null;
+  time_span?: string | null;
+  theme_or_arc?: string | null;
+  boundary_constraints?: string | null;
+  target_chapters?: number | null;
+  status?: VolumeStatus;
+}
+
+export interface VolumeUpdate extends Partial<VolumeCreate> {}
+
+export interface VolumeListResponse {
+  total: number;
+  items: Volume[];
+  unassigned_outline_count: number;
+  unassigned_chapter_count: number;
+  unassigned_word_count: number;
+}
+
+export interface VolumeAssignRequest {
+  volume_id?: string | null;
+  outline_ids?: string[];
+  chapter_ids?: string[];
+  outline_order_range?: [number, number];
+  chapter_number_range?: [number, number];
+  cascade_chapters?: boolean;
+}
+
+export interface VolumeAssignResponse {
+  volume_id?: string | null;
+  updated_outlines: number;
+  updated_chapters: number;
 }

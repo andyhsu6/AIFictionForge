@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Project, Outline, Character, Chapter } from '../types';
+import type { Project, Outline, Character, Chapter, Volume } from '../types';
 
 interface AppState {
   currentProject: Project | null;
@@ -23,6 +23,12 @@ interface AppState {
   updateCharacter: (id: string, character: Partial<Character>) => void;
   removeCharacter: (id: string) => void;
 
+  volumes: Volume[];
+  setVolumes: (volumes: Volume[]) => void;
+  addVolume: (volume: Volume) => void;
+  updateVolume: (id: string, volume: Partial<Volume>) => void;
+  removeVolume: (id: string) => void;
+
   chapters: Chapter[];
   setChapters: (chapters: Chapter[]) => void;
   addChapter: (chapter: Chapter) => void;
@@ -40,8 +46,9 @@ interface AppState {
     outlines?: number;
     characters?: number;
     chapters?: number;
+    volumes?: number;
   };
-  markUpdated: (key: 'projects' | 'outlines' | 'characters' | 'chapters') => void;
+  markUpdated: (key: 'projects' | 'outlines' | 'characters' | 'chapters' | 'volumes') => void;
 
   clearProjectData: () => void;
 }
@@ -96,6 +103,18 @@ export const useStore = create<AppState>((set) => ({
     characters: state.characters.filter((c) => c.id !== id),
   })),
 
+  volumes: [],
+  setVolumes: (volumes) => set({ volumes }),
+  addVolume: (volume) => set((state) => ({
+    volumes: [...state.volumes, volume].sort((a, b) => a.order_index - b.order_index),
+  })),
+  updateVolume: (id, updatedVolume) => set((state) => ({
+    volumes: state.volumes.map((v) => (v.id === id ? { ...v, ...updatedVolume } : v)),
+  })),
+  removeVolume: (id) => set((state) => ({
+    volumes: state.volumes.filter((v) => v.id !== id),
+  })),
+
   chapters: [],
   setChapters: (chapters) => set({ chapters }),
   addChapter: (chapter) => set((state) => ({ 
@@ -132,6 +151,7 @@ export const useStore = create<AppState>((set) => ({
     outlines: [],
     characters: [],
     chapters: [],
+    volumes: [],
     currentChapter: null,
   }),
 }));
