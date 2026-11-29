@@ -108,6 +108,22 @@ async def test_no_warning_for_short_write_txn(tmp_path, monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_begin_clears_stale_timer(tmp_path):
+    """事务开始时清掉残留计时器，避免连接复用后误报（审核 MINOR-3）。"""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'wd3.db'}")
+    tx_watchdog.install_tx_watchdog(engine)
+    try:
+        async with engine.connect() as conn:
+            conn.info[tx_watchdog._WRITE_STARTED_KEY] = 1.0
+            conn.info[tx_watchdog._LAST_WARN_KEY] = 1.0
+            await conn.execute(text("SELECT 1"))  # 触发 autobegin
+            assert tx_watchdog._WRITE_STARTED_KEY not in conn.info
+            assert tx_watchdog._LAST_WARN_KEY not in conn.info
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.anyio
 async def test_install_is_idempotent(tmp_path):
     """同一引擎重复安装不得重复触发（防止告警翻倍）。"""
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'wd2.db'}")

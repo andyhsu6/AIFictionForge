@@ -75,6 +75,16 @@ def _should_warn(conn, now: float) -> bool:
     return True
 
 
+def _on_begin(conn) -> None:
+    """新事务开始时清掉残留计时器。
+
+    计时器存在 `connection.info` 上（随连接记录持久）；若某条连接未经 commit/rollback
+    就被归还/复用，旧计时器会留到下一次 checkout 造成误报。
+    """
+    conn.info.pop(_WRITE_STARTED_KEY, None)
+    conn.info.pop(_LAST_WARN_KEY, None)
+
+
 def _on_before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
     now = time.monotonic()
     started = conn.info.get(_WRITE_STARTED_KEY)
@@ -132,6 +142,7 @@ def install_tx_watchdog(engine: AsyncEngine) -> None:
         return
 
     event.listen(sync_engine, "before_cursor_execute", _on_before_cursor_execute)
+    event.listen(sync_engine, "begin", _on_begin)
     # ConnectionEvents 用 "commit" / "rollback"（"after_commit" 属于 SessionEvents）。
     event.listen(sync_engine, "commit", _on_after_commit)
     event.listen(sync_engine, "rollback", _on_after_rollback)

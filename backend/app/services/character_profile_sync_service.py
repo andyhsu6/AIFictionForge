@@ -700,6 +700,10 @@ class CharacterProfileSyncService:
         pending_facts: Optional[Dict[str, List[Dict[str, Any]]]] = (
             {} if bypass_watermark else None
         )
+        # issue #327：autoflush 关闭后，本会话内新增的成员行对后续 SELECT 不可见。
+        # 去重集合必须是**本次运行级**（同一角色会出现在多个章节批次里），否则同一
+        # 组织从属关系会被重复插入并重复累加 member_count。
+        pending_org_members: set[tuple[str, str]] = set()
 
         chunks = [
             candidates[offset: offset + _CHARACTERS_PER_CALL]
@@ -732,6 +736,7 @@ class CharacterProfileSyncService:
                 dry_run=dry_run,
                 collector=collector,
                 pending_facts=pending_facts,
+                pending_org_members=pending_org_members,
                 on_batch=_on_batch,
             )
 
@@ -1185,6 +1190,7 @@ class CharacterProfileSyncService:
         dry_run: bool = False,
         collector: Optional[ProfileDiffCollector] = None,
         pending_facts: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        pending_org_members: Optional[set[tuple[str, str]]] = None,
         on_batch: Optional[Callable[[], Awaitable[None]]] = None,
     ) -> None:
         """处理一批角色：按正文预算分批调用模型，逐字段走写回策略。
@@ -1229,6 +1235,7 @@ class CharacterProfileSyncService:
                     dry_run=dry_run,
                     collector=collector,
                     pending_facts=pending_facts,
+                    pending_org_members=pending_org_members,
                 )
             return True
 
@@ -1462,6 +1469,7 @@ class CharacterProfileSyncService:
         dry_run: bool = False,
         collector: Optional[ProfileDiffCollector] = None,
         pending_facts: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        pending_org_members: Optional[set[tuple[str, str]]] = None,
     ) -> None:
         snapshot = _loads_json(character.ai_profile_snapshot, {})
         if not isinstance(snapshot, dict):
@@ -1519,7 +1527,10 @@ class CharacterProfileSyncService:
         org_changed = False
         if not dry_run:
             org_changed = await self._apply_organizations(
-                db=db, character=character, organizations=entry.get("organizations")
+                db=db,
+                character=character,
+                organizations=entry.get("organizations"),
+                pending_members=pending_org_members,
             )
         if changed or org_changed:
             # 同一角色可能出现在多个章节批次里，按人去重后再计入统计（issue #191）。
@@ -1595,16 +1606,20 @@ class CharacterProfileSyncService:
         db: AsyncSession,
         character: Character,
         organizations: Any,
+        pending_members: Optional[set[tuple[str, str]]] = None,
     ) -> bool:
-        """新增/变更组织从属关系。source='manual' 的成员关系视为用户维护，不覆盖。"""
+        """新增/变更组织从属关系。source='manual' 的成员关系视为用户维护，不覆盖。
+
+        `pending_members` 必须是**本次同步运行级**集合（由 `_sync` 创建并逐层传入）：
+        autoflush 关闭后，本会话内新增的成员行对后续 SELECT 不可见，只有跨批次共享
+        同一个集合才能避免同一角色在多个章节批次里被重复插入成员行。
+        """
         if not isinstance(organizations, list) or not organizations:
             return False
 
         changed = False
-        # issue #327：档案同步期间 autoflush 被关闭（AI 调用期间零未提交写），因此
-        # 同一 payload 内重复出现的组织不会在本会话的 SELECT 中可见——用内存集合去重，
-        # 否则会重复插入成员行并重复累加 member_count。
-        pending_members: set[tuple[Any, Any]] = set()
+        # 未传入运行级集合时退化为单次调用内去重（仅供直接调用方/测试使用）。
+        pending_set = pending_members if pending_members is not None else set()
         for item in organizations:
             if not isinstance(item, dict):
                 continue
@@ -1634,7 +1649,7 @@ class CharacterProfileSyncService:
             position = (item.get("position") or "").strip() or None
             status = (item.get("status") or "").strip() or None
             membership_key = (organization.id, character.id)
-            if membership_key in pending_members:
+            if membership_key in pending_set:
                 continue
             membership = (
                 await db.execute(
@@ -1660,7 +1675,7 @@ class CharacterProfileSyncService:
                 # 计数按成员行数维护（与其它写入方一致）；只在新建行时 +1，
                 # 已有行改 position/status 时行数不变，不动计数（issue #195）。
                 organization.member_count = (organization.member_count or 0) + 1
-                pending_members.add(membership_key)
+                pending_set.add(membership_key)
                 changed = True
                 continue
 

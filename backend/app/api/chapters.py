@@ -14,6 +14,7 @@ from contextlib import suppress
 from math import ceil
 
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.database import get_db, get_engine
 from app.api.common import verify_project_access
@@ -3266,7 +3267,9 @@ async def _recover_stale_batch_tasks(
             await db.commit()
             for task in tasks:
                 if task.id in live_task_ids:
-                    task.heartbeat_at = now
+                    # 已用 UPDATE 落库；这里只同步内存快照，避免把请求会话的 ORM 对象
+                    # 标脏（万一后续 commit 会带出一次计划外 UPDATE）。
+                    set_committed_value(task, "heartbeat_at", now)
         except Exception as exc:  # noqa: BLE001 - 补刷失败只降级为日志
             await db.rollback()
             logger.warning(f"⚠️ 补刷存活批量任务心跳失败: {exc}")

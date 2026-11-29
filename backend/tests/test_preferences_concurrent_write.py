@@ -437,7 +437,10 @@ async def test_write_lock_registry_evicts_entry_once_no_strong_ref_remains():
     gc.collect()
 
     assert user_id not in db_write_locks, "强引用消失后注册表条目未驱逐（weakref 失效）"
-    assert len(db_write_locks) == baseline, "注册表出现无法驱逐的残留条目"
+    # 用 <= 而非 ==：这次 gc.collect() 也可能顺手回收其它测试遗留的弱引用条目，
+    # 断言「恰好等于 baseline」会把无关的 GC 时序当成失败（实测跨文件运行时抖动）。
+    # 契约本意是「不新增无法驱逐的残留条目」，<= 才是正确的不变式。
+    assert len(db_write_locks) <= baseline, "注册表出现无法驱逐的残留条目"
 
 
 @pytest.mark.anyio

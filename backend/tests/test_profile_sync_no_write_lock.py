@@ -178,6 +178,95 @@ async def test_character_sync_holds_no_write_lock_across_model_call(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_same_org_across_batches_inserts_member_once(tmp_path, monkeypatch):
+    """autoflush 关闭后，同一组织从属关系跨批次只允许落一行（运行级去重）。
+
+    旧实现把去重集合放在 `_apply_organizations` 内部，同一角色出现在多个章节批次里时，
+    第二批看不到第一批未提交的成员行，会再插一行并再次累加 member_count。
+    """
+    import app.services.character_profile_sync_service as sync_module
+
+    monkeypatch.setattr(sync_module, "_PROMPT_CHAR_BUDGET", 5)
+    engine, probe_engine, factory, probe_factory = await _make_env(tmp_path)
+    try:
+        async with factory() as session:
+            session.add(Project(id="p-org2", user_id="u-sync", title="stub"))
+            session.add(
+                Character(
+                    id="ch-hero2", project_id="p-org2", name="hero", is_organization=False
+                )
+            )
+            session.add(
+                Character(
+                    id="ch-org2", project_id="p-org2", name="org-a", is_organization=True
+                )
+            )
+            session.add(
+                Organization(
+                    id="o-2", character_id="ch-org2", project_id="p-org2", member_count=0
+                )
+            )
+            for number in (1, 2):
+                session.add(
+                    Chapter(
+                        id=f"c-org2-{number}",
+                        project_id="p-org2",
+                        chapter_number=number,
+                        title=f"stub-{number}",
+                        content="hero appears here",
+                    )
+                )
+            await session.commit()
+
+        class _OrgAI:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            async def call_with_json_retry(self, **kwargs):
+                self.calls += 1
+                return {
+                    "characters": [
+                        {
+                            "name": "hero",
+                            "fields": {},
+                            "organizations": [
+                                {"organization_name": "org-a", "position": "长老"}
+                            ],
+                        }
+                    ]
+                }
+
+        async with factory() as session:
+            stub = _OrgAI()
+            await character_profile_sync_service.sync(
+                db=session,
+                user_id="u-sync",
+                project_id="p-org2",
+                ai_service=stub,
+            )
+
+            assert stub.calls >= 2, f"未分成两批，未覆盖跨批次场景: {stub.calls}"
+
+        async with factory() as session:
+            rows = list(
+                (
+                    await session.execute(
+                        select(OrganizationMember).where(
+                            OrganizationMember.organization_id == "o-2",
+                            OrganizationMember.character_id == "ch-hero2",
+                        )
+                    )
+                ).scalars()
+            )
+            assert len(rows) == 1, "跨批次重复插入了成员行"
+            org = await session.get(Organization, "o-2")
+            assert org.member_count == 1
+    finally:
+        await engine.dispose()
+        await probe_engine.dispose()
+
+
+@pytest.mark.anyio
 async def test_repeated_org_entries_do_not_duplicate_members(tmp_path):
     """autoflush 关闭时，同一 payload 内重复组织只允许插入一条成员行。"""
     engine, probe_engine, factory, _ = await _make_env(tmp_path)
