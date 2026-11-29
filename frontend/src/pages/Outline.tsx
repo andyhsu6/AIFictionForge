@@ -2791,7 +2791,7 @@ export default function Outline() {
             )}
             <Button
               icon={<PlusOutlined />}
-              onClick={showManualCreateOutlineModal}
+              onClick={() => showManualCreateOutlineModal()}
               block={isMobile}
             >
               {t('page.manualCreate')}

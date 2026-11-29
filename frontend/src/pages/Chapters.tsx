@@ -2435,7 +2435,7 @@ export default function Chapters() {
           {currentProject.outline_mode === 'one-to-many' && (
             <Button
               icon={<PlusOutlined />}
-              onClick={showManualCreateChapterModal}
+              onClick={() => showManualCreateChapterModal()}
               block={isMobile}
               size={isMobile ? 'middle' : 'middle'}
             >
