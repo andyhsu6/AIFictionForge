@@ -47,7 +47,8 @@
     "timeSpan": "Time span",
     "timeSpanPlaceholder": "e.g. Year one of the story",
     "title": "Volume title",
-    "titleRequired": "Enter a volume title"
+    "titleRequired": "Enter a volume title",
+    "volume": "Volume"
   },
   "group": {
     "outlineLabel": "Outline {{number}}",

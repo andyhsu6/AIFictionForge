@@ -47,7 +47,8 @@
     "timeSpan": "时间跨度",
     "timeSpanPlaceholder": "如：故事第一年",
     "title": "卷名",
-    "titleRequired": "请输入卷名"
+    "titleRequired": "请输入卷名",
+    "volume": "所属分卷"
   },
   "group": {
     "outlineLabel": "第 {{number}} 纲",

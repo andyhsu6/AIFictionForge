@@ -1866,7 +1866,7 @@ export default function Outline() {
           </Form.Item>
 
           {volumes.length > 0 && (
-            <Form.Item label={tVolumes('filter.label')} name="volume_id">
+            <Form.Item label={tVolumes('form.volume')} name="volume_id">
               <Select
                 allowClear
                 placeholder={tVolumes('unassigned')}
