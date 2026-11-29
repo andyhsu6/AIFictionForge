@@ -18,7 +18,7 @@
 
 ---
 
-> **⚠️ Breaking change** (after `v1.5.5`): **PostgreSQL and Docker deployments are no longer supported.** SQLite is the only database, and the Docker / Docker Compose path has been removed. If you deployed with PostgreSQL or Docker, stay on `v1.5.5` or export your data yourself before upgrading; new installs run locally or use the single-port build on port 8008.
+> **⚠️ Breaking change** (after `v1.5.5` / since `v1.6.0`): **PostgreSQL and Docker deployments are no longer supported.** SQLite is the only database, and the Docker / Docker Compose path has been removed. If you deployed with PostgreSQL or Docker, stay on `v1.5.5` or export your data yourself before upgrading; new installs run locally or use the single-port build on port 8008.
 
 ---
 
@@ -48,14 +48,15 @@
 ## ✨ Features
 
 - 🤖 **Multiple AI providers**: OpenAI, Gemini, Claude, and any OpenAI-compatible endpoint (protocol compatibility only; the model you configure still needs a >=900,000 token window).
-- 🧙 **Project creation wizard**: AI generates the outline, characters, and world settings from a short brief.
-- 📖 **Chapter workflow**: create, edit, regenerate (whole chapter or partial), and polish chapters, with configurable target length.
-- 📚 **Book deconstruction**: import an existing text and analyze it chapter by chapter.
+- 🧙 **Project creation wizard**: AI generates the outline, characters, and world settings from a short brief, plus custom bookshelf cover uploads.
+- 🗂️ **Volume management**: organize long-form outlines and chapters by volume, inject volume-level arcs, time spans, and boundary constraints into AI context, and prioritize current-volume memories in RAG retrieval.
+- 📖 **Chapter workflow**: create, edit, regenerate (whole chapter or partial), and polish chapters with configurable target length, draft checkpoints, reasoning-budget control, and ending-style continuation.
+- 📚 **Book deconstruction**: import an existing text and analyze it chapter by chapter, with on-demand career/rank extraction.
 - 🧵 **Foreshadowing tracking**: track plot threads, get reminders about unrecovered ones, and view a foreshadowing timeline.
 - 👥 **Characters and organizations**: character and organization management, a relationship graph, and customizable careers/ranks (cultivation realms, magic levels, and so on).
 - 🌐 **Worldbuilding**: build out story backgrounds and settings.
 - 💡 **Inspiration mode**: generate creative ideas and directions.
-- ✍️ **Custom writing styles**: define and reuse your own AI writing styles.
+- ✍️ **Custom writing styles**: define and reuse your own AI writing styles with literary style anchors and de-slop refinement.
 - 🧩 **Prompt template editing**: visually edit prompt templates in the UI.
 - 🧠 **Story memory and consistency**: long-term story memories per project, plus a data-consistency check and repair.
 - 🛠️ **Skills and MCP plugins**: bundled writing skills (scan, analyze, write, deslop) and MCP plugin management.
@@ -63,8 +64,8 @@
 - 🔍 **Memory search**: semantic search across a project's story memories.
 - 🌍 **Internationalization**: zh/en UI, with `content_language` controlling the language of AI output.
 - 🔐 **Login**: local account or LinuxDO OAuth (with automatic account creation).
-- 📦 **Import / export**: project data plus character and organization cards, for cross-project sharing.
-- 💾 **Deployment**: a single-port build served by the backend on 8008, with SQLite as the only database.
+- 📦 **Import / export**: project data (including volumes) plus character and organization cards, for cross-project sharing.
+- 💾 **Deployment & versioning**: a single-port build served by the backend on 8008 with SQLite as the only database; `frontend/package.json` acts as the single version source (see [releasing guide](docs/releasing.md)).
 
 ## 📸 Project Preview
 
@@ -87,7 +88,7 @@
 | High concurrency (80-150 users) | 8 cores | 16 GB RAM | 50 GB+ SSD | High bandwidth |
 
 > **📌 Notes**
-> - **Embedding model**: about 400 MB of disk space, loaded into memory at runtime.
+> - **Embedding model**: ONNX Runtime model (`model.onnx` + `tokenizer.json`), about 457 MB of disk space, loaded into memory at runtime.
 > - No local GPU is required; the project depends on external AI APIs.
 
 ## 🚀 Quick Start
@@ -103,24 +104,23 @@ cp backend/.env.example .env          # then fill in the required config
 
 Data is stored in `backend/data/mumuai_novel.db` (SQLite, created on first startup) — there is no database server to install and no migration step to run by hand.
 
-Shortest path from here: `./aistoryforge.sh start` (backend on 8008, frontend dev server on 5173; `./aistoryforge.sh status` / `stop` / `restart`).
+Shortest path from here: `./aistoryforge.sh start` (backend on 8008, frontend dev server on 5173; also supports `status` / `stop` / `restart` / `verify`).
 
 ### Local Development / Building from Source
 
-Prepare the embedding model first (about 400 MB, under `backend/embedding/models--sentence-transformers--paraphrase-multilingual-MiniLM-L12-v2/`). It is downloaded automatically from Hugging Face on first startup, or you can fetch it manually from <https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2>.
+Prepare the ONNX embedding model first (about 457 MB, stored under `backend/embedding/onnx/paraphrase-multilingual-MiniLM-L12-v2/`). It is downloaded automatically from Hugging Face on first startup, or you can fetch `onnx/model.onnx` and `tokenizer.json` manually from <https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2> (and set `ONNX_EMBEDDING_OFFLINE=1` when running offline).
 
 ```bash
 # Backend — run from the repository root, so that `.env` and the SQLite file resolve there
-python -m venv backend/.venv && source backend/.venv/bin/activate   # Windows: backend\.venv\Scripts\activate
+python3.12 -m venv backend/.venv && source backend/.venv/bin/activate   # Windows: backend\.venv\Scripts\activate
 pip install -r backend/requirements.txt
-cp backend/.env.example .env      # then edit; pydantic reads `.env` from the repo root
 PYTHONPATH=backend python -m uvicorn app.main:app --host localhost --port 8008 --reload
 
 # Frontend
 cd frontend
 npm install
 npm run dev    # development mode
-npm run build  # production build
+npm run build  # production build (outputs to backend/static/)
 ```
 
 If you leave `DATABASE_URL` unset the backend uses `backend/data/mumuai_novel.db`; set it only to point at another SQLite file (`sqlite+aiosqlite:///<path>`).
@@ -151,10 +151,10 @@ LINUXDO_CLIENT_ID=your_client_id             # LinuxDO OAuth
 LINUXDO_CLIENT_SECRET=your_client_secret
 LINUXDO_REDIRECT_URI=http://localhost:8008/api/auth/callback
 LINUXDO_PROXY_URL=http://127.0.0.1:7890      # OAuth-only proxy
-AGENT_PLAN_STEP_GRACE_SECONDS=3              # plan runner step delay
 SESSION_COOKIE_SECURE=true                   # set false for plain-HTTP login cookies
+# ONNX_EMBEDDING_OFFLINE=1                   # skip Hugging Face download when model is pre-staged
 # ALLOW_PRIVATE_AI_ENDPOINTS=true            # local / private-network LLM
-# ALLOWED_AI_HOSTS=host.docker.internal,127.0.0.1
+# ALLOWED_AI_HOSTS=127.0.0.1,localhost
 ```
 
 > **📌 Notes**: keep `SESSION_COOKIE_SECURE=true` on HTTPS (set `false` on HTTP if the browser does not persist the login cookie). If only LinuxDO login is unreachable, set `LINUXDO_PROXY_URL` rather than a global `HTTP_PROXY` / `HTTPS_PROXY`; it does not affect AI, SMTP, or database calls. Local and private-network LLM endpoints (e.g. Ollama, llama.cpp) are blocked by default (SSRF protection); enable them with `ALLOW_PRIVATE_AI_ENDPOINTS=true` or allowlist the host in `ALLOWED_AI_HOSTS`. Link-local addresses stay blocked.
@@ -165,27 +165,30 @@ SESSION_COOKIE_SECURE=true                   # set false for plain-HTTP login co
 AIFictionForge/
 ├── backend/                 # FastAPI service
 │   ├── app/                # api/, models/, services/, skills/, middleware/
-│   ├── embedding/          # Embedding model files
+│   ├── embedding/onnx/     # Local ONNX embedding model files
 │   └── requirements.txt
 ├── frontend/               # React + TypeScript app
-│   ├── src/                # pages/, components/, services/, store/
-│   └── package.json
-├── docs/                   # Documentation
+│   ├── src/                # pages/, components/, services/, store/, locales/
+│   └── package.json        # Single source of truth for app version
+├── docs/                   # Contributor, model, plan-runner, and release guides
+├── scripts/                # Version consistency checker and release scripts
+├── aistoryforge.sh         # Local backend/frontend dev service manager
+├── CHANGELOG.md
 └── README.md
 ```
 
 ## 🛠️ Tech Stack
 
-**Backend**: FastAPI • SQLite • SQLAlchemy • OpenAI / Claude / Gemini SDK
+**Backend**: FastAPI • SQLite • SQLAlchemy • ChromaDB • ONNX Runtime • OpenAI / Anthropic / OpenAI-compatible SDK
 
 **Frontend**: React 18 • TypeScript • Ant Design • Zustand • Vite
 
 ## 📖 Usage Guide
 
 1. **Sign in** with a local account or a LinuxDO account.
-2. **Create a project**, using "Create with Wizard" to have the AI draft the outline, characters, and world settings.
-3. **Refine the setting**: manage characters, organizations, relationships, careers/ranks, and worldbuilding.
-4. **Generate and edit chapters**, regenerate or polish them, and set a target length.
+2. **Create a project**, using "Create with Wizard" to have the AI draft the outline, characters, and world settings (and optionally upload a custom cover).
+3. **Refine the setting & volumes**: manage characters, organizations, relationships, careers/ranks, worldbuilding, and narrative volumes.
+4. **Generate and edit chapters**, regenerate or polish them, set a target length, and customize writing styles.
 5. **Analyze**: run book deconstruction, chapter analysis, and consistency checks; track foreshadowing.
 6. **Extend**: install writing skills, connect MCP plugins, or approve a multi-step plan for the agent runner.
 
@@ -214,3 +217,4 @@ This project is licensed under the [GNU General Public License v3.0](LICENSE).
 - [docs/i18n.md](docs/i18n.md) - internationalization guide
 - [docs/model-requirements.md](docs/model-requirements.md) - context-window measurement and blind spots
 - [docs/plan-runner-semantics.md](docs/plan-runner-semantics.md) - plan runner concurrency, timing, interruption
+- [docs/releasing.md](docs/releasing.md) - single-source versioning and two-step manual release flow
