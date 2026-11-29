@@ -36,6 +36,7 @@ import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_write_lock import db_write_lock
 from app.core.errors import ApiError
 from app.logger import get_logger
 from app.models.chapter import Chapter
@@ -633,21 +634,25 @@ class CharacterProfileSyncService:
 
         self._in_progress.add(guard_key)
         try:
-            return await self._sync(
-                db=db,
-                user_id=user_id,
-                project_id=project_id,
-                through_chapter=through_chapter,
-                ai_service=ai_service,
-                stats=stats,
-                force=force,
-                bypass_watermark=bypass_watermark,
-                from_chapter=from_chapter,
-                dry_run=dry_run,
-                collector=collector,
-                on_progress=on_progress,
-                should_cancel=should_cancel,
-            )
+            # issue #327：AI 调用期间禁止 autoflush。否则任一批次结束后的普通 SELECT
+            # （如 read_verdict 的 Settings 查询）会把未提交 UPDATE 刷进库，占住 SQLite
+            # 全库写锁跨多次网络 await，全库写入 30s 超时。
+            with db.no_autoflush:
+                return await self._sync(
+                    db=db,
+                    user_id=user_id,
+                    project_id=project_id,
+                    through_chapter=through_chapter,
+                    ai_service=ai_service,
+                    stats=stats,
+                    force=force,
+                    bypass_watermark=bypass_watermark,
+                    from_chapter=from_chapter,
+                    dry_run=dry_run,
+                    collector=collector,
+                    on_progress=on_progress,
+                    should_cancel=should_cancel,
+                )
         finally:
             self._in_progress.discard(guard_key)
 
@@ -744,7 +749,9 @@ class CharacterProfileSyncService:
             # 预览不落库；取消同样零写入（回滚兜底，防 autoflush 留下的脏写）
             await db.rollback()
         else:
-            await db.commit()
+            # issue #327：批量档案的落库同样走进程内写锁，避免与章节写入抢锁。
+            async with db_write_lock(user_id):
+                await db.commit()
         stats["characters_updated"] = len(stats.pop("_updated_ids", ()))
         logger.info(
             "档案同步完成: project=%s through=%s 角色%s 更新%s 字段%s 保留%s 跳过%s",
@@ -1594,6 +1601,10 @@ class CharacterProfileSyncService:
             return False
 
         changed = False
+        # issue #327：档案同步期间 autoflush 被关闭（AI 调用期间零未提交写），因此
+        # 同一 payload 内重复出现的组织不会在本会话的 SELECT 中可见——用内存集合去重，
+        # 否则会重复插入成员行并重复累加 member_count。
+        pending_members: set[tuple[Any, Any]] = set()
         for item in organizations:
             if not isinstance(item, dict):
                 continue
@@ -1622,6 +1633,9 @@ class CharacterProfileSyncService:
 
             position = (item.get("position") or "").strip() or None
             status = (item.get("status") or "").strip() or None
+            membership_key = (organization.id, character.id)
+            if membership_key in pending_members:
+                continue
             membership = (
                 await db.execute(
                     select(OrganizationMember).where(
@@ -1646,6 +1660,7 @@ class CharacterProfileSyncService:
                 # 计数按成员行数维护（与其它写入方一致）；只在新建行时 +1，
                 # 已有行改 position/status 时行数不变，不动计数（issue #195）。
                 organization.member_count = (organization.member_count or 0) + 1
+                pending_members.add(membership_key)
                 changed = True
                 continue
 
@@ -1695,15 +1710,17 @@ class CharacterProfileSyncService:
 
         self._world_in_progress.add(project_id)
         try:
-            return await self._sync_world(
-                db=db,
-                user_id=user_id,
-                project_id=project_id,
-                through_chapter=through_chapter,
-                ai_service=ai_service,
-                stats=stats,
-                force=force,
-            )
+            # issue #327：同 `sync`，AI 调用期间禁止 autoflush，避免脏写刷进库占住写锁。
+            with db.no_autoflush:
+                return await self._sync_world(
+                    db=db,
+                    user_id=user_id,
+                    project_id=project_id,
+                    through_chapter=through_chapter,
+                    ai_service=ai_service,
+                    stats=stats,
+                    force=force,
+                )
         finally:
             self._world_in_progress.discard(project_id)
 
@@ -1881,7 +1898,10 @@ class CharacterProfileSyncService:
             project.world_profile_synced_through_chapter = contiguous
 
         stats["updated"] = stats["fields_updated"] > 0
-        await db.commit()
+        # issue #327：落库走进程内写锁，避免与其它写入方（断点保存/成稿提交/心跳）抢
+        # SQLite 写锁后 30s 超时。
+        async with db_write_lock(user_id):
+            await db.commit()
         logger.info(
             "世界设定同步完成: project=%s through=%s 更新%s 保留%s 跳过%s",
             project_id,

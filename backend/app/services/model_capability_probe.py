@@ -930,9 +930,13 @@ async def read_verdict(
     if memoized is not None:
         return memoized
 
-    row = (
-        await db.execute(select(Settings).where(Settings.user_id == user_id))
-    ).scalar_one_or_none()
+    # issue #327：这里只是一次读，但调用方会话可能持有未提交的脏对象（档案同步/生成
+    # 流程）。autoflush 会借这次 SELECT 把未提交 UPDATE 刷进库并占住 SQLite 写锁，
+    # 随后跨网络 await 长期不放 ⇒ 全库写入 30s 超时。只读路径必须显式禁止 flush。
+    with db.no_autoflush:
+        row = (
+            await db.execute(select(Settings).where(Settings.user_id == user_id))
+        ).scalar_one_or_none()
     if row is None:
         return None
     entries = _load_blob(row.preferences).get(PREFERENCES_KEY)
