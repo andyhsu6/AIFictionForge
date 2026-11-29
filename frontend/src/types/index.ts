@@ -1493,7 +1493,7 @@ export interface VolumeCreate {
   status?: VolumeStatus;
 }
 
-export interface VolumeUpdate extends Partial<VolumeCreate> {}
+export type VolumeUpdate = Partial<VolumeCreate>;
 
 export interface VolumeListResponse {
   total: number;
