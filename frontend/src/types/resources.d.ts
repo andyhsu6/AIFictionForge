@@ -822,7 +822,7 @@ export default interface Resources {
       "summaryTooltip": "简要描述本章的主要内容和情节发展",
       "title": "手动创建章节",
       "tooltipNumber": "建议按顺序创建章节，确保内容连贯性",
-      "volumeOption": "第{{order}}卷：{{title}}"
+      "volumeOption": "第{{order}}纲：{{title}}"
     },
     "notification": {
       "batchDoneBody": "《{{project}}》成功生成 {{n}} 章节",
@@ -2466,7 +2466,7 @@ export default interface Resources {
       "labelOutlineTitle": "大纲标题",
       "orderWarnBody": "为了保持章节编号的连续性和内容的连贯性，请先展开前面的大纲。",
       "orderWarnNeed": "⚠️ 需要先展开：",
-      "orderWarnOutline": "第{{order}}卷：《{{title}}》",
+      "orderWarnOutline": "第{{order}}纲：《{{title}}》",
       "orderWarnTip": "💡 提示：您也可以使用「批量展开」功能，系统会自动按顺序处理所有大纲。",
       "orderWarnTitle": "请按顺序展开大纲",
       "phGoalCount": "建议2-5章",
@@ -2501,7 +2501,7 @@ export default interface Resources {
       "directionPh": "例如：主角遇到新的挑战、引入新角色、揭示关键秘密等...",
       "directionTooltip": "告诉AI你希望故事接下来如何发展",
       "failed": "生成失败: {{error}}",
-      "hasOutlinesTag": "当前已有 {{n}} 卷",
+      "hasOutlinesTag": "当前已有 {{n}} 纲",
       "labelMode": "生成模式",
       "labelOther": "其他要求",
       "labelPerspective": "叙事视角",
@@ -2576,7 +2576,7 @@ export default interface Resources {
       "expand": "展开",
       "expanded": "已展开",
       "notExpanded": "未展开",
-      "volumeNo": "第{{n}}卷"
+      "volumeNo": "第{{n}}纲"
     },
     "manual": {
       "cancel": "取消",
@@ -2584,23 +2584,23 @@ export default interface Resources {
       "conflictTitle": "序号冲突",
       "conflictUsed": "序号 <strong>{{order}}</strong> 已被使用：",
       "contentLabel": "大纲内容",
-      "contentPh": "描述本章/卷的主要情节和发展方向...",
+      "contentPh": "描述本纲的主要情节和发展方向...",
       "contentRequired": "请输入内容",
       "create": "创建",
       "duplicateIndex": "序号重复",
       "iKnow": "我知道了",
       "indexLabel": "大纲序号",
       "phIndex": "自动计算的下一个序号",
-      "phTitleMany": "例如：第一卷 初入江湖",
+      "phTitleMany": "例如：第一纲 初入江湖",
       "phTitleOne": "例如：第一章 初入江湖",
       "requiredIndex": "请输入序号",
       "requiredTitle": "请输入标题",
       "suggestIndex": "💡 建议使用序号 <strong>{{order}}</strong>，或选择其他未使用的序号",
       "title": "手动创建大纲",
       "titleLabel": "大纲标题",
-      "tooltipIndexMany": "在细化模式下，序号为卷数",
+      "tooltipIndexMany": "在细化模式下，序号为纲数（每纲可展开为多章）",
       "tooltipIndexOne": "在传统模式下，序号即章节编号",
-      "volumeNo": "第{{order}}卷"
+      "volumeNo": "第{{order}}纲"
     },
     "page": {
       "aiGenerate": "AI生成/续写大纲",
@@ -4301,6 +4301,7 @@ export default interface Resources {
       "deleteSuccess": "分卷画像已删除",
       "empty": "暂无分卷画像",
       "endChapter": "结束章",
+      "fillFromProjectVolumes": "按项目分卷填充区间",
       "forceDelete": "强制删除",
       "forceDeleteHint": "该卷画像已被手动编辑，需强制删除",
       "fullProfileCreated": "已自动生成全书文笔画像并设为默认",
@@ -4314,6 +4315,8 @@ export default interface Resources {
       "preview": "预览",
       "previewDone": "预览完成，共 {{n}} 卷（未写入）",
       "previewRanges": "将创建的区间",
+      "rangeModeAuto": "按章节数自动切分",
+      "rangeModeManual": "手动/按项目分卷",
       "removeRange": "移除",
       "skipped": "样本不足，已跳过",
       "startChapter": "起始章",

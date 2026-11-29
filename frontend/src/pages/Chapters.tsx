@@ -3,10 +3,13 @@ import { List, Button, Modal, Form, Input, Select, App, Empty, Space, Badge, Tag
 import { EditOutlined, FileTextOutlined, ThunderboltOutlined, LockOutlined, DownloadOutlined, SettingOutlined, FundOutlined, SyncOutlined, CheckCircleOutlined, CloseCircleOutlined, RocketOutlined, StopOutlined, InfoCircleOutlined, CaretRightOutlined, DeleteOutlined, BookOutlined, FormOutlined, PlusOutlined, ReadOutlined } from '@ant-design/icons';
 import { useStore } from '../store';
 import { eventBus, EventNames } from '../store/eventBus';
-import { useChapterSync } from '../store/hooks';
+import { useChapterSync, useVolumeSync } from '../store/hooks';
 import { generateChapterBackground } from '../services/backgroundTaskService';
-import { projectApi, writingStyleApi, chapterApi } from '../services/api';
-import type { Chapter, ChapterUpdate, ApiError, WritingStyle, AnalysisTask, ExpansionPlanData, StyleCheckResult } from '../types';
+import { projectApi, writingStyleApi, chapterApi, volumeApi } from '../services/api';
+import type { Chapter, ChapterUpdate, ApiError, WritingStyle, AnalysisTask, ExpansionPlanData, StyleCheckResult, Volume, VolumeCreate } from '../types';
+import { VolumeGroupedList } from '../components/volumes/VolumeGroupedList';
+import { VolumeModal } from '../components/volumes/VolumeModal';
+import { VolumeAssignModal } from '../components/volumes/VolumeAssignModal';
 import type { ContentLanguage } from '../utils/languageSync';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import ChapterAnalysis from '../components/ChapterAnalysis';
@@ -50,10 +53,12 @@ const setCachedWordCount = (value: number): void => {
 
 export default function Chapters() {
   const { message } = App.useApp();
-  const { currentProject, chapters, outlines, setCurrentChapter, setCurrentProject } = useStore();
+  const { currentProject, chapters, outlines, setCurrentChapter, setCurrentProject, volumes } = useStore();
+  const { refreshVolumes } = useVolumeSync();
   const [modal, contextHolder] = Modal.useModal();
   const { token } = theme.useToken();
   const { t } = useTranslation('chapters');
+  const { t: tVolumes } = useTranslation('volumes');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [isContinuing, setIsContinuing] = useState(false);
@@ -87,6 +92,13 @@ export default function Chapters() {
   currentProjectIdRef.current = currentProject?.id;
   const editingIdRef = useRef<string | null>(editingId);
   editingIdRef.current = editingId;
+
+  // 分卷状态
+  const [volumeFilter, setVolumeFilter] = useState<string>('all');
+  const [volumeModalOpen, setVolumeModalOpen] = useState(false);
+  const [editingVolume, setEditingVolume] = useState<Volume | null>(null);
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [createTargetVolumeId, setCreateTargetVolumeId] = useState<string | null>(null);
 
   // 列表查询与分页状态
   const [chapterSearchKeyword, setChapterSearchKeyword] = useState('');
@@ -649,25 +661,38 @@ export default function Chapters() {
   // 章节查询过滤（前端过滤，减少渲染压力）
   const filteredSortedChapters = useMemo(() => {
     const keyword = chapterSearchKeyword.trim().toLowerCase();
-    if (!keyword) return sortedChapters;
+    const byVolume = sortedChapters.filter((chapter) => {
+      if (volumeFilter === 'all') return true;
+      if (volumeFilter === 'unassigned') return !chapter.volume_id;
+      return chapter.volume_id === volumeFilter;
+    });
+    if (!keyword) return byVolume;
 
-    return sortedChapters.filter((chapter) => {
+    return byVolume.filter((chapter) => {
       return (
         String(chapter.chapter_number).includes(keyword) ||
         chapter.title.toLowerCase().includes(keyword) ||
         (chapter.outline_title || '').toLowerCase().includes(keyword)
       );
     });
-  }, [sortedChapters, chapterSearchKeyword]);
+  }, [sortedChapters, chapterSearchKeyword, volumeFilter]);
 
-  // 分页后的扁平章节
-  const pagedSortedChapters = useMemo(() => {
-    const start = (chapterPage - 1) * chapterPageSize;
-    return filteredSortedChapters.slice(start, start + chapterPageSize);
-  }, [filteredSortedChapters, chapterPage, chapterPageSize]);
+  const volumeFilterOptions = useMemo(
+    () => [
+      { value: 'all', label: tVolumes('filter.all') },
+      ...[...volumes]
+        .sort((a, b) => a.order_index - b.order_index)
+        .map((volume) => ({
+          value: volume.id,
+          label: tVolumes('group.volume', { number: volume.volume_number, title: volume.title }),
+        })),
+      { value: 'unassigned', label: tVolumes('unassigned') },
+    ],
+    [volumes, tVolumes],
+  );
 
-  // one-to-many 模式分页后再按大纲分组
-  const pagedGroupedChapters = useMemo(() => {
+  // one-to-many：卷内按大纲子分组渲染
+  const renderOutlineGroups = (items: Chapter[]) => {
     const groups: Record<string, {
       outlineId: string | null;
       outlineTitle: string;
@@ -675,21 +700,123 @@ export default function Chapters() {
       chapters: Chapter[];
     }> = {};
 
-    pagedSortedChapters.forEach(chapter => {
+    items.forEach((chapter) => {
       const key = chapter.outline_id || 'uncategorized';
       if (!groups[key]) {
         groups[key] = {
           outlineId: chapter.outline_id || null,
           outlineTitle: chapter.outline_title || t('label.uncategorized'),
           outlineOrder: chapter.outline_order ?? 999,
-          chapters: []
+          chapters: [],
         };
       }
       groups[key].chapters.push(chapter);
     });
 
-    return Object.values(groups).sort((a, b) => a.outlineOrder - b.outlineOrder);
-  }, [pagedSortedChapters, t]);
+    const sortedGroups = Object.values(groups).sort((a, b) => a.outlineOrder - b.outlineOrder);
+    if (sortedGroups.length === 0) return null;
+
+    return (
+      <Collapse
+        bordered={false}
+        defaultActiveKey={sortedGroups.map((_, index) => String(index))}
+        destroyInactivePanel
+        expandIcon={({ isActive }) => <CaretRightOutlined rotate={isActive ? 90 : 0} />}
+        style={{ background: 'transparent' }}
+      >
+        {sortedGroups.map((group, groupIndex) => (
+          <Collapse.Panel
+            key={groupIndex.toString()}
+            header={
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <Tag color={group.outlineId ? 'blue' : 'default'} style={{ margin: 0 }}>
+                  {group.outlineId
+                    ? t('group.outlineTag', { order: group.outlineOrder })
+                    : t('group.uncategorizedTag')}
+                </Tag>
+                <span style={{ fontWeight: 600, fontSize: 16 }}>{group.outlineTitle}</span>
+                <Badge
+                  count={t('group.chapterCount', { n: group.chapters.length })}
+                  style={{ backgroundColor: token.colorSuccess }}
+                />
+                <Badge
+                  count={t('group.wordCount', {
+                    n: group.chapters.reduce((sum, chapter) => sum + (chapter.word_count || 0), 0),
+                  })}
+                  style={{ backgroundColor: token.colorPrimary }}
+                />
+              </div>
+            }
+            style={{
+              marginBottom: 16,
+              background: token.colorBgContainer,
+              borderRadius: token.borderRadius,
+              border: `1px solid ${token.colorBorderSecondary}`,
+            }}
+          >
+            <List dataSource={group.chapters} renderItem={renderChapterItem} />
+          </Collapse.Panel>
+        ))}
+      </Collapse>
+    );
+  };
+
+  const handleSubmitVolume = async (values: VolumeCreate) => {
+    if (!currentProject) return;
+    try {
+      if (editingVolume) {
+        await volumeApi.updateVolume(currentProject.id, editingVolume.id, values);
+      } else {
+        await volumeApi.createVolume(currentProject.id, values);
+      }
+      message.success(tVolumes('saveSuccess'));
+      setVolumeModalOpen(false);
+      setEditingVolume(null);
+      await Promise.all([refreshVolumes(currentProject.id), refreshChapters()]);
+    } catch (error) {
+      console.error('保存分卷失败:', error);
+    }
+  };
+
+  const handleDeleteVolume = (volume: Volume) => {
+    if (!currentProject) return;
+    modal.confirm({
+      title: tVolumes('delete'),
+      content: tVolumes('deleteConfirm', { title: volume.title }),
+      okText: tVolumes('action.delete'),
+      okButtonProps: { danger: true },
+      cancelText: tVolumes('action.cancel'),
+      onOk: async () => {
+        await volumeApi.deleteVolume(currentProject.id, volume.id);
+        message.success(tVolumes('deleteSuccess'));
+        await Promise.all([refreshVolumes(currentProject.id), refreshChapters()]);
+      },
+    });
+  };
+
+  const handleMoveVolume = async (volume: Volume, direction: 'up' | 'down') => {
+    if (!currentProject) return;
+    const ordered = [...volumes].sort((a, b) => a.order_index - b.order_index);
+    const index = ordered.findIndex((item) => item.id === volume.id);
+    const swapWith = direction === 'up' ? index - 1 : index + 1;
+    if (index < 0 || swapWith < 0 || swapWith >= ordered.length) return;
+    const ids = ordered.map((item) => item.id);
+    [ids[index], ids[swapWith]] = [ids[swapWith], ids[index]];
+    await volumeApi.reorderVolumes(currentProject.id, ids);
+    await refreshVolumes(currentProject.id);
+  };
+
+  const handleCreateInVolume = (volume: Volume | null) => {
+    setCreateTargetVolumeId(volume?.id ?? null);
+    showManualCreateChapterModal(volume?.id ?? null);
+  };
+
+  // 分页后的扁平章节
+  const pagedSortedChapters = useMemo(() => {
+    const start = (chapterPage - 1) * chapterPageSize;
+    return filteredSortedChapters.slice(start, start + chapterPageSize);
+  }, [filteredSortedChapters, chapterPage, chapterPageSize]);
+
 
   // 搜索词或分页大小变化时重置到第一页
   useEffect(() => {
@@ -756,6 +883,193 @@ export default function Chapters() {
       return task.status !== 'completed' && task.status !== 'pending' && task.status !== 'running';
     }).length;
   }, [sortedChapters, analysisTasksMap]);
+
+  // 单章卡片渲染（扁平列表与按卷/按纲分组共用）
+  const renderChapterItem = (item: Chapter) => (
+              <List.Item
+                id={`chapter-item-${item.id}`}
+                style={{
+                  padding: '16px',
+                  marginBottom: 16,
+                  background: token.colorBgContainer,
+                  borderRadius: token.borderRadius,
+                  border: `1px solid ${token.colorBorderSecondary}`,
+                  flexDirection: isMobile ? 'column' : 'row',
+                  alignItems: isMobile ? 'flex-start' : 'center',
+                }}
+                actions={isMobile ? undefined : [
+                  <Button
+                    type="text"
+                    icon={<ReadOutlined />}
+                    onClick={() => handleOpenReader(item)}
+                    disabled={!item.content || item.content.trim() === ''}
+                    title={!item.content || item.content.trim() === '' ? t('list.noContent') : t('list.immersiveRead')}
+                  >
+                    {t('list.read')}
+                  </Button>,
+                  <Button
+                    type="text"
+                    icon={<EditOutlined />}
+                    onClick={() => handleOpenEditor(item.id)}
+                  >
+                    {t('list.edit')}
+                  </Button>,
+                  (() => {
+                    const task = analysisTasksMap[item.id];
+                    const isAnalyzing = task && (task.status === 'pending' || task.status === 'running');
+                    const hasContent = item.content && item.content.trim() !== '';
+
+                    return (
+                      <Button
+                        type="text"
+                        icon={isAnalyzing ? <SyncOutlined spin /> : <FundOutlined />}
+                        onClick={() => handleShowAnalysis(item.id)}
+                        disabled={!hasContent || isAnalyzing}
+                        loading={isAnalyzing}
+                        title={
+                          !hasContent ? t('list.analyzeNeedContent') :
+                            isAnalyzing ? t('list.analyzeInProgress') :
+                              ''
+                        }
+                      >
+                        {isAnalyzing ? t('list.analyzing') : t('list.analyze')}
+                      </Button>
+                    );
+                  })(),
+                  <Button
+                    type="text"
+                    icon={<SettingOutlined />}
+                    onClick={() => handleOpenModal(item.id)}
+                  >
+                    {t('list.modify')}
+                  </Button>,
+                  ...(currentProject?.outline_mode === 'one-to-many'
+                    ? [
+                        <Popconfirm
+                          key="delete"
+                          title={t('list.deleteConfirm')}
+                          onConfirm={() => handleDeleteChapter(item.id)}
+                          okText={t('list.deleteOk')}
+                          cancelText={t('list.cancel')}
+                        >
+                          <Button type="text" danger icon={<DeleteOutlined />}>
+                            {t('list.delete')}
+                          </Button>
+                        </Popconfirm>,
+                      ]
+                    : []),
+                ]}
+              >
+                <div style={{ width: '100%' }}>
+                  <List.Item.Meta
+                    avatar={!isMobile && <FileTextOutlined style={{ fontSize: 32, color: token.colorPrimary }} />}
+                    title={
+                      <div style={{
+                        display: 'flex',
+                        flexDirection: isMobile ? 'column' : 'row',
+                        alignItems: isMobile ? 'flex-start' : 'center',
+                        gap: isMobile ? 6 : 12,
+                        width: '100%'
+                      }}>
+                        <span style={{ fontSize: isMobile ? 14 : 16, fontWeight: 500, flexShrink: 0 }}>
+                          {t('list.chapterTitle', { number: item.chapter_number, title: item.title })}
+                        </span>
+                        <Space wrap size={isMobile ? 4 : 8}>
+                          <Tag color={getStatusColor(item.status)}>{getStatusText(item.status)}</Tag>
+                          <Badge count={t('label.wordsSuffix', { n: item.word_count || 0 })} style={{ backgroundColor: token.colorSuccess }} />
+                          {renderAnalysisStatus(item.id)}
+                          {!canGenerateChapter(item) && (
+                            <Tag icon={<LockOutlined />} color="warning" title={getGenerateDisabledReason(item)}>
+                              {t('list.needPrevious')}
+                            </Tag>
+                          )}
+                          {currentProject?.outline_mode === 'one-to-many' && (
+                            <Space size={4}>
+                              {item.expansion_plan && (
+                                <InfoCircleOutlined
+                                  title={t('list.viewPlanDetail')}
+                                  style={{ color: token.colorPrimary, cursor: 'pointer', fontSize: 16 }}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    showExpansionPlanModal(item);
+                                  }}
+                                />
+                              )}
+                              <FormOutlined
+                                title={item.expansion_plan ? t('list.editPlan') : t('list.createPlan')}
+                                style={{ color: token.colorSuccess, cursor: 'pointer', fontSize: 16 }}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  handleOpenPlanEditor(item);
+                                }}
+                              />
+                            </Space>
+                          )}
+                        </Space>
+                      </div>
+                    }
+                    description={
+                      item.content ? (
+                        <div style={{ marginTop: 8, color: token.colorTextSecondary, lineHeight: 1.6, fontSize: isMobile ? 12 : 14 }}>
+                          {item.content.substring(0, isMobile ? 80 : 150)}
+                          {item.content.length > (isMobile ? 80 : 150) && '...'}
+                        </div>
+                      ) : (
+                        <span style={{ color: token.colorTextTertiary, fontSize: isMobile ? 12 : 14 }}>{t('list.noContent')}</span>
+                      )
+                    }
+                  />
+
+                  {isMobile && (
+                    <Space style={{ marginTop: 12, width: '100%', justifyContent: 'flex-end' }} wrap>
+                      <Button
+                        type="text"
+                        icon={<ReadOutlined />}
+                        onClick={() => handleOpenReader(item)}
+                        size="small"
+                        disabled={!item.content || item.content.trim() === ''}
+                        title={!item.content || item.content.trim() === '' ? t('list.noContent') : t('list.read')}
+                      />
+                      <Button
+                        type="text"
+                        icon={<EditOutlined />}
+                        onClick={() => handleOpenEditor(item.id)}
+                        size="small"
+                        title={t('list.edit')}
+                      />
+                      {(() => {
+                        const task = analysisTasksMap[item.id];
+                        const isAnalyzing = task && (task.status === 'pending' || task.status === 'running');
+                        const hasContent = item.content && item.content.trim() !== '';
+
+                        return (
+                          <Button
+                            type="text"
+                            icon={isAnalyzing ? <SyncOutlined spin /> : <FundOutlined />}
+                            onClick={() => handleShowAnalysis(item.id)}
+                            size="small"
+                            disabled={!hasContent || isAnalyzing}
+                            loading={isAnalyzing}
+                            title={
+                              !hasContent ? t('list.analyzeNeedContent') :
+                                isAnalyzing ? t('list.analyzing') :
+                                  t('list.analyze')
+                            }
+                          />
+                        );
+                      })()}
+                      <Button
+                        type="text"
+                        icon={<SettingOutlined />}
+                        onClick={() => handleOpenModal(item.id)}
+                        size="small"
+                        title={t('list.modify')}
+                      />
+                    </Space>
+                  )}
+                </div>
+              </List.Item>
+  );
 
   if (!currentProject) return null;
 
@@ -1498,7 +1812,7 @@ export default function Chapters() {
   };
 
   // 手动创建章节(仅one-to-many模式)
-  const showManualCreateChapterModal = () => {
+  const showManualCreateChapterModal = (targetVolumeId?: string | null) => {
     // 计算下一个章节号
     const nextChapterNumber = chapters.length > 0
       ? Math.max(...chapters.map(c => c.chapter_number)) + 1
@@ -1514,7 +1828,8 @@ export default function Chapters() {
           layout="vertical"
           initialValues={{
             chapter_number: nextChapterNumber,
-            status: 'draft'
+            status: 'draft',
+            volume_id: (targetVolumeId ?? createTargetVolumeId) || undefined,
           }}
           style={{ marginTop: 16 }}
         >
@@ -1526,6 +1841,24 @@ export default function Chapters() {
           >
             <InputNumber min={1} style={{ width: '100%' }} placeholder={t('manual.phNumber')} />
           </Form.Item>
+
+          {volumes.length > 0 && (
+            <Form.Item label={tVolumes('filter.label')} name="volume_id">
+              <Select
+                allowClear
+                placeholder={tVolumes('unassigned')}
+                options={[...volumes]
+                  .sort((a, b) => a.order_index - b.order_index)
+                  .map((volume) => ({
+                    value: volume.id,
+                    label: tVolumes('group.volume', {
+                      number: volume.volume_number,
+                      title: volume.title,
+                    }),
+                  }))}
+              />
+            </Form.Item>
+          )}
 
           <Form.Item
             label={t('manual.labelTitle')}
@@ -2148,415 +2481,82 @@ export default function Chapters() {
       </div>
 
 
+      {/* 分卷筛选与操作 */}
+      <div style={{ marginBottom: 12 }}>
+        <Space wrap>
+          <Select
+            value={volumeFilter}
+            onChange={setVolumeFilter}
+            style={{ minWidth: 180 }}
+            options={volumeFilterOptions}
+            aria-label={tVolumes('filter.label')}
+          />
+          <Button
+            icon={<PlusOutlined />}
+            onClick={() => { setEditingVolume(null); setVolumeModalOpen(true); }}
+          >
+            {tVolumes('create')}
+          </Button>
+          {volumes.length > 0 && (
+            <Button onClick={() => setAssignModalOpen(true)}>{tVolumes('assign')}</Button>
+          )}
+        </Space>
+      </div>
+
       <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
         {chapters.length === 0 ? (
           <Empty description={t('page.emptyNone')} />
         ) : filteredSortedChapters.length === 0 ? (
           <Empty description={t('page.emptyNoMatch')} />
         ) : currentProject.outline_mode === 'one-to-one' ? (
-          // one-to-one 模式：直接显示扁平列表
-          <List
-            dataSource={pagedSortedChapters}
-            renderItem={(item) => (
-              <List.Item
-                id={`chapter-item-${item.id}`}
-                style={{
-                  padding: '16px',
-                  marginBottom: 16,
-                  background: token.colorBgContainer,
-                  borderRadius: token.borderRadius,
-                  border: `1px solid ${token.colorBorderSecondary}`,
-                  flexDirection: isMobile ? 'column' : 'row',
-                  alignItems: isMobile ? 'flex-start' : 'center',
-                }}
-                actions={isMobile ? undefined : [
-                  <Button
-                    type="text"
-                    icon={<ReadOutlined />}
-                    onClick={() => handleOpenReader(item)}
-                    disabled={!item.content || item.content.trim() === ''}
-                    title={!item.content || item.content.trim() === '' ? t('list.noContent') : t('list.immersiveRead')}
-                  >
-                    {t('list.read')}
-                  </Button>,
-                  <Button
-                    type="text"
-                    icon={<EditOutlined />}
-                    onClick={() => handleOpenEditor(item.id)}
-                  >
-                    {t('list.edit')}
-                  </Button>,
-                  (() => {
-                    const task = analysisTasksMap[item.id];
-                    const isAnalyzing = task && (task.status === 'pending' || task.status === 'running');
-                    const hasContent = item.content && item.content.trim() !== '';
-
-                    return (
-                      <Button
-                        type="text"
-                        icon={isAnalyzing ? <SyncOutlined spin /> : <FundOutlined />}
-                        onClick={() => handleShowAnalysis(item.id)}
-                        disabled={!hasContent || isAnalyzing}
-                        loading={isAnalyzing}
-                        title={
-                          !hasContent ? t('list.analyzeNeedContent') :
-                            isAnalyzing ? t('list.analyzeInProgress') :
-                              ''
-                        }
-                      >
-                        {isAnalyzing ? t('list.analyzing') : t('list.analyze')}
-                      </Button>
-                    );
-                  })(),
-                  <Button
-                    type="text"
-                    icon={<SettingOutlined />}
-                    onClick={() => handleOpenModal(item.id)}
-                  >
-                    {t('list.modify')}
-                  </Button>,
-                ]}
-              >
-                <div style={{ width: '100%' }}>
-                  <List.Item.Meta
-                    avatar={!isMobile && <FileTextOutlined style={{ fontSize: 32, color: token.colorPrimary }} />}
-                    title={
-                      <div style={{
-                        display: 'flex',
-                        flexDirection: isMobile ? 'column' : 'row',
-                        alignItems: isMobile ? 'flex-start' : 'center',
-                        gap: isMobile ? 6 : 12,
-                        width: '100%'
-                      }}>
-                        <span style={{ fontSize: isMobile ? 14 : 16, fontWeight: 500, flexShrink: 0 }}>
-                          {t('list.chapterTitle', { number: item.chapter_number, title: item.title })}
-                        </span>
-                        <Space wrap size={isMobile ? 4 : 8}>
-                          <Tag color={getStatusColor(item.status)}>{getStatusText(item.status)}</Tag>
-                          <Badge count={t('label.wordsSuffix', { n: item.word_count || 0 })} style={{ backgroundColor: token.colorSuccess }} />
-                          {renderAnalysisStatus(item.id)}
-                          {!canGenerateChapter(item) && (
-                            <Tag icon={<LockOutlined />} color="warning" title={getGenerateDisabledReason(item)}>
-                              {t('list.needPrevious')}
-                            </Tag>
-                          )}
-                        </Space>
-                      </div>
-                    }
-                    description={
-                      item.content ? (
-                        <div style={{ marginTop: 8, color: token.colorTextSecondary, lineHeight: 1.6, fontSize: isMobile ? 12 : 14 }}>
-                          {item.content.substring(0, isMobile ? 80 : 150)}
-                          {item.content.length > (isMobile ? 80 : 150) && '...'}
-                        </div>
-                      ) : (
-                        <span style={{ color: token.colorTextTertiary, fontSize: isMobile ? 12 : 14 }}>{t('list.noContent')}</span>
-                      )
-                    }
-                  />
-
-                  {isMobile && (
-                    <Space style={{ marginTop: 12, width: '100%', justifyContent: 'flex-end' }} wrap>
-                      <Button
-                        type="text"
-                        icon={<ReadOutlined />}
-                        onClick={() => handleOpenReader(item)}
-                        size="small"
-                        disabled={!item.content || item.content.trim() === ''}
-                        title={!item.content || item.content.trim() === '' ? t('list.noContent') : t('list.read')}
-                      />
-                      <Button
-                        type="text"
-                        icon={<EditOutlined />}
-                        onClick={() => handleOpenEditor(item.id)}
-                        size="small"
-                        title={t('list.edit')}
-                      />
-                      {(() => {
-                        const task = analysisTasksMap[item.id];
-                        const isAnalyzing = task && (task.status === 'pending' || task.status === 'running');
-                        const hasContent = item.content && item.content.trim() !== '';
-
-                        return (
-                          <Button
-                            type="text"
-                            icon={isAnalyzing ? <SyncOutlined spin /> : <FundOutlined />}
-                            onClick={() => handleShowAnalysis(item.id)}
-                            size="small"
-                            disabled={!hasContent || isAnalyzing}
-                            loading={isAnalyzing}
-                            title={
-                              !hasContent ? t('list.analyzeNeedContent') :
-                                isAnalyzing ? t('list.analyzing') :
-                                  t('list.analyze')
-                            }
-                          />
-                        );
-                      })()}
-                      <Button
-                        type="text"
-                        icon={<SettingOutlined />}
-                        onClick={() => handleOpenModal(item.id)}
-                        size="small"
-                        title={t('list.modify')}
-                      />
-                    </Space>
-                  )}
-                </div>
-              </List.Item>
-            )}
-          />
-        ) : (
+          // one-to-one 模式：直接显示扁平列表（有分卷时按卷折叠）
+          volumes.length === 0 ? (
+            <List
+              dataSource={pagedSortedChapters}
+              renderItem={renderChapterItem}
+            />
+          ) : (
+            <VolumeGroupedList
+              items={filteredSortedChapters}
+              volumes={volumes}
+              pageSize={chapterPageSize}
+              renderItem={renderChapterItem}
+              unassigned={{
+                outlines: 0,
+                chapters: filteredSortedChapters.filter((chapter) => !chapter.volume_id).length,
+                words: filteredSortedChapters.filter((chapter) => !chapter.volume_id).reduce((sum, chapter) => sum + (chapter.word_count || 0), 0),
+              }}
+              onEditVolume={(volume) => { setEditingVolume(volume); setVolumeModalOpen(true); }}
+              onDeleteVolume={handleDeleteVolume}
+              onMoveVolume={handleMoveVolume}
+              onCreateInVolume={handleCreateInVolume}
+            />
+          )
+        ) : volumes.length === 0 ? (
           // one-to-many 模式：按大纲分组显示
-          <Collapse
-            bordered={false}
-            defaultActiveKey={pagedGroupedChapters.length > 0 ? ['0'] : []}
-            destroyInactivePanel
-            expandIcon={({ isActive }) => <CaretRightOutlined rotate={isActive ? 90 : 0} />}
-            style={{ background: 'transparent' }}
-          >
-            {pagedGroupedChapters.map((group, groupIndex) => (
-              <Collapse.Panel
-                key={groupIndex.toString()}
-                header={
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <Tag color={group.outlineId ? 'blue' : 'default'} style={{ margin: 0 }}>
-                      {group.outlineId ? t('group.outlineTag', { order: group.outlineOrder }) : t('group.uncategorizedTag')}
-                    </Tag>
-                    <span style={{ fontWeight: 600, fontSize: 16 }}>
-                      {group.outlineTitle}
-                    </span>
-                    <Badge
-                      count={t('group.chapterCount', { n: group.chapters.length })}
-                      style={{ backgroundColor: token.colorSuccess }}
-                    />
-                    <Badge
-                      count={t('group.wordCount', { n: group.chapters.reduce((sum, ch) => sum + (ch.word_count || 0), 0) })}
-                      style={{ backgroundColor: token.colorPrimary }}
-                    />
-                  </div>
-                }
-                style={{
-                  marginBottom: 16,
-                  background: token.colorBgContainer,
-                  borderRadius: token.borderRadius,
-                  border: `1px solid ${token.colorBorderSecondary}`,
-                }}
-              >
-                <List
-                  dataSource={group.chapters}
-                  renderItem={(item) => (
-                    <List.Item
-                      id={`chapter-item-${item.id}`}
-                      style={{
-                        padding: '16px 0',
-                        borderRadius: 8,
-                        transition: 'background 0.3s ease',
-                        flexDirection: isMobile ? 'column' : 'row',
-                        alignItems: isMobile ? 'flex-start' : 'center',
-                      }}
-                      actions={isMobile ? undefined : [
-                        <Button
-                          type="text"
-                          icon={<ReadOutlined />}
-                          onClick={() => handleOpenReader(item)}
-                          disabled={!item.content || item.content.trim() === ''}
-                          title={!item.content || item.content.trim() === '' ? t('list.noContent') : t('list.immersiveRead')}
-                        >
-                          {t('list.read')}
-                        </Button>,
-                        <Button
-                          type="text"
-                          icon={<EditOutlined />}
-                          onClick={() => handleOpenEditor(item.id)}
-                        >
-                          {t('list.edit')}
-                        </Button>,
-                        (() => {
-                          const task = analysisTasksMap[item.id];
-                          const isAnalyzing = task && (task.status === 'pending' || task.status === 'running');
-                          const hasContent = item.content && item.content.trim() !== '';
-
-                          return (
-                            <Button
-                              type="text"
-                              icon={isAnalyzing ? <SyncOutlined spin /> : <FundOutlined />}
-                              onClick={() => handleShowAnalysis(item.id)}
-                              disabled={!hasContent || isAnalyzing}
-                              loading={isAnalyzing}
-                              title={
-                                !hasContent ? t('list.analyzeNeedContent') :
-                                  isAnalyzing ? t('list.analyzeInProgress') :
-                                    ''
-                              }
-                            >
-                              {isAnalyzing ? t('list.analyzing') : t('list.analyze')}
-                            </Button>
-                          );
-                        })(),
-                        <Button
-                          type="text"
-                          icon={<SettingOutlined />}
-                          onClick={() => handleOpenModal(item.id)}
-                        >
-                          {t('list.modify')}
-                        </Button>,
-                        // 只在 one-to-many 模式下显示删除按钮
-                        ...(currentProject.outline_mode === 'one-to-many' ? [
-                          <Popconfirm
-                            title={t('list.deleteConfirm')}
-                            description={t('list.deleteDesc')}
-                            onConfirm={() => handleDeleteChapter(item.id)}
-                            okText={t('list.deleteOk')}
-                            cancelText={t('list.cancel')}
-                            okButtonProps={{ danger: true }}
-                          >
-                            <Button
-                              type="text"
-                              danger
-                              icon={<DeleteOutlined />}
-                            >
-                              {t('list.delete')}
-                            </Button>
-                          </Popconfirm>
-                        ] : []),
-                      ]}
-                    >
-                      <div style={{ width: '100%' }}>
-                        <List.Item.Meta
-                          avatar={!isMobile && <FileTextOutlined style={{ fontSize: 32, color: token.colorPrimary }} />}
-                          title={
-                            <div style={{
-                              display: 'flex',
-                              flexDirection: isMobile ? 'column' : 'row',
-                              alignItems: isMobile ? 'flex-start' : 'center',
-                              gap: isMobile ? 6 : 12,
-                              width: '100%'
-                            }}>
-                              <span style={{ fontSize: isMobile ? 14 : 16, fontWeight: 500, flexShrink: 0 }}>
-                                {t('list.chapterTitle', { number: item.chapter_number, title: item.title })}
-                              </span>
-                              <Space wrap size={isMobile ? 4 : 8}>
-                                <Tag color={getStatusColor(item.status)}>{getStatusText(item.status)}</Tag>
-                                <Badge count={t('label.wordsSuffix', { n: item.word_count || 0 })} style={{ backgroundColor: token.colorSuccess }} />
-                                {renderAnalysisStatus(item.id)}
-                                {!canGenerateChapter(item) && (
-                                  <Tag icon={<LockOutlined />} color="warning" title={getGenerateDisabledReason(item)}>
-                                    {t('list.needPrevious')}
-                                  </Tag>
-                                )}
-                                <Space size={4}>
-                                  {item.expansion_plan && (
-                                    <InfoCircleOutlined
-                                      title={t('list.viewPlanDetail')}
-                                      style={{ color: token.colorPrimary, cursor: 'pointer', fontSize: 16 }}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        showExpansionPlanModal(item);
-                                      }}
-                                    />
-                                  )}
-                                  <FormOutlined
-                                    title={item.expansion_plan ? t('list.editPlan') : t('list.createPlan')}
-                                    style={{ color: token.colorSuccess, cursor: 'pointer', fontSize: 16 }}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleOpenPlanEditor(item);
-                                    }}
-                                  />
-                                </Space>
-                              </Space>
-                            </div>
-                          }
-                          description={
-                            item.content ? (
-                              <div style={{ marginTop: 8, color: token.colorTextSecondary, lineHeight: 1.6, fontSize: isMobile ? 12 : 14 }}>
-                                {item.content.substring(0, isMobile ? 80 : 150)}
-                                {item.content.length > (isMobile ? 80 : 150) && '...'}
-                              </div>
-                            ) : (
-                              <span style={{ color: token.colorTextTertiary, fontSize: isMobile ? 12 : 14 }}>{t('list.noContent')}</span>
-                            )
-                          }
-                        />
-
-                        {isMobile && (
-                          <Space style={{ marginTop: 12, width: '100%', justifyContent: 'flex-end' }} wrap>
-                            <Button
-                              type="text"
-                              icon={<ReadOutlined />}
-                              onClick={() => handleOpenReader(item)}
-                              size="small"
-                              disabled={!item.content || item.content.trim() === ''}
-                              title={!item.content || item.content.trim() === '' ? t('list.noContent') : t('list.read')}
-                            />
-                            <Button
-                              type="text"
-                              icon={<EditOutlined />}
-                              onClick={() => handleOpenEditor(item.id)}
-                              size="small"
-                              title={t('list.edit')}
-                            />
-                            {(() => {
-                              const task = analysisTasksMap[item.id];
-                              const isAnalyzing = task && (task.status === 'pending' || task.status === 'running');
-                              const hasContent = item.content && item.content.trim() !== '';
-
-                              return (
-                                <Button
-                                  type="text"
-                                  icon={isAnalyzing ? <SyncOutlined spin /> : <FundOutlined />}
-                                  onClick={() => handleShowAnalysis(item.id)}
-                                  size="small"
-                                  disabled={!hasContent || isAnalyzing}
-                                  loading={isAnalyzing}
-                                  title={
-                                    !hasContent ? t('list.analyzeNeedContent') :
-                                      isAnalyzing ? t('list.analyzing') :
-                                        t('list.analyze')
-                                  }
-                                />
-                              );
-                            })()}
-                            <Button
-                              type="text"
-                              icon={<SettingOutlined />}
-                              onClick={() => handleOpenModal(item.id)}
-                              size="small"
-                              title={t('list.modify')}
-                            />
-                            {/* 只在 one-to-many 模式下显示删除按钮 */}
-                            {currentProject.outline_mode === 'one-to-many' && (
-                              <Popconfirm
-                                title={t('list.deleteConfirmShort')}
-                                description={t('list.deleteDescShort')}
-                                onConfirm={() => handleDeleteChapter(item.id)}
-                                okText={t('list.okDelete')}
-                                cancelText={t('list.cancel')}
-                                okButtonProps={{ danger: true }}
-                              >
-                                <Button
-                                  type="text"
-                                  danger
-                                  icon={<DeleteOutlined />}
-                                  size="small"
-                                  title={t('list.deleteChapterTooltip')}
-                                />
-                              </Popconfirm>
-                            )}
-                          </Space>
-                        )}
-                      </div>
-                    </List.Item>
-                  )}
-                />
-              </Collapse.Panel>
-            ))}
-          </Collapse>
+          renderOutlineGroups(pagedSortedChapters)
+        ) : (
+          // one-to-many + 分卷：卷内保留按大纲子分组
+          <VolumeGroupedList
+            items={filteredSortedChapters}
+            volumes={volumes}
+            pageSize={chapterPageSize}
+            renderItem={renderChapterItem}
+            renderGroup={renderOutlineGroups}
+            unassigned={{
+              outlines: 0,
+              chapters: filteredSortedChapters.filter((chapter) => !chapter.volume_id).length,
+              words: filteredSortedChapters.filter((chapter) => !chapter.volume_id).reduce((sum, chapter) => sum + (chapter.word_count || 0), 0),
+            }}
+            onEditVolume={(volume) => { setEditingVolume(volume); setVolumeModalOpen(true); }}
+            onDeleteVolume={handleDeleteVolume}
+            onMoveVolume={handleMoveVolume}
+            onCreateInVolume={handleCreateInVolume}
+          />
         )}
       </div>
 
-      {filteredSortedChapters.length > 0 && (
+      {filteredSortedChapters.length > 0 && volumes.length === 0 && (
         <div style={{ paddingTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
           <Pagination
             current={chapterPage}
@@ -2576,6 +2576,30 @@ export default function Chapters() {
           />
         </div>
       )}
+
+      <VolumeModal
+        open={volumeModalOpen}
+        mode={editingVolume ? 'edit' : 'create'}
+        volume={editingVolume}
+        onCancel={() => { setVolumeModalOpen(false); setEditingVolume(null); }}
+        onSubmit={handleSubmitVolume}
+      />
+      <VolumeAssignModal
+        open={assignModalOpen}
+        projectId={currentProject.id}
+        volumes={volumes}
+        target="chapters"
+        items={sortedChapters.map((chapter) => ({
+          id: chapter.id,
+          label: tVolumes('group.outlineLabel', { number: chapter.chapter_number }),
+          order: chapter.chapter_number,
+        }))}
+        onCancel={() => setAssignModalOpen(false)}
+        onAssigned={async () => {
+          setAssignModalOpen(false);
+          await Promise.all([refreshChapters(), refreshVolumes(currentProject.id)]);
+        }}
+      />
 
       <Modal
         title={editingId ? t('editModal.editTitle') : t('editModal.addTitle')}

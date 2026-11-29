@@ -9,6 +9,7 @@ import {
   Space,
   Tag,
   Popconfirm,
+  Radio,
   Empty,
   Typography,
   Row,
@@ -30,6 +31,7 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons';
 import { useStore } from '../store';
+import { buildStyleVolumeRangesFromVolumes } from '../components/volumes/utils';
 import { projectApi, chapterApi, writingStyleApi } from '../services/api';
 import type {
   StyleProfileReextractResult,
@@ -79,7 +81,7 @@ const formatPercent = (value: unknown): string => {
 export default function WritingStyles() {
   const { message, modal } = App.useApp();
   const { t } = useTranslation('writingStyles');
-  const { currentProject, updateProject: updateProjectInStore } = useStore();
+  const { currentProject, updateProject: updateProjectInStore, volumes: projectVolumes } = useStore();
   const [styles, setStyles] = useState<WritingStyle[]>([]);
   const [loading, setLoading] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -106,6 +108,7 @@ export default function WritingStyles() {
   const [volumes, setVolumes] = useState<VolumeProfileInfo[]>([]);
   const [volumesLoading, setVolumesLoading] = useState(false);
   const [perN, setPerN] = useState(25);
+  const [rangeMode, setRangeMode] = useState<'auto' | 'manual'>('auto');
   const [chapterTotal, setChapterTotal] = useState<number | null>(null);
   const [manualRanges, setManualRanges] = useState<VolumeRange[]>([
     { start_chapter: 1, end_chapter: 25 },
@@ -224,18 +227,25 @@ export default function WritingStyles() {
     loadChapterTotal();
   }, [loadVolumes, loadChapterTotal]);
 
-  // 待创建的卷区间：拿到章节总数时按 N 章自动切分，否则用手动区间
+  // rangeMode：auto 按 N 章切分（仅有章节总数时可用）；manual 使用手动/项目分卷区间
+  const effectiveRangeMode: 'auto' | 'manual' = chapterTotal === null ? 'manual' : rangeMode;
+
+  const projectVolumeRanges = useMemo(
+    () => buildStyleVolumeRangesFromVolumes(projectVolumes),
+    [projectVolumes],
+  );
+
   const volumeRanges = useMemo<VolumeRange[]>(() => {
-    if (chapterTotal === null) return manualRanges;
+    if (effectiveRangeMode === 'manual') return manualRanges;
     const ranges: VolumeRange[] = [];
-    for (let start = 1; start <= chapterTotal; start += perN) {
+    for (let start = 1; start <= (chapterTotal as number); start += perN) {
       ranges.push({
         start_chapter: start,
-        end_chapter: Math.min(start + perN - 1, chapterTotal),
+        end_chapter: Math.min(start + perN - 1, chapterTotal as number),
       });
     }
     return ranges;
-  }, [chapterTotal, perN, manualRanges]);
+  }, [effectiveRangeMode, chapterTotal, perN, manualRanges]);
 
   const hasVolumePreview = volumeResult?.dry_run === true;
 
@@ -834,7 +844,36 @@ export default function WritingStyles() {
                 ))
               )}
 
-              {chapterTotal !== null ? (
+              <Space wrap size={8}>
+                <Radio.Group
+                  size="small"
+                  value={effectiveRangeMode}
+                  onChange={(event) => setRangeMode(event.target.value as 'auto' | 'manual')}
+                >
+                  <Radio.Button value="auto" disabled={chapterTotal === null}>
+                    {t('volumes.rangeModeAuto')}
+                  </Radio.Button>
+                  <Radio.Button value="manual">{t('volumes.rangeModeManual')}</Radio.Button>
+                </Radio.Group>
+                {projectVolumeRanges.length > 0 && (
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setRangeMode('manual');
+                      setManualRanges(
+                        projectVolumeRanges.map((range) => ({
+                          start_chapter: range.start_chapter,
+                          end_chapter: range.end_chapter,
+                        })),
+                      );
+                    }}
+                  >
+                    {t('volumes.fillFromProjectVolumes')}
+                  </Button>
+                )}
+              </Space>
+
+              {effectiveRangeMode === 'auto' && chapterTotal !== null ? (
                 <Space wrap size={8}>
                   <Text type="secondary" style={{ fontSize: 12 }}>{t('volumes.perN')}</Text>
                   <InputNumber
@@ -851,9 +890,11 @@ export default function WritingStyles() {
               ) : (
                 <Space direction="vertical" size={8} style={{ width: '100%' }}>
                   <Text strong style={{ fontSize: 12 }}>{t('volumes.manualRanges')}</Text>
-                  <Text type="secondary" style={{ fontSize: 12 }}>
-                    {t('volumes.chapterTotalUnknown')}
-                  </Text>
+                  {chapterTotal === null && (
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      {t('volumes.chapterTotalUnknown')}
+                    </Text>
+                  )}
                   {manualRanges.map((range, index) => (
                     <Space key={index} wrap size={8}>
                       <Text type="secondary" style={{ fontSize: 12 }}>{t('volumes.startChapter')}</Text>

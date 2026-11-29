@@ -197,7 +197,7 @@
     "summaryTooltip": "简要描述本章的主要内容和情节发展",
     "title": "手动创建章节",
     "tooltipNumber": "建议按顺序创建章节，确保内容连贯性",
-    "volumeOption": "第{{order}}卷：{{title}}"
+    "volumeOption": "第{{order}}纲：{{title}}"
   },
   "notification": {
     "batchDoneBody": "《{{project}}》成功生成 {{n}} 章节",

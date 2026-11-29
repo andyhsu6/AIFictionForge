@@ -4,10 +4,13 @@ import { EditOutlined, DeleteOutlined, ThunderboltOutlined, BranchesOutlined, Ap
 import { useStore } from '../store';
 import { eventBus, EventNames } from '../store/eventBus';
 import { getProjectTasks, type TaskStatus } from '../services/backgroundTaskService';
-import { useOutlineSync } from '../store/hooks';
+import { useOutlineSync, useVolumeSync } from '../store/hooks';
 import { generateOutlineBackground, generateOutlineMetadataBackground } from '../services/backgroundTaskService';
-import { outlineApi, chapterApi, projectApi, characterApi, settingsApi } from '../services/api';
-import type { ApiError, Character, ModelsProbeResponse, OutlineImportMode, OutlineImportPreview } from '../types';
+import { outlineApi, chapterApi, projectApi, characterApi, settingsApi, volumeApi } from '../services/api';
+import type { ApiError, Character, ModelsProbeResponse, Outline, OutlineImportMode, OutlineImportPreview, Volume, VolumeCreate } from '../types';
+import { VolumeGroupedList } from '../components/volumes/VolumeGroupedList';
+import { VolumeModal } from '../components/volumes/VolumeModal';
+import { VolumeAssignModal } from '../components/volumes/VolumeAssignModal';
 import { Trans, useTranslation } from 'react-i18next';
 
 // 大纲生成请求数据类型
@@ -132,7 +135,9 @@ const { TextArea } = Input;
 export default function Outline() {
   const { message } = App.useApp();
   const { t } = useTranslation('outline');
-  const { currentProject, outlines, setCurrentProject } = useStore();
+  const { t: tVolumes } = useTranslation('volumes');
+  const { currentProject, outlines, setCurrentProject, volumes } = useStore();
+  const { refreshVolumes } = useVolumeSync();
   const [isGenerating, setIsGenerating] = useState(false);
   const [editForm] = Form.useForm();
   const [generateForm] = Form.useForm();
@@ -179,6 +184,11 @@ export default function Outline() {
 
   // 大纲查询与分页状态
   const [outlineSearchKeyword, setOutlineSearchKeyword] = useState('');
+  const [volumeFilter, setVolumeFilter] = useState<string>('all');
+  const [volumeModalOpen, setVolumeModalOpen] = useState(false);
+  const [editingVolume, setEditingVolume] = useState<Volume | null>(null);
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [createTargetVolumeId, setCreateTargetVolumeId] = useState<string | null>(null);
   const [outlinePage, setOutlinePage] = useState(1);
   const [outlinePageSize, setOutlinePageSize] = useState(20);
 
@@ -340,16 +350,35 @@ export default function Outline() {
   // 前端查询过滤
   const filteredOutlines = useMemo(() => {
     const keyword = outlineSearchKeyword.trim().toLowerCase();
-    if (!keyword) return sortedOutlines;
+    const byVolume = sortedOutlines.filter((outline) => {
+      if (volumeFilter === 'all') return true;
+      if (volumeFilter === 'unassigned') return !outline.volume_id;
+      return outline.volume_id === volumeFilter;
+    });
+    if (!keyword) return byVolume;
 
-    return sortedOutlines.filter((outline) => {
+    return byVolume.filter((outline) => {
       return (
         String(outline.order_index).includes(keyword) ||
         outline.title.toLowerCase().includes(keyword) ||
         outline.content.toLowerCase().includes(keyword)
       );
     });
-  }, [sortedOutlines, outlineSearchKeyword]);
+  }, [sortedOutlines, outlineSearchKeyword, volumeFilter]);
+
+  const volumeFilterOptions = useMemo(
+    () => [
+      { value: 'all', label: tVolumes('filter.all') },
+      ...[...volumes]
+        .sort((a, b) => a.order_index - b.order_index)
+        .map((volume) => ({
+          value: volume.id,
+          label: tVolumes('group.volume', { number: volume.volume_number, title: volume.title }),
+        })),
+      { value: 'unassigned', label: tVolumes('unassigned') },
+    ],
+    [volumes, tVolumes],
+  );
 
   // 当前分页数据
   const pagedOutlines = useMemo(() => {
@@ -369,6 +398,858 @@ export default function Outline() {
       setOutlinePage(maxPage);
     }
   }, [filteredOutlines.length, outlinePage, outlinePageSize]);
+
+  // 单条目列表渲染（按卷分组与未分卷列表共用同一套卡片）
+  const renderOutlineList = (items: Outline[]) => (
+            <List
+              dataSource={items}
+              renderItem={(item) => {
+                  const structureData = outlineStructureMap[item.id] || {};
+                  const missingMetadataFields = getMissingMetadataFields(structureData);
+                  const missingMetadataNames = getMetadataFieldNames(missingMetadataFields);
+
+                  // 解析角色/组织条目（兼容新旧格式）
+                  const characterEntries = parseCharacterEntries(structureData.characters);
+                  const characterNames = getCharacterNames(characterEntries);
+                  const organizationNames = getOrganizationNames(characterEntries);
+                  const isOutlineExpanded = outlineContentExpandStatus[item.id] || false;
+                  const previewContent = getOutlinePreview(item.content, isMobile ? 70 : 140);
+                  
+                  return (
+                    <List.Item
+                      style={{
+                        marginBottom: 16,
+                        padding: 0,
+                        border: 'none'
+                      }}
+                    >
+                      <Card
+                        style={{
+                          width: '100%',
+                          borderRadius: isMobile ? 6 : 8,
+                          border: `1px solid ${token.colorBorderSecondary}`,
+                          boxShadow: `0 1px 2px ${alphaColor(token.colorTextBase, 0.08)}`,
+                          transition: 'all 0.3s ease'
+                        }}
+                        styles={{
+                          body: { padding: isMobile ? '10px 12px' : 16 },
+                        }}
+                        onMouseEnter={(e) => {
+                          if (!isMobile) {
+                            e.currentTarget.style.boxShadow = `0 4px 12px ${alphaColor(token.colorTextBase, 0.16)}`;
+                            e.currentTarget.style.borderColor = token.colorPrimary;
+                          }
+                        }}
+                        onMouseLeave={(e) => {
+                          if (!isMobile) {
+                            e.currentTarget.style.boxShadow = `0 1px 2px ${alphaColor(token.colorTextBase, 0.08)}`;
+                            e.currentTarget.style.borderColor = token.colorBorderSecondary;
+                          }
+                        }}
+                      >
+                        <List.Item.Meta
+                          style={{ width: '100%' }}
+                          title={
+                            <Space size="small" style={{ fontSize: isMobile ? 13 : 16, flexWrap: 'wrap', lineHeight: isMobile ? '1.4' : '1.5' }}>
+                              <span style={{ color: token.colorPrimary, fontWeight: 'bold', fontSize: isMobile ? 13 : 16 }}>
+                                {currentProject?.outline_mode === 'one-to-one'
+                                  ? t('listItem.chapterNo', { n: item.order_index || '?' })
+                                  : t('listItem.volumeNo', { n: item.order_index || '?' })
+                                }
+                              </span>
+                              <span style={{ fontSize: isMobile ? 13 : 16 }}>{item.title}</span>
+                              {/* ✅ 新增：展开状态标识 - 仅在一对多模式显示 */}
+                              {currentProject?.outline_mode === 'one-to-many' && (
+                                outlineExpandStatus[item.id] ? (
+                                  <Tag color="success" icon={<CheckCircleOutlined />} style={{ fontSize: isMobile ? 11 : 12 }}>{t('listItem.expanded')}</Tag>
+                                ) : (
+                                  <Tag color="default" style={{ fontSize: isMobile ? 11 : 12 }}>{t('listItem.notExpanded')}</Tag>
+                                )
+                              )}
+                            </Space>
+                          }
+                          description={
+                            <div style={{ fontSize: isMobile ? 12 : 14, lineHeight: isMobile ? '1.5' : '1.6' }}>
+                              {/* 大纲内容 */}
+                              <div style={{
+                                marginBottom: isMobile ? 10 : 12,
+                                padding: isMobile ? '8px 10px' : '10px 12px',
+                                background: token.colorFillQuaternary,
+                                borderLeft: `3px solid ${token.colorBorderSecondary}`,
+                                borderRadius: token.borderRadius,
+                                fontSize: isMobile ? 12 : 13,
+                                color: token.colorText,
+                                lineHeight: '1.6'
+                              }}>
+                                <div style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 8,
+                                  marginBottom: isMobile ? 4 : 6,
+                                  flexWrap: isMobile ? 'wrap' : 'nowrap'
+                                }}>
+                                  <div style={{
+                                    fontWeight: 600,
+                                    color: token.colorTextSecondary,
+                                    fontSize: isMobile ? 12 : 13
+                                  }}>
+                                    {t('page.outlineContentLabel')}
+                                  </div>
+                                  <Button
+                                    type="link"
+                                    size="small"
+                                    onClick={() => setOutlineContentExpandStatus(prev => ({
+                                      ...prev,
+                                      [item.id]: !isOutlineExpanded
+                                    }))}
+                                    style={{
+                                      padding: 0,
+                                      height: 'auto',
+                                      fontSize: isMobile ? 12 : 13
+                                    }}
+                                  >
+                                    {isOutlineExpanded ? t('page.collapse') : t('page.expand')}
+                                  </Button>
+                                </div>
+                                <div style={{
+                                  padding: isMobile ? '6px 8px' : '6px 10px',
+                                  background: token.colorBgContainer,
+                                  border: `1px solid ${token.colorBorder}`,
+                                  borderRadius: token.borderRadiusSM,
+                                  fontSize: isMobile ? 12 : 13,
+                                  color: token.colorText,
+                                  lineHeight: '1.8',
+                                  whiteSpace: isOutlineExpanded ? 'pre-wrap' : 'normal',
+                                  wordBreak: 'break-word'
+                                }}>
+                                  {isOutlineExpanded ? item.content : previewContent.text || t('page.noContent')}
+                                </div>
+                              </div>
+
+                              {!isOutlineExpanded && missingMetadataFields.length > 0 && (
+                                <Tag color="warning" title={missingMetadataNames} style={{ whiteSpace: 'nowrap' }}>
+                                  {t('page.metadataMissing')}: {missingMetadataNames}
+                                </Tag>
+                              )}
+
+                              {isOutlineExpanded && (
+                                <>
+                              {missingMetadataFields.length > 0 && (
+                                <div style={{ marginTop: 10, color: token.colorWarningText, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {t('page.metadataMissingFields', { fields: missingMetadataNames })}
+                                </div>
+                              )}
+                              {/* ✨ 涉及角色展示 - 优化版（支持角色/组织分类显示） */}
+                              {characterNames.length > 0 && (
+                                <div style={{
+                                  marginTop: isMobile ? 10 : 12,
+                                  padding: isMobile ? '8px 10px' : '10px 12px',
+                                  background: token.colorPrimaryBg,
+                                  borderLeft: `3px solid ${token.colorPrimary}`,
+                                  borderRadius: token.borderRadius
+                                }}>
+                                  <div style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: isMobile ? 6 : 8,
+                                    marginBottom: isMobile ? 6 : 8
+                                  }}>
+                                    <span style={{
+                                      fontSize: isMobile ? 12 : 13,
+                                      fontWeight: 600,
+                                      color: token.colorPrimary,
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 4
+                                    }}>
+                                      {t('page.charLabel')}
+                                      <Tag
+                                        color="purple"
+                                        style={{
+                                          margin: 0,
+                                          fontSize: 10,
+                                          borderRadius: 10,
+                                          padding: '0 6px'
+                                        }}
+                                      >
+                                        {characterNames.length}
+                                      </Tag>
+                                    </span>
+                                  </div>
+                                  <Space wrap size={[4, 4]}>
+                                    {characterNames.map((name, idx) => (
+                                      <Tag
+                                        key={idx}
+                                        color="purple"
+                                        style={{
+                                          margin: 0,
+                                          borderRadius: 4,
+                                          padding: isMobile ? '2px 8px' : '3px 10px',
+                                          fontSize: isMobile ? 11 : 12,
+                                          fontWeight: 500,
+                                          border: `1px solid ${token.colorPrimaryBorder}`,
+                                          background: token.colorBgContainer,
+                                          color: token.colorPrimary,
+                                          whiteSpace: 'normal',
+                                          wordBreak: 'break-word',
+                                          height: 'auto',
+                                          lineHeight: '1.5'
+                                        }}
+                                      >
+                                        {name}
+                                      </Tag>
+                                    ))}
+                                  </Space>
+                                </div>
+                              )}
+                              
+                              {/* 🏛️ 涉及组织展示 */}
+                              {organizationNames.length > 0 && (
+                                <div style={{
+                                  marginTop: isMobile ? 10 : 12,
+                                  padding: isMobile ? '8px 10px' : '10px 12px',
+                                  background: token.colorWarningBg,
+                                  borderLeft: `3px solid ${token.colorWarning}`,
+                                  borderRadius: token.borderRadius
+                                }}>
+                                  <div style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: isMobile ? 6 : 8,
+                                    marginBottom: isMobile ? 6 : 8
+                                  }}>
+                                    <span style={{
+                                      fontSize: isMobile ? 12 : 13,
+                                      fontWeight: 600,
+                                      color: token.colorWarning,
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 4
+                                    }}>
+                                      {t('page.orgLabel')}
+                                      <Tag
+                                        color="orange"
+                                        style={{
+                                          margin: 0,
+                                          fontSize: 10,
+                                          borderRadius: 10,
+                                          padding: '0 6px'
+                                        }}
+                                      >
+                                        {organizationNames.length}
+                                      </Tag>
+                                    </span>
+                                  </div>
+                                  <Space wrap size={[4, 4]}>
+                                    {organizationNames.map((name, idx) => (
+                                      <Tag
+                                        key={idx}
+                                        color="orange"
+                                        style={{
+                                          margin: 0,
+                                          borderRadius: 4,
+                                          padding: isMobile ? '2px 8px' : '3px 10px',
+                                          fontSize: isMobile ? 11 : 12,
+                                          fontWeight: 500,
+                                          border: `1px solid ${token.colorWarningBorder}`,
+                                          background: token.colorBgContainer,
+                                          color: token.colorWarning,
+                                          whiteSpace: 'normal',
+                                          wordBreak: 'break-word',
+                                          height: 'auto',
+                                          lineHeight: '1.5'
+                                        }}
+                                      >
+                                        {name}
+                                      </Tag>
+                                    ))}
+                                  </Space>
+                                </div>
+                              )}
+                              
+                              {/* ✨ 场景信息展示 - 优化版（支持折叠，最多显示3个） */}
+                              {structureData.scenes && structureData.scenes.length > 0 ? (() => {
+                                const isExpanded = scenesExpandStatus[item.id] || false;
+                                const maxVisibleScenes = 4;
+                                const hasMoreScenes = structureData.scenes!.length > maxVisibleScenes;
+                                const visibleScenes = isExpanded ? structureData.scenes : structureData.scenes!.slice(0, maxVisibleScenes);
+                                
+                                return (
+                                  <div style={{
+                                    marginTop: isMobile ? 10 : 12,
+                                    padding: isMobile ? '8px 10px' : '10px 12px',
+                                    background: token.colorInfoBg,
+                                    borderLeft: `3px solid ${token.colorInfo}`,
+                                    borderRadius: token.borderRadius
+                                  }}>
+                                    <div style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      marginBottom: isMobile ? 6 : 8,
+                                      flexWrap: isMobile ? 'wrap' : 'nowrap',
+                                      gap: isMobile ? 4 : 0
+                                    }}>
+                                      <span style={{
+                                        fontSize: isMobile ? 12 : 13,
+                                        fontWeight: 600,
+                                        color: token.colorInfo,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 4
+                                      }}>
+                                        {t('page.scenesLabel')}
+                                        <Tag
+                                          color="cyan"
+                                          style={{
+                                            margin: 0,
+                                            fontSize: 10,
+                                            borderRadius: 10,
+                                            padding: '0 6px'
+                                          }}
+                                        >
+                                          {structureData.scenes!.length}
+                                        </Tag>
+                                      </span>
+                                      {hasMoreScenes && (
+                                        <Button
+                                          type="text"
+                                          size="small"
+                                          onClick={() => setScenesExpandStatus(prev => ({
+                                            ...prev,
+                                            [item.id]: !isExpanded
+                                          }))}
+                                          style={{
+                                            fontSize: isMobile ? 10 : 11,
+                                            height: isMobile ? 20 : 22,
+                                            padding: isMobile ? '0 6px' : '0 8px',
+                                            color: token.colorInfo
+                                          }}
+                                        >
+                                          {isExpanded ? t('page.collapseWithIcon') : t('page.expandMore', { n: structureData.scenes!.length - maxVisibleScenes })}
+                                        </Button>
+                                      )}
+                                    </div>
+                                    {/* 使用grid布局，移动端一列，桌面端两列 */}
+                                    <div style={{
+                                      display: 'grid',
+                                      gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(280px, 1fr))',
+                                      gap: isMobile ? 6 : 8,
+                                      width: '100%',
+                                      minWidth: 0  // 防止grid子元素溢出
+                                    }}>
+                                      {visibleScenes!.map((scene, idx) => {
+                                      // 判断是字符串还是对象
+                                      if (typeof scene === 'string') {
+                                        // 字符串格式：简洁卡片
+                                        return (
+                                          <div
+                                            key={idx}
+                                            style={{
+                                              padding: isMobile ? '6px 8px' : '8px 10px',
+                                              background: token.colorBgContainer,
+                                              border: `1px solid ${token.colorInfoBorder}`,
+                                              borderRadius: token.borderRadius,
+                                              fontSize: isMobile ? 11 : 12,
+                                              color: token.colorText,
+                                              display: 'flex',
+                                              alignItems: 'flex-start',
+                                              gap: isMobile ? 6 : 8,
+                                              transition: 'all 0.2s ease',
+                                              cursor: 'default',
+                                              width: '100%',
+                                              minWidth: 0,
+                                              boxSizing: 'border-box'
+                                            }}
+                                            onMouseEnter={(e) => {
+                                              if (!isMobile) {
+                                                e.currentTarget.style.borderColor = token.colorInfo;
+                                                e.currentTarget.style.boxShadow = `0 2px 8px ${alphaColor(token.colorInfo, 0.25)}`;
+                                              }
+                                            }}
+                                            onMouseLeave={(e) => {
+                                              if (!isMobile) {
+                                                e.currentTarget.style.borderColor = token.colorInfoBorder;
+                                                e.currentTarget.style.boxShadow = 'none';
+                                              }
+                                            }}
+                                          >
+                                            <Tag
+                                              color="cyan"
+                                              style={{
+                                                margin: 0,
+                                                fontSize: 10,
+                                                borderRadius: 4,
+                                                flexShrink: 0
+                                              }}
+                                            >
+                                              {idx + 1}
+                                            </Tag>
+                                            <span style={{
+                                              flex: 1,
+                                              lineHeight: '1.6',
+                                              overflow: 'hidden',
+                                              textOverflow: 'ellipsis',
+                                              whiteSpace: 'nowrap'
+                                            }}>{scene}</span>
+                                          </div>
+                                        );
+                                      } else {
+                                        // 对象格式：详细卡片
+                                        return (
+                                          <div
+                                            key={idx}
+                                            style={{
+                                              padding: isMobile ? '8px 10px' : '10px 12px',
+                                              background: token.colorBgContainer,
+                                              border: `1px solid ${token.colorInfoBorder}`,
+                                              borderRadius: token.borderRadius,
+                                              fontSize: isMobile ? 11 : 12,
+                                              transition: 'all 0.2s ease',
+                                              cursor: 'default',
+                                              width: '100%',
+                                              minWidth: 0,
+                                              boxSizing: 'border-box'
+                                            }}
+                                            onMouseEnter={(e) => {
+                                              if (!isMobile) {
+                                                e.currentTarget.style.borderColor = token.colorInfo;
+                                                e.currentTarget.style.boxShadow = `0 2px 8px ${alphaColor(token.colorInfo, 0.25)}`;
+                                              }
+                                            }}
+                                            onMouseLeave={(e) => {
+                                              if (!isMobile) {
+                                                e.currentTarget.style.borderColor = token.colorInfoBorder;
+                                                e.currentTarget.style.boxShadow = 'none';
+                                              }
+                                            }}
+                                          >
+                                            <div style={{
+                                              display: 'flex',
+                                              alignItems: 'center',
+                                              gap: isMobile ? 6 : 8,
+                                              marginBottom: isMobile ? 4 : 6,
+                                              flexWrap: 'wrap'
+                                            }}>
+                                              <Tag
+                                                color="cyan"
+                                                style={{
+                                                  margin: 0,
+                                                  fontSize: 10,
+                                                  borderRadius: 4
+                                                }}
+                                              >
+                                                {t('page.sceneNo', { n: idx + 1 })}
+                                              </Tag>
+                                              <span style={{
+                                                fontWeight: 600,
+                                                color: token.colorText,
+                                                fontSize: isMobile ? 12 : 13,
+                                                flex: 1,
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis',
+                                                whiteSpace: 'nowrap'
+                                              }}>
+                                                📍 {scene.location}
+                                              </span>
+                                            </div>
+                                            {scene.characters && scene.characters.length > 0 && (
+                                              <div style={{
+                                                fontSize: isMobile ? 10 : 11,
+                                                color: token.colorTextSecondary,
+                                                marginBottom: 4,
+                                                paddingLeft: isMobile ? 2 : 4,
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis',
+                                                whiteSpace: 'nowrap'
+                                              }}>
+                                                <span style={{ fontWeight: 500 }}>{t('page.sceneCharsPrefix')}</span>
+                                                {scene.characters.join(' · ')}
+                                              </div>
+                                            )}
+                                            {scene.purpose && (
+                                              <div style={{
+                                                fontSize: isMobile ? 10 : 11,
+                                                color: token.colorTextSecondary,
+                                                paddingLeft: isMobile ? 2 : 4,
+                                                lineHeight: '1.5',
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis',
+                                                whiteSpace: 'nowrap'
+                                              }}>
+                                                <span style={{ fontWeight: 500 }}>{t('page.scenePurposePrefix')}</span>
+                                                {scene.purpose}
+                                              </div>
+                                            )}
+                                          </div>
+                                        );
+                                      }
+                                      })}
+                                    </div>
+                                  </div>
+                                );
+                              })() : null}
+                            
+                            {/* ✨ 关键事件展示 */}
+                            {structureData.key_events && structureData.key_events.length > 0 && (
+                              <div style={{
+                                marginTop: 12,
+                                padding: '10px 12px',
+                                background: token.colorWarningBg,
+                                borderLeft: `3px solid ${token.colorWarning}`,
+                                borderRadius: token.borderRadius
+                              }}>
+                                <div style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 8,
+                                  marginBottom: 8
+                                }}>
+                                  <span style={{
+                                    fontSize: 13,
+                                    fontWeight: 600,
+                                    color: token.colorWarning,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 4
+                                  }}>
+                                    {t('page.keyEventsLabel')}
+                                    <Tag
+                                      color="orange"
+                                      style={{
+                                        margin: 0,
+                                        fontSize: 11,
+                                        borderRadius: 10,
+                                        padding: '0 6px'
+                                      }}
+                                    >
+                                      {structureData.key_events.length}
+                                    </Tag>
+                                  </span>
+                                </div>
+                                <Space direction="vertical" size={6} style={{ width: '100%' }}>
+                                  {structureData.key_events.map((event, idx) => (
+                                    <div
+                                      key={idx}
+                                      style={{
+                                        padding: '6px 10px',
+                                        background: token.colorBgContainer,
+                                        border: `1px solid ${token.colorWarningBorder}`,
+                                        borderRadius: token.borderRadiusSM,
+                                        fontSize: 12,
+                                        color: token.colorWarningText,
+                                        display: 'flex',
+                                        alignItems: 'flex-start',
+                                        gap: 8
+                                      }}
+                                    >
+                                      <Tag
+                                        color="orange"
+                                        style={{
+                                          margin: 0,
+                                          fontSize: 11,
+                                          borderRadius: 4,
+                                          flexShrink: 0
+                                        }}
+                                      >
+                                        {idx + 1}
+                                      </Tag>
+                                      <span style={{
+                                        flex: 1,
+                                        lineHeight: '1.6',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap'
+                                      }}>{event}</span>
+                                    </div>
+                                  ))}
+                                </Space>
+                              </div>
+                            )}
+                            
+                            {/* ✨ 情节要点展示 (key_points) */}
+                            {structureData.key_points && structureData.key_points.length > 0 && (
+                              <div style={{
+                                marginTop: 12,
+                                padding: '10px 12px',
+                                background: token.colorSuccessBg,
+                                borderLeft: `3px solid ${token.colorSuccess}`,
+                                borderRadius: token.borderRadius
+                              }}>
+                                <div style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 8,
+                                  marginBottom: 8
+                                }}>
+                                  <span style={{
+                                    fontSize: 13,
+                                    fontWeight: 600,
+                                    color: token.colorSuccess,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 4
+                                  }}>
+                                    {t('page.keyPointsLabel')}
+                                    <Tag
+                                      color="green"
+                                      style={{
+                                        margin: 0,
+                                        fontSize: 11,
+                                        borderRadius: 10,
+                                        padding: '0 6px'
+                                      }}
+                                    >
+                                      {structureData.key_points.length}
+                                    </Tag>
+                                  </span>
+                                </div>
+                                {/* 使用grid布局，移动端一列，桌面端两列 */}
+                                <div style={{
+                                  display: 'grid',
+                                  gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(280px, 1fr))',
+                                  gap: isMobile ? 6 : 8,
+                                  width: '100%',
+                                  minWidth: 0
+                                }}>
+                                  {structureData.key_points.map((point, idx) => (
+                                    <div
+                                      key={idx}
+                                      style={{
+                                        padding: isMobile ? '6px 8px' : '8px 10px',
+                                        background: token.colorBgContainer,
+                                        border: `1px solid ${token.colorSuccessBorder}`,
+                                        borderRadius: token.borderRadius,
+                                        fontSize: isMobile ? 11 : 12,
+                                        color: token.colorText,
+                                        display: 'flex',
+                                        alignItems: 'flex-start',
+                                        gap: isMobile ? 6 : 8,
+                                        transition: 'all 0.2s ease',
+                                        cursor: 'default',
+                                        width: '100%',
+                                        minWidth: 0,
+                                        boxSizing: 'border-box'
+                                      }}
+                                      onMouseEnter={(e) => {
+                                        if (!isMobile) {
+                                          e.currentTarget.style.borderColor = token.colorSuccess;
+                                          e.currentTarget.style.boxShadow = `0 2px 8px ${alphaColor(token.colorSuccess, 0.25)}`;
+                                        }
+                                      }}
+                                      onMouseLeave={(e) => {
+                                        if (!isMobile) {
+                                          e.currentTarget.style.borderColor = token.colorSuccessBorder;
+                                          e.currentTarget.style.boxShadow = 'none';
+                                        }
+                                      }}
+                                    >
+                                      <Tag
+                                        color="green"
+                                        style={{
+                                          margin: 0,
+                                          fontSize: 10,
+                                          borderRadius: 4,
+                                          flexShrink: 0
+                                        }}
+                                      >
+                                        {idx + 1}
+                                      </Tag>
+                                      <span style={{
+                                        flex: 1,
+                                        lineHeight: '1.6',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap'
+                                      }}>{point}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                            
+                            {/* ✨ 情感基调展示 (emotion) */}
+                            {structureData.emotion && (
+                              <div style={{
+                                marginTop: 12,
+                                padding: '10px 12px',
+                                background: token.colorWarningBg,
+                                borderLeft: `3px solid ${token.colorWarning}`,
+                                borderRadius: token.borderRadius,
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 8
+                              }}>
+                                <span style={{
+                                  fontSize: 13,
+                                  fontWeight: 600,
+                                  color: token.colorWarning
+                                }}>
+                                  {t('page.emotionPrefix')}
+                                </span>
+                                <Tag
+                                  color="gold"
+                                  style={{
+                                    margin: 0,
+                                    fontSize: 12,
+                                    padding: '2px 12px',
+                                    borderRadius: 12,
+                                    background: token.colorBgContainer,
+                                    border: `1px solid ${token.colorWarningBorder}`,
+                                    color: token.colorWarningText
+                                  }}
+                                >
+                                  {structureData.emotion}
+                                </Tag>
+                              </div>
+                            )}
+                            
+                            {/* ✨ 叙事目标展示 (goal) */}
+                            {structureData.goal && (
+                              <div style={{
+                                marginTop: 12,
+                                padding: '10px 12px',
+                                background: token.colorInfoBg,
+                                borderLeft: `3px solid ${token.colorInfo}`,
+                                borderRadius: token.borderRadius
+                              }}>
+                                <div style={{
+                                  fontSize: 13,
+                                  fontWeight: 600,
+                                  color: token.colorInfo,
+                                  marginBottom: 6
+                                }}>
+                                  {t('page.goalLabel')}
+                                </div>
+                                <div style={{
+                                  fontSize: 12,
+                                  color: token.colorText,
+                                  lineHeight: '1.6',
+                                  padding: '6px 10px',
+                                  background: token.colorBgContainer,
+                                  border: `1px solid ${token.colorInfoBorder}`,
+                                  borderRadius: token.borderRadiusSM,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap'
+                                }}>
+                                  {structureData.goal}
+                                </div>
+                              </div>
+                            )}
+                              </>
+                            )}
+                          </div>
+                        }
+                      />
+                        
+                        {/* 操作按钮区域 - 在卡片内部 */}
+                        <div style={{
+                          marginTop: 16,
+                          paddingTop: 12,
+                          borderTop: `1px solid ${token.colorBorderSecondary}`,
+                          display: 'flex',
+                          justifyContent: 'flex-end',
+                          gap: 8
+                        }}>
+                          {missingMetadataFields.length > 0 && (
+                            <Button
+                              onClick={() => handleCompleteOutlineMetadata(item.id)}
+                              loading={completingOutlineIds.includes(item.id)}
+                              size={isMobile ? 'middle' : 'small'}
+                            >
+                              {completingOutlineIds.includes(item.id) ? t('page.metadataCompleting') : t('page.metadataComplete')}
+                            </Button>
+                          )}
+                          {currentProject?.outline_mode === 'one-to-many' && (
+                            <Button
+                              icon={<BranchesOutlined />}
+                              onClick={() => handleExpandOutline(item.id, item.title)}
+                              loading={isExpanding}
+                              size={isMobile ? 'middle' : 'small'}
+                            >
+                              {t('listItem.expand')}
+                            </Button>
+                          )}
+                          <Button
+                            icon={<EditOutlined />}
+                            onClick={() => handleOpenEditModal(item.id)}
+                            size={isMobile ? 'middle' : 'small'}
+                          >
+                            {t('listItem.edit')}
+                          </Button>
+                          <Popconfirm
+                            title={t('listItem.deleteConfirm')}
+                            onConfirm={() => handleDeleteOutline(item.id)}
+                            okText={t('listItem.deleteOk')}
+                            cancelText={t('listItem.deleteCancel')}
+                          >
+                            <Button
+                              danger
+                              icon={<DeleteOutlined />}
+                              size={isMobile ? 'middle' : 'small'}
+                            >
+                              {t('listItem.delete')}
+                            </Button>
+                          </Popconfirm>
+                        </div>
+                      </Card>
+                    </List.Item>
+                  );
+                }}
+              />
+  );
+
+  const handleSubmitVolume = async (values: VolumeCreate) => {
+    if (!currentProject) return;
+    try {
+      if (editingVolume) {
+        await volumeApi.updateVolume(currentProject.id, editingVolume.id, values);
+      } else {
+        await volumeApi.createVolume(currentProject.id, values);
+      }
+      message.success(tVolumes('saveSuccess'));
+      setVolumeModalOpen(false);
+      setEditingVolume(null);
+      await Promise.all([refreshVolumes(currentProject.id), refreshOutlines()]);
+    } catch (error) {
+      console.error('保存分卷失败:', error);
+    }
+  };
+
+  const handleDeleteVolume = (volume: Volume) => {
+    if (!currentProject) return;
+    modalApi.confirm({
+      title: tVolumes('delete'),
+      content: tVolumes('deleteConfirm', { title: volume.title }),
+      okText: tVolumes('action.delete'),
+      okButtonProps: { danger: true },
+      cancelText: tVolumes('action.cancel'),
+      onOk: async () => {
+        await volumeApi.deleteVolume(currentProject.id, volume.id);
+        message.success(tVolumes('deleteSuccess'));
+        await Promise.all([refreshVolumes(currentProject.id), refreshOutlines()]);
+      },
+    });
+  };
+
+  const handleMoveVolume = async (volume: Volume, direction: 'up' | 'down') => {
+    if (!currentProject) return;
+    const ordered = [...volumes].sort((a, b) => a.order_index - b.order_index);
+    const index = ordered.findIndex((item) => item.id === volume.id);
+    const swapWith = direction === 'up' ? index - 1 : index + 1;
+    if (index < 0 || swapWith < 0 || swapWith >= ordered.length) return;
+    const ids = ordered.map((item) => item.id);
+    [ids[index], ids[swapWith]] = [ids[swapWith], ids[index]];
+    await volumeApi.reorderVolumes(currentProject.id, ids);
+    await refreshVolumes(currentProject.id);
+  };
+
+  const handleCreateInVolume = (volume: Volume | null) => {
+    setCreateTargetVolumeId(volume?.id ?? null);
+    showManualCreateOutlineModal(volume?.id ?? null);
+  };
 
   if (!currentProject) return null;
 
@@ -959,7 +1840,7 @@ export default function Outline() {
   };
 
   // 手动创建大纲
-  const showManualCreateOutlineModal = () => {
+  const showManualCreateOutlineModal = (targetVolumeId?: string | null) => {
     const nextOrderIndex = outlines.length > 0
       ? Math.max(...outlines.map(o => o.order_index)) + 1
       : 1;
@@ -972,7 +1853,7 @@ export default function Outline() {
         <Form
           form={manualCreateForm}
           layout="vertical"
-          initialValues={{ order_index: nextOrderIndex }}
+          initialValues={{ order_index: nextOrderIndex, volume_id: (targetVolumeId ?? createTargetVolumeId) || undefined }}
           style={{ marginTop: 16 }}
         >
           <Form.Item
@@ -983,6 +1864,24 @@ export default function Outline() {
           >
             <InputNumber min={1} style={{ width: '100%' }} placeholder={t('manual.phIndex')} />
           </Form.Item>
+
+          {volumes.length > 0 && (
+            <Form.Item label={tVolumes('filter.label')} name="volume_id">
+              <Select
+                allowClear
+                placeholder={tVolumes('unassigned')}
+                options={[...volumes]
+                  .sort((a, b) => a.order_index - b.order_index)
+                  .map((volume) => ({
+                    value: volume.id,
+                    label: tVolumes('group.volume', {
+                      number: volume.volume_number,
+                      title: volume.title,
+                    }),
+                  }))}
+              />
+            </Form.Item>
+          )}
 
           <Form.Item
             label={t('manual.titleLabel')}
@@ -1920,817 +2819,84 @@ export default function Outline() {
           </Space>
         </div>
 
+        {/* 分卷筛选与操作 */}
+        <div style={{ marginBottom: 12 }}>
+          <Space wrap>
+            <Select
+              value={volumeFilter}
+              onChange={setVolumeFilter}
+              style={{ minWidth: 180 }}
+              options={volumeFilterOptions}
+              aria-label={tVolumes('filter.label')}
+            />
+            <Button
+              icon={<PlusOutlined />}
+              onClick={() => { setEditingVolume(null); setVolumeModalOpen(true); }}
+            >
+              {tVolumes('create')}
+            </Button>
+            {volumes.length > 0 && (
+              <Button onClick={() => setAssignModalOpen(true)}>{tVolumes('assign')}</Button>
+            )}
+          </Space>
+        </div>
+
         {/* 可滚动内容区域 */}
         <div style={{ flex: 1, overflowY: 'auto' }}>
           {outlines.length === 0 ? (
             <Empty description={t('page.emptyNone')} />
           ) : filteredOutlines.length === 0 ? (
             <Empty description={t('page.emptyNoMatch')} />
+          ) : volumes.length === 0 ? (
+            renderOutlineList(pagedOutlines)
           ) : (
-            <List
-              dataSource={pagedOutlines}
-              renderItem={(item) => {
-                  const structureData = outlineStructureMap[item.id] || {};
-                  const missingMetadataFields = getMissingMetadataFields(structureData);
-                  const missingMetadataNames = getMetadataFieldNames(missingMetadataFields);
-
-                  // 解析角色/组织条目（兼容新旧格式）
-                  const characterEntries = parseCharacterEntries(structureData.characters);
-                  const characterNames = getCharacterNames(characterEntries);
-                  const organizationNames = getOrganizationNames(characterEntries);
-                  const isOutlineExpanded = outlineContentExpandStatus[item.id] || false;
-                  const previewContent = getOutlinePreview(item.content, isMobile ? 70 : 140);
-                  
-                  return (
-                    <List.Item
-                      style={{
-                        marginBottom: 16,
-                        padding: 0,
-                        border: 'none'
-                      }}
-                    >
-                      <Card
-                        style={{
-                          width: '100%',
-                          borderRadius: isMobile ? 6 : 8,
-                          border: `1px solid ${token.colorBorderSecondary}`,
-                          boxShadow: `0 1px 2px ${alphaColor(token.colorTextBase, 0.08)}`,
-                          transition: 'all 0.3s ease'
-                        }}
-                        styles={{
-                          body: { padding: isMobile ? '10px 12px' : 16 },
-                        }}
-                        onMouseEnter={(e) => {
-                          if (!isMobile) {
-                            e.currentTarget.style.boxShadow = `0 4px 12px ${alphaColor(token.colorTextBase, 0.16)}`;
-                            e.currentTarget.style.borderColor = token.colorPrimary;
-                          }
-                        }}
-                        onMouseLeave={(e) => {
-                          if (!isMobile) {
-                            e.currentTarget.style.boxShadow = `0 1px 2px ${alphaColor(token.colorTextBase, 0.08)}`;
-                            e.currentTarget.style.borderColor = token.colorBorderSecondary;
-                          }
-                        }}
-                      >
-                        <List.Item.Meta
-                          style={{ width: '100%' }}
-                          title={
-                            <Space size="small" style={{ fontSize: isMobile ? 13 : 16, flexWrap: 'wrap', lineHeight: isMobile ? '1.4' : '1.5' }}>
-                              <span style={{ color: token.colorPrimary, fontWeight: 'bold', fontSize: isMobile ? 13 : 16 }}>
-                                {currentProject?.outline_mode === 'one-to-one'
-                                  ? t('listItem.chapterNo', { n: item.order_index || '?' })
-                                  : t('listItem.volumeNo', { n: item.order_index || '?' })
-                                }
-                              </span>
-                              <span style={{ fontSize: isMobile ? 13 : 16 }}>{item.title}</span>
-                              {/* ✅ 新增：展开状态标识 - 仅在一对多模式显示 */}
-                              {currentProject?.outline_mode === 'one-to-many' && (
-                                outlineExpandStatus[item.id] ? (
-                                  <Tag color="success" icon={<CheckCircleOutlined />} style={{ fontSize: isMobile ? 11 : 12 }}>{t('listItem.expanded')}</Tag>
-                                ) : (
-                                  <Tag color="default" style={{ fontSize: isMobile ? 11 : 12 }}>{t('listItem.notExpanded')}</Tag>
-                                )
-                              )}
-                            </Space>
-                          }
-                          description={
-                            <div style={{ fontSize: isMobile ? 12 : 14, lineHeight: isMobile ? '1.5' : '1.6' }}>
-                              {/* 大纲内容 */}
-                              <div style={{
-                                marginBottom: isMobile ? 10 : 12,
-                                padding: isMobile ? '8px 10px' : '10px 12px',
-                                background: token.colorFillQuaternary,
-                                borderLeft: `3px solid ${token.colorBorderSecondary}`,
-                                borderRadius: token.borderRadius,
-                                fontSize: isMobile ? 12 : 13,
-                                color: token.colorText,
-                                lineHeight: '1.6'
-                              }}>
-                                <div style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'space-between',
-                                  gap: 8,
-                                  marginBottom: isMobile ? 4 : 6,
-                                  flexWrap: isMobile ? 'wrap' : 'nowrap'
-                                }}>
-                                  <div style={{
-                                    fontWeight: 600,
-                                    color: token.colorTextSecondary,
-                                    fontSize: isMobile ? 12 : 13
-                                  }}>
-                                    {t('page.outlineContentLabel')}
-                                  </div>
-                                  <Button
-                                    type="link"
-                                    size="small"
-                                    onClick={() => setOutlineContentExpandStatus(prev => ({
-                                      ...prev,
-                                      [item.id]: !isOutlineExpanded
-                                    }))}
-                                    style={{
-                                      padding: 0,
-                                      height: 'auto',
-                                      fontSize: isMobile ? 12 : 13
-                                    }}
-                                  >
-                                    {isOutlineExpanded ? t('page.collapse') : t('page.expand')}
-                                  </Button>
-                                </div>
-                                <div style={{
-                                  padding: isMobile ? '6px 8px' : '6px 10px',
-                                  background: token.colorBgContainer,
-                                  border: `1px solid ${token.colorBorder}`,
-                                  borderRadius: token.borderRadiusSM,
-                                  fontSize: isMobile ? 12 : 13,
-                                  color: token.colorText,
-                                  lineHeight: '1.8',
-                                  whiteSpace: isOutlineExpanded ? 'pre-wrap' : 'normal',
-                                  wordBreak: 'break-word'
-                                }}>
-                                  {isOutlineExpanded ? item.content : previewContent.text || t('page.noContent')}
-                                </div>
-                              </div>
-
-                              {!isOutlineExpanded && missingMetadataFields.length > 0 && (
-                                <Tag color="warning" title={missingMetadataNames} style={{ whiteSpace: 'nowrap' }}>
-                                  {t('page.metadataMissing')}: {missingMetadataNames}
-                                </Tag>
-                              )}
-
-                              {isOutlineExpanded && (
-                                <>
-                              {missingMetadataFields.length > 0 && (
-                                <div style={{ marginTop: 10, color: token.colorWarningText, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                  {t('page.metadataMissingFields', { fields: missingMetadataNames })}
-                                </div>
-                              )}
-                              {/* ✨ 涉及角色展示 - 优化版（支持角色/组织分类显示） */}
-                              {characterNames.length > 0 && (
-                                <div style={{
-                                  marginTop: isMobile ? 10 : 12,
-                                  padding: isMobile ? '8px 10px' : '10px 12px',
-                                  background: token.colorPrimaryBg,
-                                  borderLeft: `3px solid ${token.colorPrimary}`,
-                                  borderRadius: token.borderRadius
-                                }}>
-                                  <div style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: isMobile ? 6 : 8,
-                                    marginBottom: isMobile ? 6 : 8
-                                  }}>
-                                    <span style={{
-                                      fontSize: isMobile ? 12 : 13,
-                                      fontWeight: 600,
-                                      color: token.colorPrimary,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: 4
-                                    }}>
-                                      {t('page.charLabel')}
-                                      <Tag
-                                        color="purple"
-                                        style={{
-                                          margin: 0,
-                                          fontSize: 10,
-                                          borderRadius: 10,
-                                          padding: '0 6px'
-                                        }}
-                                      >
-                                        {characterNames.length}
-                                      </Tag>
-                                    </span>
-                                  </div>
-                                  <Space wrap size={[4, 4]}>
-                                    {characterNames.map((name, idx) => (
-                                      <Tag
-                                        key={idx}
-                                        color="purple"
-                                        style={{
-                                          margin: 0,
-                                          borderRadius: 4,
-                                          padding: isMobile ? '2px 8px' : '3px 10px',
-                                          fontSize: isMobile ? 11 : 12,
-                                          fontWeight: 500,
-                                          border: `1px solid ${token.colorPrimaryBorder}`,
-                                          background: token.colorBgContainer,
-                                          color: token.colorPrimary,
-                                          whiteSpace: 'normal',
-                                          wordBreak: 'break-word',
-                                          height: 'auto',
-                                          lineHeight: '1.5'
-                                        }}
-                                      >
-                                        {name}
-                                      </Tag>
-                                    ))}
-                                  </Space>
-                                </div>
-                              )}
-                              
-                              {/* 🏛️ 涉及组织展示 */}
-                              {organizationNames.length > 0 && (
-                                <div style={{
-                                  marginTop: isMobile ? 10 : 12,
-                                  padding: isMobile ? '8px 10px' : '10px 12px',
-                                  background: token.colorWarningBg,
-                                  borderLeft: `3px solid ${token.colorWarning}`,
-                                  borderRadius: token.borderRadius
-                                }}>
-                                  <div style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: isMobile ? 6 : 8,
-                                    marginBottom: isMobile ? 6 : 8
-                                  }}>
-                                    <span style={{
-                                      fontSize: isMobile ? 12 : 13,
-                                      fontWeight: 600,
-                                      color: token.colorWarning,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: 4
-                                    }}>
-                                      {t('page.orgLabel')}
-                                      <Tag
-                                        color="orange"
-                                        style={{
-                                          margin: 0,
-                                          fontSize: 10,
-                                          borderRadius: 10,
-                                          padding: '0 6px'
-                                        }}
-                                      >
-                                        {organizationNames.length}
-                                      </Tag>
-                                    </span>
-                                  </div>
-                                  <Space wrap size={[4, 4]}>
-                                    {organizationNames.map((name, idx) => (
-                                      <Tag
-                                        key={idx}
-                                        color="orange"
-                                        style={{
-                                          margin: 0,
-                                          borderRadius: 4,
-                                          padding: isMobile ? '2px 8px' : '3px 10px',
-                                          fontSize: isMobile ? 11 : 12,
-                                          fontWeight: 500,
-                                          border: `1px solid ${token.colorWarningBorder}`,
-                                          background: token.colorBgContainer,
-                                          color: token.colorWarning,
-                                          whiteSpace: 'normal',
-                                          wordBreak: 'break-word',
-                                          height: 'auto',
-                                          lineHeight: '1.5'
-                                        }}
-                                      >
-                                        {name}
-                                      </Tag>
-                                    ))}
-                                  </Space>
-                                </div>
-                              )}
-                              
-                              {/* ✨ 场景信息展示 - 优化版（支持折叠，最多显示3个） */}
-                              {structureData.scenes && structureData.scenes.length > 0 ? (() => {
-                                const isExpanded = scenesExpandStatus[item.id] || false;
-                                const maxVisibleScenes = 4;
-                                const hasMoreScenes = structureData.scenes!.length > maxVisibleScenes;
-                                const visibleScenes = isExpanded ? structureData.scenes : structureData.scenes!.slice(0, maxVisibleScenes);
-                                
-                                return (
-                                  <div style={{
-                                    marginTop: isMobile ? 10 : 12,
-                                    padding: isMobile ? '8px 10px' : '10px 12px',
-                                    background: token.colorInfoBg,
-                                    borderLeft: `3px solid ${token.colorInfo}`,
-                                    borderRadius: token.borderRadius
-                                  }}>
-                                    <div style={{
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'space-between',
-                                      marginBottom: isMobile ? 6 : 8,
-                                      flexWrap: isMobile ? 'wrap' : 'nowrap',
-                                      gap: isMobile ? 4 : 0
-                                    }}>
-                                      <span style={{
-                                        fontSize: isMobile ? 12 : 13,
-                                        fontWeight: 600,
-                                        color: token.colorInfo,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 4
-                                      }}>
-                                        {t('page.scenesLabel')}
-                                        <Tag
-                                          color="cyan"
-                                          style={{
-                                            margin: 0,
-                                            fontSize: 10,
-                                            borderRadius: 10,
-                                            padding: '0 6px'
-                                          }}
-                                        >
-                                          {structureData.scenes!.length}
-                                        </Tag>
-                                      </span>
-                                      {hasMoreScenes && (
-                                        <Button
-                                          type="text"
-                                          size="small"
-                                          onClick={() => setScenesExpandStatus(prev => ({
-                                            ...prev,
-                                            [item.id]: !isExpanded
-                                          }))}
-                                          style={{
-                                            fontSize: isMobile ? 10 : 11,
-                                            height: isMobile ? 20 : 22,
-                                            padding: isMobile ? '0 6px' : '0 8px',
-                                            color: token.colorInfo
-                                          }}
-                                        >
-                                          {isExpanded ? t('page.collapseWithIcon') : t('page.expandMore', { n: structureData.scenes!.length - maxVisibleScenes })}
-                                        </Button>
-                                      )}
-                                    </div>
-                                    {/* 使用grid布局，移动端一列，桌面端两列 */}
-                                    <div style={{
-                                      display: 'grid',
-                                      gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(280px, 1fr))',
-                                      gap: isMobile ? 6 : 8,
-                                      width: '100%',
-                                      minWidth: 0  // 防止grid子元素溢出
-                                    }}>
-                                      {visibleScenes!.map((scene, idx) => {
-                                      // 判断是字符串还是对象
-                                      if (typeof scene === 'string') {
-                                        // 字符串格式：简洁卡片
-                                        return (
-                                          <div
-                                            key={idx}
-                                            style={{
-                                              padding: isMobile ? '6px 8px' : '8px 10px',
-                                              background: token.colorBgContainer,
-                                              border: `1px solid ${token.colorInfoBorder}`,
-                                              borderRadius: token.borderRadius,
-                                              fontSize: isMobile ? 11 : 12,
-                                              color: token.colorText,
-                                              display: 'flex',
-                                              alignItems: 'flex-start',
-                                              gap: isMobile ? 6 : 8,
-                                              transition: 'all 0.2s ease',
-                                              cursor: 'default',
-                                              width: '100%',
-                                              minWidth: 0,
-                                              boxSizing: 'border-box'
-                                            }}
-                                            onMouseEnter={(e) => {
-                                              if (!isMobile) {
-                                                e.currentTarget.style.borderColor = token.colorInfo;
-                                                e.currentTarget.style.boxShadow = `0 2px 8px ${alphaColor(token.colorInfo, 0.25)}`;
-                                              }
-                                            }}
-                                            onMouseLeave={(e) => {
-                                              if (!isMobile) {
-                                                e.currentTarget.style.borderColor = token.colorInfoBorder;
-                                                e.currentTarget.style.boxShadow = 'none';
-                                              }
-                                            }}
-                                          >
-                                            <Tag
-                                              color="cyan"
-                                              style={{
-                                                margin: 0,
-                                                fontSize: 10,
-                                                borderRadius: 4,
-                                                flexShrink: 0
-                                              }}
-                                            >
-                                              {idx + 1}
-                                            </Tag>
-                                            <span style={{
-                                              flex: 1,
-                                              lineHeight: '1.6',
-                                              overflow: 'hidden',
-                                              textOverflow: 'ellipsis',
-                                              whiteSpace: 'nowrap'
-                                            }}>{scene}</span>
-                                          </div>
-                                        );
-                                      } else {
-                                        // 对象格式：详细卡片
-                                        return (
-                                          <div
-                                            key={idx}
-                                            style={{
-                                              padding: isMobile ? '8px 10px' : '10px 12px',
-                                              background: token.colorBgContainer,
-                                              border: `1px solid ${token.colorInfoBorder}`,
-                                              borderRadius: token.borderRadius,
-                                              fontSize: isMobile ? 11 : 12,
-                                              transition: 'all 0.2s ease',
-                                              cursor: 'default',
-                                              width: '100%',
-                                              minWidth: 0,
-                                              boxSizing: 'border-box'
-                                            }}
-                                            onMouseEnter={(e) => {
-                                              if (!isMobile) {
-                                                e.currentTarget.style.borderColor = token.colorInfo;
-                                                e.currentTarget.style.boxShadow = `0 2px 8px ${alphaColor(token.colorInfo, 0.25)}`;
-                                              }
-                                            }}
-                                            onMouseLeave={(e) => {
-                                              if (!isMobile) {
-                                                e.currentTarget.style.borderColor = token.colorInfoBorder;
-                                                e.currentTarget.style.boxShadow = 'none';
-                                              }
-                                            }}
-                                          >
-                                            <div style={{
-                                              display: 'flex',
-                                              alignItems: 'center',
-                                              gap: isMobile ? 6 : 8,
-                                              marginBottom: isMobile ? 4 : 6,
-                                              flexWrap: 'wrap'
-                                            }}>
-                                              <Tag
-                                                color="cyan"
-                                                style={{
-                                                  margin: 0,
-                                                  fontSize: 10,
-                                                  borderRadius: 4
-                                                }}
-                                              >
-                                                {t('page.sceneNo', { n: idx + 1 })}
-                                              </Tag>
-                                              <span style={{
-                                                fontWeight: 600,
-                                                color: token.colorText,
-                                                fontSize: isMobile ? 12 : 13,
-                                                flex: 1,
-                                                overflow: 'hidden',
-                                                textOverflow: 'ellipsis',
-                                                whiteSpace: 'nowrap'
-                                              }}>
-                                                📍 {scene.location}
-                                              </span>
-                                            </div>
-                                            {scene.characters && scene.characters.length > 0 && (
-                                              <div style={{
-                                                fontSize: isMobile ? 10 : 11,
-                                                color: token.colorTextSecondary,
-                                                marginBottom: 4,
-                                                paddingLeft: isMobile ? 2 : 4,
-                                                overflow: 'hidden',
-                                                textOverflow: 'ellipsis',
-                                                whiteSpace: 'nowrap'
-                                              }}>
-                                                <span style={{ fontWeight: 500 }}>{t('page.sceneCharsPrefix')}</span>
-                                                {scene.characters.join(' · ')}
-                                              </div>
-                                            )}
-                                            {scene.purpose && (
-                                              <div style={{
-                                                fontSize: isMobile ? 10 : 11,
-                                                color: token.colorTextSecondary,
-                                                paddingLeft: isMobile ? 2 : 4,
-                                                lineHeight: '1.5',
-                                                overflow: 'hidden',
-                                                textOverflow: 'ellipsis',
-                                                whiteSpace: 'nowrap'
-                                              }}>
-                                                <span style={{ fontWeight: 500 }}>{t('page.scenePurposePrefix')}</span>
-                                                {scene.purpose}
-                                              </div>
-                                            )}
-                                          </div>
-                                        );
-                                      }
-                                      })}
-                                    </div>
-                                  </div>
-                                );
-                              })() : null}
-                            
-                            {/* ✨ 关键事件展示 */}
-                            {structureData.key_events && structureData.key_events.length > 0 && (
-                              <div style={{
-                                marginTop: 12,
-                                padding: '10px 12px',
-                                background: token.colorWarningBg,
-                                borderLeft: `3px solid ${token.colorWarning}`,
-                                borderRadius: token.borderRadius
-                              }}>
-                                <div style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: 8,
-                                  marginBottom: 8
-                                }}>
-                                  <span style={{
-                                    fontSize: 13,
-                                    fontWeight: 600,
-                                    color: token.colorWarning,
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 4
-                                  }}>
-                                    {t('page.keyEventsLabel')}
-                                    <Tag
-                                      color="orange"
-                                      style={{
-                                        margin: 0,
-                                        fontSize: 11,
-                                        borderRadius: 10,
-                                        padding: '0 6px'
-                                      }}
-                                    >
-                                      {structureData.key_events.length}
-                                    </Tag>
-                                  </span>
-                                </div>
-                                <Space direction="vertical" size={6} style={{ width: '100%' }}>
-                                  {structureData.key_events.map((event, idx) => (
-                                    <div
-                                      key={idx}
-                                      style={{
-                                        padding: '6px 10px',
-                                        background: token.colorBgContainer,
-                                        border: `1px solid ${token.colorWarningBorder}`,
-                                        borderRadius: token.borderRadiusSM,
-                                        fontSize: 12,
-                                        color: token.colorWarningText,
-                                        display: 'flex',
-                                        alignItems: 'flex-start',
-                                        gap: 8
-                                      }}
-                                    >
-                                      <Tag
-                                        color="orange"
-                                        style={{
-                                          margin: 0,
-                                          fontSize: 11,
-                                          borderRadius: 4,
-                                          flexShrink: 0
-                                        }}
-                                      >
-                                        {idx + 1}
-                                      </Tag>
-                                      <span style={{
-                                        flex: 1,
-                                        lineHeight: '1.6',
-                                        overflow: 'hidden',
-                                        textOverflow: 'ellipsis',
-                                        whiteSpace: 'nowrap'
-                                      }}>{event}</span>
-                                    </div>
-                                  ))}
-                                </Space>
-                              </div>
-                            )}
-                            
-                            {/* ✨ 情节要点展示 (key_points) */}
-                            {structureData.key_points && structureData.key_points.length > 0 && (
-                              <div style={{
-                                marginTop: 12,
-                                padding: '10px 12px',
-                                background: token.colorSuccessBg,
-                                borderLeft: `3px solid ${token.colorSuccess}`,
-                                borderRadius: token.borderRadius
-                              }}>
-                                <div style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: 8,
-                                  marginBottom: 8
-                                }}>
-                                  <span style={{
-                                    fontSize: 13,
-                                    fontWeight: 600,
-                                    color: token.colorSuccess,
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 4
-                                  }}>
-                                    {t('page.keyPointsLabel')}
-                                    <Tag
-                                      color="green"
-                                      style={{
-                                        margin: 0,
-                                        fontSize: 11,
-                                        borderRadius: 10,
-                                        padding: '0 6px'
-                                      }}
-                                    >
-                                      {structureData.key_points.length}
-                                    </Tag>
-                                  </span>
-                                </div>
-                                {/* 使用grid布局，移动端一列，桌面端两列 */}
-                                <div style={{
-                                  display: 'grid',
-                                  gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(280px, 1fr))',
-                                  gap: isMobile ? 6 : 8,
-                                  width: '100%',
-                                  minWidth: 0
-                                }}>
-                                  {structureData.key_points.map((point, idx) => (
-                                    <div
-                                      key={idx}
-                                      style={{
-                                        padding: isMobile ? '6px 8px' : '8px 10px',
-                                        background: token.colorBgContainer,
-                                        border: `1px solid ${token.colorSuccessBorder}`,
-                                        borderRadius: token.borderRadius,
-                                        fontSize: isMobile ? 11 : 12,
-                                        color: token.colorText,
-                                        display: 'flex',
-                                        alignItems: 'flex-start',
-                                        gap: isMobile ? 6 : 8,
-                                        transition: 'all 0.2s ease',
-                                        cursor: 'default',
-                                        width: '100%',
-                                        minWidth: 0,
-                                        boxSizing: 'border-box'
-                                      }}
-                                      onMouseEnter={(e) => {
-                                        if (!isMobile) {
-                                          e.currentTarget.style.borderColor = token.colorSuccess;
-                                          e.currentTarget.style.boxShadow = `0 2px 8px ${alphaColor(token.colorSuccess, 0.25)}`;
-                                        }
-                                      }}
-                                      onMouseLeave={(e) => {
-                                        if (!isMobile) {
-                                          e.currentTarget.style.borderColor = token.colorSuccessBorder;
-                                          e.currentTarget.style.boxShadow = 'none';
-                                        }
-                                      }}
-                                    >
-                                      <Tag
-                                        color="green"
-                                        style={{
-                                          margin: 0,
-                                          fontSize: 10,
-                                          borderRadius: 4,
-                                          flexShrink: 0
-                                        }}
-                                      >
-                                        {idx + 1}
-                                      </Tag>
-                                      <span style={{
-                                        flex: 1,
-                                        lineHeight: '1.6',
-                                        overflow: 'hidden',
-                                        textOverflow: 'ellipsis',
-                                        whiteSpace: 'nowrap'
-                                      }}>{point}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                            
-                            {/* ✨ 情感基调展示 (emotion) */}
-                            {structureData.emotion && (
-                              <div style={{
-                                marginTop: 12,
-                                padding: '10px 12px',
-                                background: token.colorWarningBg,
-                                borderLeft: `3px solid ${token.colorWarning}`,
-                                borderRadius: token.borderRadius,
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 8
-                              }}>
-                                <span style={{
-                                  fontSize: 13,
-                                  fontWeight: 600,
-                                  color: token.colorWarning
-                                }}>
-                                  {t('page.emotionPrefix')}
-                                </span>
-                                <Tag
-                                  color="gold"
-                                  style={{
-                                    margin: 0,
-                                    fontSize: 12,
-                                    padding: '2px 12px',
-                                    borderRadius: 12,
-                                    background: token.colorBgContainer,
-                                    border: `1px solid ${token.colorWarningBorder}`,
-                                    color: token.colorWarningText
-                                  }}
-                                >
-                                  {structureData.emotion}
-                                </Tag>
-                              </div>
-                            )}
-                            
-                            {/* ✨ 叙事目标展示 (goal) */}
-                            {structureData.goal && (
-                              <div style={{
-                                marginTop: 12,
-                                padding: '10px 12px',
-                                background: token.colorInfoBg,
-                                borderLeft: `3px solid ${token.colorInfo}`,
-                                borderRadius: token.borderRadius
-                              }}>
-                                <div style={{
-                                  fontSize: 13,
-                                  fontWeight: 600,
-                                  color: token.colorInfo,
-                                  marginBottom: 6
-                                }}>
-                                  {t('page.goalLabel')}
-                                </div>
-                                <div style={{
-                                  fontSize: 12,
-                                  color: token.colorText,
-                                  lineHeight: '1.6',
-                                  padding: '6px 10px',
-                                  background: token.colorBgContainer,
-                                  border: `1px solid ${token.colorInfoBorder}`,
-                                  borderRadius: token.borderRadiusSM,
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap'
-                                }}>
-                                  {structureData.goal}
-                                </div>
-                              </div>
-                            )}
-                              </>
-                            )}
-                          </div>
-                        }
-                      />
-                        
-                        {/* 操作按钮区域 - 在卡片内部 */}
-                        <div style={{
-                          marginTop: 16,
-                          paddingTop: 12,
-                          borderTop: `1px solid ${token.colorBorderSecondary}`,
-                          display: 'flex',
-                          justifyContent: 'flex-end',
-                          gap: 8
-                        }}>
-                          {missingMetadataFields.length > 0 && (
-                            <Button
-                              onClick={() => handleCompleteOutlineMetadata(item.id)}
-                              loading={completingOutlineIds.includes(item.id)}
-                              size={isMobile ? 'middle' : 'small'}
-                            >
-                              {completingOutlineIds.includes(item.id) ? t('page.metadataCompleting') : t('page.metadataComplete')}
-                            </Button>
-                          )}
-                          {currentProject?.outline_mode === 'one-to-many' && (
-                            <Button
-                              icon={<BranchesOutlined />}
-                              onClick={() => handleExpandOutline(item.id, item.title)}
-                              loading={isExpanding}
-                              size={isMobile ? 'middle' : 'small'}
-                            >
-                              {t('listItem.expand')}
-                            </Button>
-                          )}
-                          <Button
-                            icon={<EditOutlined />}
-                            onClick={() => handleOpenEditModal(item.id)}
-                            size={isMobile ? 'middle' : 'small'}
-                          >
-                            {t('listItem.edit')}
-                          </Button>
-                          <Popconfirm
-                            title={t('listItem.deleteConfirm')}
-                            onConfirm={() => handleDeleteOutline(item.id)}
-                            okText={t('listItem.deleteOk')}
-                            cancelText={t('listItem.deleteCancel')}
-                          >
-                            <Button
-                              danger
-                              icon={<DeleteOutlined />}
-                              size={isMobile ? 'middle' : 'small'}
-                            >
-                              {t('listItem.delete')}
-                            </Button>
-                          </Popconfirm>
-                        </div>
-                      </Card>
-                    </List.Item>
-                  );
-                }}
-              />
+            <VolumeGroupedList
+              items={filteredOutlines}
+              volumes={volumes}
+              pageSize={outlinePageSize}
+              unassigned={{
+                outlines: filteredOutlines.filter((outline) => !outline.volume_id).length,
+                chapters: 0,
+                words: 0,
+              }}
+              renderItem={(outline) => renderOutlineList([outline])}
+              onEditVolume={(volume) => { setEditingVolume(volume); setVolumeModalOpen(true); }}
+              onDeleteVolume={handleDeleteVolume}
+              onMoveVolume={handleMoveVolume}
+              onCreateInVolume={handleCreateInVolume}
+            />
           )}
 
         </div>
 
+        <VolumeModal
+          open={volumeModalOpen}
+          mode={editingVolume ? 'edit' : 'create'}
+          volume={editingVolume}
+          onCancel={() => { setVolumeModalOpen(false); setEditingVolume(null); }}
+          onSubmit={handleSubmitVolume}
+        />
+        <VolumeAssignModal
+          open={assignModalOpen}
+          projectId={currentProject.id}
+          volumes={volumes}
+          target="outlines"
+          items={sortedOutlines.map((outline) => ({
+            id: outline.id,
+            label: currentProject.outline_mode === 'one-to-one'
+              ? t('listItem.chapterNo', { n: outline.order_index })
+              : t('listItem.volumeNo', { n: outline.order_index }),
+            order: outline.order_index,
+          }))}
+          onCancel={() => setAssignModalOpen(false)}
+          onAssigned={async () => {
+            setAssignModalOpen(false);
+            await Promise.all([refreshOutlines(), refreshVolumes(currentProject.id)]);
+          }}
+        />
+
         {/* 固定底部分页栏 */}
-        {outlines.length > 0 && (
+        {outlines.length > 0 && volumes.length === 0 && (
           <div
             style={{
               position: 'sticky',
