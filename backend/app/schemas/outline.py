@@ -76,6 +76,7 @@ class OutlineGenerateRequest(BaseModel):
     plot_stage: str = Field("development", description="情节阶段: development(发展), climax(高潮), ending(结局)")
     keep_existing: bool = Field(False, description="是否保留现有大纲(续写时)")
     enable_mcp: bool = Field(True, description="是否启用MCP工具增强（搜索情节设计参考）")
+    volume_id: Optional[str] = Field(None, description="目标分卷ID；指定时按该卷卷纲与边界约束生成")
     content_language: ContentLanguage
 
 

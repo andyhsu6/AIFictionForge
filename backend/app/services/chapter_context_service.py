@@ -20,6 +20,11 @@ from app.services.outline_plan_adapter import (
     render_plan_text,
     resolve_plan,
 )
+from app.services.volume_context_service import (
+    build_volume_context_for_chapter,
+    get_volume_chapter_ids_for_chapter,
+    prioritize_volume_memories,
+)
 from app.logger import get_logger
 
 logger = get_logger(__name__)
@@ -142,6 +147,7 @@ class OneToManyContext:
     recent_chapters_context: Optional[str] = None  # 最近10章expansion_plan摘要
     full_book_context: Optional[str] = None  # Tier3 全书注入（1M上下文利用）
     world_context: Optional[str] = None      # 世界观与力量体系硬边界
+    volume_context: Optional[str] = None      # 分卷设定与边界约束（<volume_context>）
     continuation_point: Optional[str] = None  # 衔接锚点（上一章完整正文）
     previous_chapter_summary: Optional[str] = None  # 上一章剧情摘要
     previous_chapter_events: Optional[List[str]] = None  # 上一章关键事件
@@ -175,7 +181,7 @@ class OneToManyContext:
         """计算总上下文长度"""
         total = 0
         for field_name in ['chapter_outline', 'recent_chapters_context', 'continuation_point',
-                          'full_book_context', 'world_context', 'chapter_characters', 'chapter_careers',
+                          'full_book_context', 'world_context', 'volume_context', 'chapter_characters', 'chapter_careers',
                           'relevant_memories', 'foreshadow_reminders',
                           'previous_chapter_summary']:
             value = getattr(self, field_name, None)
@@ -215,6 +221,7 @@ class OneToOneContext:
     recent_chapters_context: Optional[str] = None  # 最近N章剧情摘要
     full_book_context: Optional[str] = None  # Tier3 全书注入（1M上下文利用）
     world_context: Optional[str] = None      # 世界观与力量体系硬边界
+    volume_context: Optional[str] = None      # 分卷设定与边界约束（<volume_context>）
     continuation_point: Optional[str] = None  # 上一章完整正文
     previous_chapter_summary: Optional[str] = None  # 上一章剧情摘要
     chapter_characters: str = ""        # 从structure.characters获取
@@ -231,7 +238,7 @@ class OneToOneContext:
         """计算总上下文长度"""
         total = 0
         for field_name in ['chapter_outline', 'recent_chapters_context', 'continuation_point', 'previous_chapter_summary',
-                          'full_book_context', 'world_context', 'chapter_characters', 'chapter_careers', 'foreshadow_reminders',
+                          'full_book_context', 'world_context', 'volume_context', 'chapter_characters', 'chapter_careers', 'foreshadow_reminders',
                           'relevant_memories']:
             value = getattr(self, field_name, None)
             if value:
@@ -290,6 +297,8 @@ def _build_full_book_context(
     *,
     budget_chars: int,
     tail_chapters: int = 30,
+    current_volume_id: Optional[str] = None,
+    volume_summaries: Optional[Dict[str, str]] = None,
 ) -> str:
     """构建全书注入上下文（Tier3 1M 上下文利用，拆分优先，无单章硬截断）。
 
@@ -307,6 +316,9 @@ def _build_full_book_context(
             实测/显式声明的窗口（`AIService.resolve_full_book_budget_chars`），
             非正数直接抛错——「没有预算」不再是可表示的状态。
         tail_chapters: 超预算时保留的尾部章节数
+        current_volume_id: 当前所在分卷；超预算时优先把全文预算留给本卷已写章节
+        volume_summaries: 历史卷「卷纲」文本（volume_id -> 展示文本），
+            用于超预算时把已完成卷压缩成卷纲 + 章节摘要链
 
     Returns:
         格式化后的全书上下文文本
@@ -323,6 +335,15 @@ def _build_full_book_context(
     full_text = "\n\n".join(_render(c) for c in ordered)
     if len(full_text) <= budget_chars:
         return full_text
+
+    # 超预算且已知当前卷：优先本卷全文，其它卷退化为「卷纲 + 摘要链」
+    if current_volume_id:
+        return _build_volume_weighted_full_book_context(
+            ordered,
+            budget_chars=budget_chars,
+            current_volume_id=current_volume_id,
+            volume_summaries=volume_summaries,
+        )
 
     # 超预算：head 全文 + 尾部加权全文，其余章节进摘要链
     head = ordered[0]
@@ -359,6 +380,60 @@ def _build_full_book_context(
     )
     parts.extend(_render(c) for c in tail_full)
     return "\n\n".join(parts)
+
+
+def _build_volume_weighted_full_book_context(
+    ordered: list[Any],
+    *,
+    budget_chars: int,
+    current_volume_id: str,
+    volume_summaries: Optional[Dict[str, str]] = None,
+) -> str:
+    """超预算时的分卷优先全书注入。
+
+    - 当前卷已写章节：从最新往前填充全文预算（单章放不下则该章进摘要链）；
+    - 其它卷（含已完成卷）：以「卷纲 + 章节摘要链」呈现，不再占用全文预算。
+    """
+    current = [c for c in ordered if getattr(c, "volume_id", None) == current_volume_id]
+    others = [c for c in ordered if getattr(c, "volume_id", None) != current_volume_id]
+
+    header_lines = []
+    if volume_summaries:
+        for _volume_id, summary_line in volume_summaries.items():
+            text = (summary_line or "").strip()
+            if text:
+                header_lines.append(text)
+    header_text = "\n".join(header_lines[:12])
+    header_budget = min(len(header_text), max(budget_chars // 4, 0))
+
+    used = header_budget
+    full_selected = []
+    for chapter in reversed(current):
+        rendered = _build_one_chapter_render(chapter)
+        if used + len(rendered) > budget_chars:
+            continue
+        full_selected.append(chapter)
+        used += len(rendered)
+
+    selected_ids = {id(c) for c in full_selected}
+    current_chain = [c for c in current if id(c) not in selected_ids]
+    chain = _build_summary_chain(
+        others + current_chain, max(budget_chars - used, 0)
+    )
+
+    parts = []
+    if header_text:
+        parts.append(header_text[:header_budget] if header_budget else header_text)
+    if chain:
+        parts.append(chain)
+    parts.extend(_build_one_chapter_render(c) for c in sorted(
+        full_selected, key=lambda c: c.chapter_number
+    ))
+    return "\n\n".join(parts)
+
+
+def _build_one_chapter_render(chapter: Any) -> str:
+    return f"【第{chapter.chapter_number}章 {chapter.title}】\n{(chapter.content or '')}"
 
 
 def _render_summary_entry(c: Any) -> str:
@@ -519,8 +594,14 @@ class OneToManyContextBuilder:
         context.full_book_context = _build_full_book_context(
             full_book_result.scalars().all(),
             budget_chars=self.full_book_budget_chars,
+            current_volume_id=chapter.volume_id,
         )
         logger.info(f"  ✅ 全书注入: {len(context.full_book_context or '')}字符")
+        context.volume_context = await build_volume_context_for_chapter(
+            db, project.id, chapter
+        )
+        if context.volume_context:
+            logger.info(f"  ✅ 分卷上下文: {len(context.volume_context)}字符")
         context.world_context = _build_world_context(project)
         if context.world_context:
             logger.info(f"  ✅ 世界观规则: {len(context.world_context)}字符")
@@ -577,6 +658,7 @@ class OneToManyContextBuilder:
             "careers_length": len(context.chapter_careers or ""),
             "recent_context_length": len(context.recent_chapters_context or ""),
             "full_book_length": len(context.full_book_context or ""),
+            "volume_context_length": len(context.volume_context or ""),
             "memories_length": len(context.relevant_memories or ""),
             "foreshadow_length": len(context.foreshadow_reminders or ""),
             "total_length": context.get_total_context_length()
@@ -978,15 +1060,29 @@ class OneToManyContextBuilder:
                 chapter_range=(1, max(0, chapter_number - 1))
             )
             
+            volume_chapter_ids = await get_volume_chapter_ids_for_chapter(
+                db, project_id, chapter
+            )
+            fallback_count = self.MEMORY_FALLBACK_COUNT
+            if volume_chapter_ids:
+                # 本卷优先配额需要足够候选，避免低分兜底只剩 5 条
+                fallback_count = max(self.MEMORY_FALLBACK_COUNT, self.MEMORY_CONTEXT_LIMIT)
             filtered_memories = _select_memories_with_fallback(
                 memories=relevant_memories,
                 threshold=self.MEMORY_SIMILARITY_THRESHOLD,
-                fallback_count=self.MEMORY_FALLBACK_COUNT,
+                fallback_count=fallback_count,
                 log_prefix="[1-N] "
             )
             
             if not filtered_memories:
                 return None
+            
+            if volume_chapter_ids:
+                filtered_memories = prioritize_volume_memories(
+                    filtered_memories,
+                    volume_chapter_ids,
+                    limit=self.MEMORY_CONTEXT_LIMIT,
+                )
             
             memory_lines = ["【相关记忆】"]
             for mem in filtered_memories[:self.MEMORY_CONTEXT_LIMIT]:
@@ -1392,8 +1488,14 @@ class OneToOneContextBuilder:
         context.full_book_context = _build_full_book_context(
             full_book_result.scalars().all(),
             budget_chars=self.full_book_budget_chars,
+            current_volume_id=chapter.volume_id,
         )
         logger.info(f"  ✅ 全书注入: {len(context.full_book_context or '')}字符")
+        context.volume_context = await build_volume_context_for_chapter(
+            db, project.id, chapter
+        )
+        if context.volume_context:
+            logger.info(f"  ✅ 分卷上下文: {len(context.volume_context)}字符")
         context.world_context = _build_world_context(project)
         if context.world_context:
             logger.info(f"  ✅ 世界观规则: {len(context.world_context)}字符")
@@ -1506,12 +1608,26 @@ class OneToOneContextBuilder:
                     chapter_range=(1, max(0, chapter_number - 1))
                 )
                 
+                volume_chapter_ids = await get_volume_chapter_ids_for_chapter(
+                    db, project.id, chapter
+                )
+                fallback_count = self.MEMORY_FALLBACK_COUNT
+                if volume_chapter_ids:
+                    # 本卷优先配额需要足够候选，避免低分兜底只剩 5 条
+                    fallback_count = max(self.MEMORY_FALLBACK_COUNT, self.MEMORY_CONTEXT_LIMIT)
                 filtered_memories = _select_memories_with_fallback(
                     memories=relevant_memories,
                     threshold=0.6,
-                    fallback_count=self.MEMORY_FALLBACK_COUNT,
+                    fallback_count=fallback_count,
                     log_prefix="[1-1] "
                 )
+                
+                if volume_chapter_ids and filtered_memories:
+                    filtered_memories = prioritize_volume_memories(
+                        filtered_memories,
+                        volume_chapter_ids,
+                        limit=self.MEMORY_CONTEXT_LIMIT,
+                    )
                 
                 if filtered_memories:
                     memory_lines = ["【相关记忆】"]
@@ -1537,6 +1653,7 @@ class OneToOneContextBuilder:
         context.context_stats = {
             "mode": "one-to-one",
             "chapter_number": chapter_number,
+            "volume_context_length": len(context.volume_context or ""),
             "has_previous_content": context.continuation_point is not None,
             "recent_context_length": len(context.recent_chapters_context or ""),
             "previous_content_length": len(context.continuation_point or ""),

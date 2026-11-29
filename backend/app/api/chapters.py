@@ -171,6 +171,22 @@ def _append_full_book_context(prompt: str, full_book_context: Optional[str]) -> 
     )
 
 
+def _append_volume_context(prompt: str, volume_context: Optional[str]) -> str:
+    """把分卷上下文追加到生成 prompt 的剧情区（P0）。
+
+    位置契约：必须位于 `_append_full_book_context` 之后、`_append_world_context`
+    与 `_append_style_tail` 之前；只追加剧情块，绝不触碰 System Prompt 风格块。
+    """
+    if not volume_context:
+        return prompt
+    return (
+        prompt
+        + "\n\n<volume_context priority=\"P0\">\n"
+        + volume_context
+        + "\n</volume_context>"
+    )
+
+
 def _append_world_context(prompt: str, world_context: Optional[str]) -> str:
     """把世界观规则与力量体系硬边界追加到生成 prompt（近因位置，防跨题材越界）。"""
     if not world_context:
@@ -2645,6 +2661,7 @@ async def generate_chapter_content_stream(
                 else:
                     prompt = base_prompt
                 prompt = _append_full_book_context(prompt, chapter_context.full_book_context)
+                prompt = _append_volume_context(prompt, chapter_context.volume_context)
                 prompt = _append_world_context(prompt, chapter_context.world_context)
                 
                 # === 准备阶段 ===
@@ -3541,6 +3558,7 @@ async def _run_chapter_generation_bg(
     else:
         prompt = base_prompt
     prompt = _append_full_book_context(prompt, chapter_context.full_book_context)
+    prompt = _append_volume_context(prompt, chapter_context.volume_context)
     prompt = _append_world_context(prompt, chapter_context.world_context)
 
     # === 准备阶段 ===
@@ -5419,6 +5437,7 @@ async def generate_single_chapter_for_batch(
     else:
         prompt = base_prompt
     prompt = _append_full_book_context(prompt, chapter_context.full_book_context)
+    prompt = _append_volume_context(prompt, chapter_context.volume_context)
     prompt = _append_world_context(prompt, chapter_context.world_context)
     
     # 🎨 将写作风格 / Skill 注入到系统提示词（批量生成，文笔画像优先于 Skill）

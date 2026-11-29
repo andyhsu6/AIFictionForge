@@ -514,7 +514,19 @@ class PlotExpansionService:
             context += f"【前一节】{prev_outline.title}: {prev_outline.content[:200]}...\n\n"
         if next_outline:
             context += f"【后一节】{next_outline.title}: {next_outline.content[:200]}...\n"
-        
+
+        # 分卷上下文：展开时必须遵守所属卷的卷纲、时间跨度与边界约束
+        volume_id = getattr(outline, "volume_id", None)
+        if volume_id:
+            from app.services.volume_context_service import build_volume_context_block
+            volume_context = await build_volume_context_block(db, project_id, volume_id)
+            if volume_context:
+                context += (
+                    "\n【本卷设定】\n"
+                    + volume_context
+                    + "\n"
+                )
+
         return context if context else "（无前后文）"
     
     
