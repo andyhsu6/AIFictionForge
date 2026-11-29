@@ -111,6 +111,8 @@
   },
   "gate": {
     "listSep": ", ",
+    "lockedHint": "{{reason}}. AI creation and background generation for this chapter unlock automatically once the prerequisite chapters are written and analyzed (AI continuation needs existing text with a selected passage).",
+    "lockedTitle": "AI creation is locked",
     "needAnalyzedPrefix": "Analyze previous chapters first: No. {{chapters}} ({{reasons}})",
     "needCompletedPrefix": "Complete previous chapters first: No. {{chapters}}",
     "reasonFailed": "analysis failed",
