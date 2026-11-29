@@ -40,7 +40,7 @@ SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 # 仓库提 PR。故目标写死在变量里（将来改名只动这一行，可用 GH_REPO 覆盖）。
 GH_REPO="${GH_REPO:-andyhsu6/AIFictionForge}"
 # 可选代理前缀：公开仓库默认留空；需要代理时通过环境变量注入，如
-# RELEASE_PROXY_PREFIX="https_proxy=http://127.0.0.1:10808"
+# RELEASE_PROXY_PREFIX="https_proxy=http://<host>:<port>"
 PROXY_PREFIX="${RELEASE_PROXY_PREFIX:-}"
 PROXY_LEAD="${PROXY_PREFIX:+${PROXY_PREFIX} }"
 PKG="$ROOT/frontend/package.json"
@@ -112,9 +112,9 @@ prepare)
   else
     base="${anchor#v}"
     case "$KIND" in
-      major) target="$(( ${base%%.*} + 1 )).0.0" ;;
-      minor) target="${base%%.*}.$(( $(printf '%s' "$base" | cut -d. -f2) + 1 )).0" ;;
-      patch) target="$(printf '%s' "$base" | cut -d. -f1,2).$(( $(printf '%s' "$base" | cut -d. -f3) + 1 ))" ;;
+      major) target="$(( 10#${base%%.*} + 1 )).0.0" ;;
+      minor) target="$(( 10#${base%%.*} )).$(( 10#$(printf '%s' "$base" | cut -d. -f2) + 1 )).0" ;;
+      patch) target="$(( 10#${base%%.*} )).$(( 10#$(printf '%s' "$base" | cut -d. -f2) )).$(( 10#$(printf '%s' "$base" | cut -d. -f3) + 1 ))" ;;
       *)     target="$KIND" ;;
     esac
   fi
@@ -134,7 +134,9 @@ prepare)
 
   # prepare 的入口条件之一是"工作树干净"，故回到 main 并强制丢弃跟踪文件的改动即全量回滚；
   # npm 可能顺手生成此前不存在的 lockfile，按入口快照单独清掉。
+  committed=0
   rollback() {
+    committed=1
     git -C "$ROOT" checkout -q -f main 2>/dev/null || true
     git -C "$ROOT" branch -q -D "$branch" 2>/dev/null || true
     if [ "$lockfile_pre" -eq 0 ] && [ -f "$ROOT/frontend/package-lock.json" ]; then
@@ -146,7 +148,7 @@ prepare)
   # 临时片段必须在仓库之外，否则它自己就把"工作树干净"这条前置条件污染掉。
   SEC="$(mktemp -t releasesection)"
   NEW="$(mktemp -t changelognew)"
-  trap 'rm -f "$SEC" "$NEW"' EXIT
+  trap 'rm -f "${SEC:-}" "${NEW:-}"; [ "${committed:-1}" -eq 0 ] && rollback' EXIT
   {
     printf '## [%s] - %s\n\n' "$target" "$(date '+%Y-%m-%d')"
     # 去掉 notes 尾部的空行，保证小节之间恰好一个空行（keep-a-changelog 形状）
@@ -163,9 +165,11 @@ prepare)
       { print }
       END { if (!done) printf "%s", sec }' "$LOG" > "$NEW" \
       || { rollback; die "CHANGELOG 插入失败，已回滚"; }
-    cat "$NEW" > "$LOG"
+    cat "$NEW" > "$LOG" \
+      || { rollback; die "CHANGELOG 写入失败，已回滚"; }
   else
-    { printf '\n'; cat "$SEC"; printf '\n'; } >> "$LOG"
+    { printf '\n'; cat "$SEC"; printf '\n'; } >> "$LOG" \
+      || { rollback; die "CHANGELOG 追加失败，已回滚"; }
   fi
 
   ( cd "$ROOT/frontend" && npm version "$target" --no-git-tag-version >/dev/null ) \
@@ -177,8 +181,11 @@ prepare)
 
   paths=(CHANGELOG.md frontend/package.json)
   [ -f "$ROOT/frontend/package-lock.json" ] && paths+=("frontend/package-lock.json")
-  git -C "$ROOT" add -A -- "${paths[@]}"
-  git -C "$ROOT" commit -q -m "chore(release): v${target}"
+  git -C "$ROOT" add -A -- "${paths[@]}" \
+    || { rollback; die "git add 失败，已回滚"; }
+  git -C "$ROOT" commit -q -m "chore(release): v${target}" \
+    || { rollback; die "git commit 失败，已回滚"; }
+  committed=1
 
   # 真源号不再用 node 回读：判据脚本刚刚核过 package.json == 新小节号，
   # 而在 commit 成功之后因为 node 缺失退出 1 会把一次好发版报成失败。
@@ -242,7 +249,7 @@ ship)
   lookup_rc=0
   lookup="$(git -C "$ROOT" log --format='%H%x09%s' \
     | awk -F'\t' -v m="chore(release): v${TARGET}" '
-        $2 == m { c++; shas = shas (c > 1 ? " " : "") $1 }
+        NF == 2 && $2 == m { c++; shas = shas (c > 1 ? " " : "") $1 }
         END { printf "%d%s%s\n", c + 0, (c ? " " : ""), shas }')" || lookup_rc=$?
   # "查询本身失败"与"确实没有这条提交"必须分开：前者不许被读成后者（那会退化成
   # "找不到发版提交"这种指错方向的报错），也不能被 set -e 悄悄吞成零输出中止。

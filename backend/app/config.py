@@ -214,7 +214,7 @@ class Settings(BaseSettings):
     def _empty_app_version_means_unset(cls, value: str) -> str:
         # pydantic 把"存在但为空"的环境变量（如 .env 里的 APP_VERSION=）当成已设置，
         # 此时 default_factory 不会被调用 → /docs 与 /openapi.json 显示空版本。
-        # 空串/纯空白在这里交还解析链，非空显式值原样保留。
+        # 空串/纯空白在这里交还解析链，非空显式值裁剪首尾空白后保留。
         return value.strip() or resolve_app_version()
 
     class Config:

@@ -99,7 +99,7 @@ fi
 # 然后报出一条指向错误方向的"不是纯 SemVer（读到: ''）"。
 command -v node >/dev/null 2>&1 || { echo "错误: 找不到 node，无法读取真源 version" >&2; exit 2; }
 node_err="$(mktemp -t vercheck)" || { echo "错误: 无法创建临时文件" >&2; exit 2; }
-pkg_ver="$(node -p "require('$PKG').version" 2>"$node_err")"
+pkg_ver="$(node -e 'const v = require(process.argv[1]).version; if (typeof v === "string") process.stdout.write(v);' "$PKG" 2>"$node_err")"
 # node 的 SyntaxError 在第 5 行（前 3 行只有 "throw err" 噪音），所以取 6 行
 [ -s "$node_err" ] && { echo "  · node 读取 $PKG 的 stderr：" >&2; head -6 "$node_err" >&2; }
 rm -f "$node_err"
@@ -169,7 +169,7 @@ check_absent backend/.env.example          '^APP_VERSION='                      
 # 且"或"必须写成 [|][|] 不能写成 ||：BSD grep 的 ERE 把 || 当成两个空分支，直接报
 # "empty (sub)expression"（rc=2）。别"顺手简化"回去——判据 3 的 rc 守卫现在会让它响，
 # 但在守卫之前那样改会让 version.ts 这条静默变成抓不到东西的绿。
-check_absent frontend/src/config/version.ts "VITE_APP_VERSION[[:space:]]*[|][|][[:space:]]*['\"][0-9]+\.[0-9]+\.[0-9]+" 'version.ts 不许有版本字面量兜底'
+check_absent frontend/src/config/version.ts "VITE_APP_VERSION[[:space:]]*([|][|]|[?][?])[[:space:]]*['\"][0-9]+\.[0-9]+\.[0-9]+" 'version.ts 不许有版本字面量兜底'
 # 后端两处同名兜底：它们各自抄了一份旧版本号，且真被消费（main.py 把它喂给 FastAPI →
 # /docs 与 /openapi.json）。只清前端的话，空串 APP_VERSION 会让 /docs 显示空版本，
 # 写死兜底号则会让后端永远报旧号。同样只锚左值，不做全文件 semver 扫描。

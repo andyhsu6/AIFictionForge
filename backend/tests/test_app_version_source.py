@@ -59,6 +59,16 @@ def test_broken_or_dir_package_json_never_raises(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "APP_VERSION_PACKAGE_JSON", non_str)
     assert config.resolve_app_version() == "dev"
 
+    blank_ver = tmp_path / "blank-ver-package.json"
+    blank_ver.write_text(json.dumps({"name": "fe", "version": "   "}), encoding="utf-8")
+    monkeypatch.setattr(config, "APP_VERSION_PACKAGE_JSON", blank_ver)
+    assert config.resolve_app_version() == "dev"
+
+    list_root = tmp_path / "list-package.json"
+    list_root.write_text(json.dumps(["1.0.0"]), encoding="utf-8")
+    monkeypatch.setattr(config, "APP_VERSION_PACKAGE_JSON", list_root)
+    assert config.resolve_app_version() == "dev"
+
     monkeypatch.setattr(config, "APP_VERSION_PACKAGE_JSON", tmp_path)
     assert config.resolve_app_version() == "dev"
 

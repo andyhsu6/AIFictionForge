@@ -407,7 +407,9 @@ echo "== T4 ship 打 tag 与三源收口 =="
 # 故意让发版提交是 HEAD^2（本项目 PR 用 merge commit）：若 ship 打在 HEAD 上，
 # 下面"tag 落在发版提交上"这条就会红——这是唯一能钉死"不打错 tag"的形状。
 make_fixture 2.5.0 2.5.0; ( cd "$FIX" && git tag v2.5.0 )
-bash "$RELEASE" --root "$FIX" prepare 2.6.0 --notes-file "$NOTEDIR/notes-ok.md" >/dev/null 2>&1 || true
+if ! bash "$RELEASE" --root "$FIX" prepare 2.6.0 --notes-file "$NOTEDIR/notes-ok.md" >/dev/null 2>&1; then
+  bad "T4 夹具 prepare 失败，后续 ship 断言失去前置条件"
+fi
 # prepare 完还在 release 分支上时 ship 必须拒（tag 只能打在 main 上，防手滑）
 out="$(bash "$RELEASE" --root "$FIX" ship 2.6.0 2>&1)"; rc=$?
 assert_red_because "非 main 上 ship" "ship 必须在 main" && pass "release 分支上 ship 被拒（理由正确）"
@@ -609,21 +611,32 @@ printf '%s\n' "$PREP_OUT" | grep -qE 'bash "/[^"]*/scripts/release\.sh" --root "
   && pass "prepare 打印的 ship 命令是绝对脚本路径且 --root 带引号" \
   || bad "prepare 打印的 ship 命令不是绝对路径 / 未带引号 --root"
 case "$PREP_OUT" in
-  *127.0.0.1:10808*) bad "默认输出不应硬编码个人代理端口 127.0.0.1:10808" ;;
-  *) pass "默认未设 RELEASE_PROXY_PREFIX 时不硬编码代理端口" ;;
+  *https_proxy=*|*http://*) bad "默认输出不应硬编码个人代理前缀: ${PREP_OUT}" ;;
+  *) pass "默认未设 RELEASE_PROXY_PREFIX 时不硬编码代理前缀" ;;
 esac
 # 显式传入 RELEASE_PROXY_PREFIX 时，两条网络命令均应携带该前缀
 PROXY_FIX="$TMPROOT/proxy-fixture"
 rm -rf "$PROXY_FIX"; cp -R "$FIX" "$PROXY_FIX"
 git -C "$PROXY_FIX" branch -D chore/release-v2.6.0 >/dev/null 2>&1 || true
 git -C "$PROXY_FIX" tag -d v2.6.0 >/dev/null 2>&1 || true
-PREP_PROXY_OUT="$(RELEASE_PROXY_PREFIX="https_proxy=http://127.0.0.1:10808" bash "$RELEASE" --root "$PROXY_FIX" prepare 2.7.0 --notes-file "$NOTEDIR/notes-ok.md" 2>&1)"; rc=$?
+PREP_PROXY_OUT="$(RELEASE_PROXY_PREFIX="https_proxy=http://proxy.example:8080" bash "$RELEASE" --root "$PROXY_FIX" prepare 2.7.0 --notes-file "$NOTEDIR/notes-ok.md" 2>&1)"; rc=$?
 if [ "$rc" -eq 0 ]; then
   case "$PREP_PROXY_OUT" in
-    *"https_proxy=http://127.0.0.1:10808 git -C"*"https_proxy=http://127.0.0.1:10808 gh pr create"*)
+    *"https_proxy=http://proxy.example:8080 git -C"*"https_proxy=http://proxy.example:8080 gh pr create"*)
       pass "显式传入 RELEASE_PROXY_PREFIX 时两条网络命令均携带该前缀" ;;
     *) bad "显式传入 RELEASE_PROXY_PREFIX 时输出缺少预期前缀: ${PREP_PROXY_OUT}" ;;
   esac
+  ( cd "$PROXY_FIX" && git checkout -q main && git merge -q --no-ff -m "Merge release PR" chore/release-v2.7.0 )
+  SHIP_PROXY_OUT="$(RELEASE_PROXY_PREFIX="https_proxy=http://proxy.example:8080" bash "$RELEASE" --root "$PROXY_FIX" ship 2.7.0 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ]; then
+    case "$SHIP_PROXY_OUT" in
+      *"https_proxy=http://proxy.example:8080 git -C"*)
+        pass "显式传入 RELEASE_PROXY_PREFIX 时 ship 的 push 命令也携带该前缀" ;;
+      *) bad "显式传入 RELEASE_PROXY_PREFIX 时 ship 输出缺少预期前缀: ${SHIP_PROXY_OUT}" ;;
+    esac
+  else
+    bad "显式代理测试用 ship 失败: ${SHIP_PROXY_OUT}"
+  fi
 else
   bad "显式代理测试用 prepare 失败: ${PREP_PROXY_OUT}"
 fi
