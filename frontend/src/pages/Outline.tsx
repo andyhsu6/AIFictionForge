@@ -2843,9 +2843,9 @@ export default function Outline() {
 
         {/* 可滚动内容区域 */}
         <div style={{ flex: 1, overflowY: 'auto' }}>
-          {outlines.length === 0 ? (
+          {outlines.length === 0 && volumes.length === 0 ? (
             <Empty description={t('page.emptyNone')} />
-          ) : filteredOutlines.length === 0 ? (
+          ) : filteredOutlines.length === 0 && volumes.length === 0 ? (
             <Empty description={t('page.emptyNoMatch')} />
           ) : volumes.length === 0 ? (
             renderOutlineList(pagedOutlines)

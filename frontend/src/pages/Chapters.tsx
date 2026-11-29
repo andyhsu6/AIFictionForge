@@ -2504,9 +2504,9 @@ export default function Chapters() {
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
-        {chapters.length === 0 ? (
+        {chapters.length === 0 && volumes.length === 0 ? (
           <Empty description={t('page.emptyNone')} />
-        ) : filteredSortedChapters.length === 0 ? (
+        ) : filteredSortedChapters.length === 0 && volumes.length === 0 ? (
           <Empty description={t('page.emptyNoMatch')} />
         ) : currentProject.outline_mode === 'one-to-one' ? (
           // one-to-one 模式：直接显示扁平列表（有分卷时按卷折叠）

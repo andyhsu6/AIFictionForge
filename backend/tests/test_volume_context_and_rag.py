@@ -32,6 +32,7 @@ from app.services.chapter_context_service import _build_full_book_context
 from app.services.style_anchors import ANCHOR_HEADER, build_style_anchor_block
 from app.services.volume_context_service import (
     build_volume_context_block,
+    build_volume_summaries_map,
     get_volume_chapter_ids,
     prioritize_volume_memories,
 )
@@ -217,6 +218,22 @@ def test_full_book_context_over_budget_prefers_current_volume():
     assert "第1卷《卷一》" in weighted
     assert "第2章《卷一之二》" in weighted or "第1章《卷一之一》" in weighted
 
+    # 未分卷章节与当前卷同属「本卷」：混合场景下仍保留全文资格
+    mixed = [
+        _chapter(1, "未分卷第 1 章", "未分卷正文甲" * 40, None),
+        _chapter(2, "卷二甲", "本卷正文" * 40, "v2"),
+        _chapter(3, "卷一乙", "旧卷正文乙" * 40, "v1"),
+    ]
+    mixed_result = _build_full_book_context(
+        mixed,
+        budget_chars=len("未分卷正文甲" * 40) + len("本卷正文" * 40) + 50,
+        current_volume_id="v2",
+        volume_summaries={"v1": "第1卷《卷一》：旧卷卷纲"},
+    )
+    assert "未分卷正文甲" in mixed_result
+    assert "本卷正文" in mixed_result
+    assert "旧卷正文乙" not in mixed_result
+
     # 预算充足 → 仍全量注入，不做卷压缩
     full = _build_full_book_context(
         chapters,
@@ -257,6 +274,18 @@ def test_volume_context_preserves_style_system_prompt_and_anchor_tail():
     # 尾块内容未被改写
     assert "依据人物阶层区分口吻" in prompt
     assert "本书原文语感锚点" in prompt
+
+
+@pytest.mark.anyio
+async def test_build_volume_summaries_map_for_over_budget_compression(db_session):
+    _project, v1, v2, _outlines, _chapters = await _seed(db_session)
+    summaries = await build_volume_summaries_map(db_session, "project-a")
+
+    assert set(summaries) == {v1.id, v2.id}
+    assert summaries[v1.id].startswith("第1卷《卷一》")
+    assert "第一卷卷纲" in summaries[v1.id]
+    assert "已完成 2 章" in summaries[v1.id]
+    assert "已完成 1 章" in summaries[v2.id]
 
 
 @pytest.mark.anyio

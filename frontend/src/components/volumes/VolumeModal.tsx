@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { Form, Input, InputNumber, Modal, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { Volume, VolumeCreate, VolumeStatus } from '../../types';
@@ -30,23 +29,19 @@ export function VolumeModal({
   const { t } = useTranslation('volumes');
   const [form] = Form.useForm<VolumeCreate>();
 
-  useEffect(() => {
-    if (!open) return;
-    if (mode === 'edit' && volume) {
-      form.setFieldsValue({
-        title: volume.title,
-        summary: volume.summary ?? undefined,
-        time_span: volume.time_span ?? undefined,
-        theme_or_arc: volume.theme_or_arc ?? undefined,
-        boundary_constraints: volume.boundary_constraints ?? undefined,
-        target_chapters: volume.target_chapters ?? undefined,
-        status: volume.status,
-      });
-    } else {
-      form.resetFields();
-      form.setFieldsValue({ status: 'planning' });
-    }
-  }, [open, mode, volume, form]);
+  // 用 initialValues + key 保证 destroyOnClose 重新挂载时带入当前值
+  const initialValues =
+    mode === 'edit' && volume
+      ? {
+          title: volume.title,
+          summary: volume.summary ?? undefined,
+          time_span: volume.time_span ?? undefined,
+          theme_or_arc: volume.theme_or_arc ?? undefined,
+          boundary_constraints: volume.boundary_constraints ?? undefined,
+          target_chapters: volume.target_chapters ?? undefined,
+          status: volume.status,
+        }
+      : { status: 'planning' as VolumeStatus };
 
   const handleOk = async () => {
     try {
@@ -69,7 +64,13 @@ export function VolumeModal({
       destroyOnClose
       width={640}
     >
-      <Form form={form} layout="vertical" preserve={false}>
+      <Form
+        form={form}
+        layout="vertical"
+        preserve={false}
+        key={mode === 'edit' ? volume?.id ?? 'edit' : 'create'}
+        initialValues={initialValues}
+      >
         <Form.Item
           name="title"
           label={t('form.title')}

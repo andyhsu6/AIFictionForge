@@ -953,12 +953,10 @@ class ImportExportService:
             logger.info(f"导入角色数: {len(char_mapping)}")
             
             # 导入分卷 - 必须在大纲/章节之前，用于重建归属
-            volume_mapping = await ImportExportService._import_volumes(
+            volume_mapping, volumes_imported = await ImportExportService._import_volumes(
                 new_project.id, data.get("volumes", []), db
             )
-            statistics["volumes"] = len(
-                {key for key in volume_mapping if key.startswith("order:")}
-            )
+            statistics["volumes"] = volumes_imported
             logger.info(f"导入分卷数: {statistics['volumes']}")
 
             # 导入大纲 - 需要在章节之前导入，以便建立关联
@@ -1089,7 +1087,6 @@ class ImportExportService:
             )
     
     @staticmethod
-    @staticmethod
     def _resolve_volume_id(
         volume_mapping: Optional[Dict[str, str]],
         volume_order: Optional[int],
@@ -1113,14 +1110,16 @@ class ImportExportService:
         project_id: str,
         volumes_data: List[Dict],
         db: AsyncSession
-    ) -> Dict[str, str]:
-        """导入分卷，返回 {"order:<n>" | "title:<t>": new_id} 映射。"""
+    ) -> tuple[Dict[str, str], int]:
+        """导入分卷：返回 ({"order:<n>" | "title:<t>": new_id} 映射, 实际导入卷数)。"""
         mapping: Dict[str, str] = {}
+        imported = 0
         for vol_data in volumes_data:
+            imported += 1
             volume = Volume(
                 project_id=project_id,
-                volume_number=vol_data.get("volume_number") or (vol_data.get("order_index") or 0) or len(mapping) + 1,
-                title=vol_data.get("title") or f"第{len(mapping) + 1}卷",
+                volume_number=vol_data.get("volume_number") or (vol_data.get("order_index") or 0) or imported,
+                title=vol_data.get("title") or f"第{imported}卷",
                 summary=vol_data.get("summary"),
                 time_span=vol_data.get("time_span"),
                 theme_or_arc=vol_data.get("theme_or_arc"),
@@ -1134,7 +1133,7 @@ class ImportExportService:
             if volume.order_index is not None:
                 mapping[f"order:{volume.order_index}"] = volume.id
             mapping[f"title:{volume.title}"] = volume.id
-        return mapping
+        return mapping, imported
 
     @staticmethod
     async def _import_chapters(

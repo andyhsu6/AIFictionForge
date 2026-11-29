@@ -146,7 +146,12 @@ async def attach_volume_metadata(
         volumes_map = {
             volume.id: volume
             for volume in (
-                await db.execute(select(Volume).where(Volume.id.in_(volume_ids)))
+                await db.execute(
+                    select(Volume).where(
+                        Volume.project_id == project_id,
+                        Volume.id.in_(volume_ids),
+                    )
+                )
             ).scalars().all()
         }
     for row in rows:

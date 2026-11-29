@@ -11,7 +11,7 @@
 """
 from typing import Any, Dict, List, Optional, Sequence, Set
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.logger import get_logger
@@ -39,6 +39,48 @@ async def get_volume(db: AsyncSession, project_id: str, volume_id: str) -> Optio
             select(Volume).where(Volume.id == volume_id, Volume.project_id == project_id)
         )
     ).scalar_one_or_none()
+
+
+async def build_volume_summaries_map(
+    db: AsyncSession, project_id: str, *, summary_chars: int = 200
+) -> Dict[str, str]:
+    """构建 `volume_id -> 卷纲展示行` 映射，供超预算全书注入压缩已完成卷。
+
+    每卷一行：`第N卷《卷名》：卷纲（已完成 X 章）`。`X` 只统计有正文的章节；
+    没有卷纲时只保留卷名与章数。
+    """
+    volumes = (
+        await db.execute(
+            select(Volume)
+            .where(Volume.project_id == project_id)
+            .order_by(Volume.order_index, Volume.volume_number)
+        )
+    ).scalars().all()
+    if not volumes:
+        return {}
+
+    counts = dict(
+        (
+            await db.execute(
+                select(Chapter.volume_id, func.count())
+                .where(
+                    Chapter.project_id == project_id,
+                    Chapter.content.isnot(None),
+                    Chapter.content != "",
+                )
+                .group_by(Chapter.volume_id)
+            )
+        ).all()
+    )
+
+    summaries: Dict[str, str] = {}
+    for volume in volumes:
+        line = f"第{volume.volume_number}卷《{volume.title}》"
+        if volume.summary:
+            line += f"：{volume.summary[:summary_chars]}"
+        line += f"（已完成 {int(counts.get(volume.id, 0))} 章）"
+        summaries[volume.id] = line
+    return summaries
 
 
 async def get_volume_chapter_ids(

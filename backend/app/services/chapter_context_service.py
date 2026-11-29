@@ -22,6 +22,7 @@ from app.services.outline_plan_adapter import (
 )
 from app.services.volume_context_service import (
     build_volume_context_for_chapter,
+    build_volume_summaries_map,
     get_volume_chapter_ids_for_chapter,
     prioritize_volume_memories,
 )
@@ -394,8 +395,15 @@ def _build_volume_weighted_full_book_context(
     - 当前卷已写章节：从最新往前填充全文预算（单章放不下则该章进摘要链）；
     - 其它卷（含已完成卷）：以「卷纲 + 章节摘要链」呈现，不再占用全文预算。
     """
-    current = [c for c in ordered if getattr(c, "volume_id", None) == current_volume_id]
-    others = [c for c in ordered if getattr(c, "volume_id", None) != current_volume_id]
+    # 未分卷章节（volume_id=None）与当前卷同属「本卷正文」：存量项目不受分卷压缩影响
+    current = [
+        c for c in ordered
+        if getattr(c, "volume_id", None) in (current_volume_id, None)
+    ]
+    others = [
+        c for c in ordered
+        if getattr(c, "volume_id", None) not in (current_volume_id, None)
+    ]
 
     header_lines = []
     if volume_summaries:
@@ -591,10 +599,16 @@ class OneToManyContextBuilder:
             .where(Chapter.chapter_number <= chapter_number)
             .order_by(Chapter.chapter_number)
         )
+        volume_summaries = (
+            await build_volume_summaries_map(db, project.id)
+            if chapter.volume_id
+            else None
+        )
         context.full_book_context = _build_full_book_context(
             full_book_result.scalars().all(),
             budget_chars=self.full_book_budget_chars,
             current_volume_id=chapter.volume_id,
+            volume_summaries=volume_summaries,
         )
         logger.info(f"  ✅ 全书注入: {len(context.full_book_context or '')}字符")
         context.volume_context = await build_volume_context_for_chapter(
@@ -1485,10 +1499,16 @@ class OneToOneContextBuilder:
             .where(Chapter.chapter_number <= chapter_number)
             .order_by(Chapter.chapter_number)
         )
+        volume_summaries = (
+            await build_volume_summaries_map(db, project.id)
+            if chapter.volume_id
+            else None
+        )
         context.full_book_context = _build_full_book_context(
             full_book_result.scalars().all(),
             budget_chars=self.full_book_budget_chars,
             current_volume_id=chapter.volume_id,
+            volume_summaries=volume_summaries,
         )
         logger.info(f"  ✅ 全书注入: {len(context.full_book_context or '')}字符")
         context.volume_context = await build_volume_context_for_chapter(
