@@ -9,6 +9,7 @@ from fastapi import Request, HTTPException
 from app.config import settings
 from app.logger import get_logger
 from app.core.errors import ApiError
+from app.core.tx_watchdog import install_tx_watchdog
 
 logger = get_logger(__name__)
 
@@ -84,6 +85,8 @@ async def get_engine(user_id: str):
             logger.info("📊 使用 SQLite 数据库（超时30秒，WAL模式）")
 
             engine = create_async_engine(settings.database_url, **engine_args)
+            # issue #327：写事务持锁时长看门狗（只加可观察性，不改执行语义）
+            install_tx_watchdog(engine)
             _engine_cache[cache_key] = engine
 
             # 启用 WAL 模式以支持读写并发

@@ -117,6 +117,9 @@ logger = get_logger(__name__)
 
 analysis_background_tasks: set[asyncio.Task] = set()
 batch_background_tasks: set[asyncio.Task] = set()
+# issue #327：batch_id -> 存活协程。陈旧回收判死前先查这里，避免把仍在本进程运行的
+# worker 误标为「服务重启」（锁表时心跳写不进去，但协程并没有消失）。
+batch_background_tasks_by_id: Dict[str, asyncio.Task] = {}
 
 ANALYSIS_TASK_TIMEOUT_SECONDS = 600
 ANALYSIS_TASK_STALE_SECONDS = 720
@@ -273,6 +276,8 @@ def _on_batch_generation_task_done(
 ) -> None:
     """后台批量协程结束回调：取走异常并兜底标记失败。"""
     batch_background_tasks.discard(task)
+    if batch_background_tasks_by_id.get(batch_id) is task:
+        batch_background_tasks_by_id.pop(batch_id, None)
     if task.cancelled():
         return
     exc = task.exception()  # 必须取走，否则 Task exception was never retrieved
@@ -384,6 +389,7 @@ def _spawn_batch_generation(
 
     task = asyncio.create_task(_run_with_heartbeat())
     batch_background_tasks.add(task)
+    batch_background_tasks_by_id[batch_id] = task
     task.add_done_callback(
         lambda finished: _on_batch_generation_task_done(
             finished, batch_id=batch_id, user_id=user_id
@@ -3185,11 +3191,16 @@ async def _recover_stale_batch_tasks(
 
     worker 被重启（如 uvicorn --reload 重载）后，正在执行的批量协程不会留下
     任何终态；读取接口据此把「假 running」恢复为 failed，避免任务永久卡住。
+
+    issue #327：判死前先查进程内注册表 `batch_background_tasks_by_id`。SQLite 写锁被
+    长时间占用时心跳根本写不进库，但协程仍在本进程运行——这类任务只补刷心跳，绝不
+    误标「服务重启」。worker 真消失时注册表为空，行为与原先一致。
     """
     minutes = BATCH_STALE_MINUTES if stale_minutes is None else stale_minutes
     now = datetime.now()
     cutoff = now - timedelta(minutes=minutes)
     recovered_ids: set[str] = set()
+    live_task_ids: list[str] = []
 
     for task in tasks:
         if task.status != "running":
@@ -3198,6 +3209,22 @@ async def _recover_stale_batch_tasks(
         # 进入 running 时必然写 started_at。
         reference_time = task.heartbeat_at or task.started_at
         if not reference_time or reference_time >= cutoff:
+            continue
+
+        live = batch_background_tasks_by_id.get(task.id)
+        if live is not None and not live.done():
+            live_task_ids.append(task.id)
+            stale_for = (now - reference_time).total_seconds() / 60
+            if stale_for >= minutes * 2:
+                logger.error(
+                    "❌ 批量任务 worker 仍存活但心跳已陈旧 %.0f 分钟（疑似持锁或卡死）: %s",
+                    stale_for,
+                    task.id,
+                )
+            else:
+                logger.warning(
+                    "⚠️ 批量任务心跳陈旧但 worker 仍存活，跳过陈旧回收: %s", task.id
+                )
             continue
 
         result = await db.execute(
@@ -3217,6 +3244,26 @@ async def _recover_stale_batch_tasks(
         )
         if result.rowcount:
             recovered_ids.add(task.id)
+
+    # 存活 worker 的补刷：单独提交，且失败不得影响后续判定（锁表时可能写不进去）。
+    if live_task_ids:
+        try:
+            await db.execute(
+                update(BatchGenerationTask)
+                .where(
+                    BatchGenerationTask.id.in_(live_task_ids),
+                    BatchGenerationTask.status == "running",
+                )
+                .values(heartbeat_at=now)
+                .execution_options(synchronize_session=False)
+            )
+            await db.commit()
+            for task in tasks:
+                if task.id in live_task_ids:
+                    task.heartbeat_at = now
+        except Exception as exc:  # noqa: BLE001 - 补刷失败只降级为日志
+            await db.rollback()
+            logger.warning(f"⚠️ 补刷存活批量任务心跳失败: {exc}")
 
     if recovered_ids:
         await db.commit()
