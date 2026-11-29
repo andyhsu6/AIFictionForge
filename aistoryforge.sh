@@ -14,6 +14,8 @@ VENV_PY="$BACKEND_DIR/.venv/bin/python"
 DB_URL="sqlite+aiosqlite:///$BACKEND_DIR/data/mumuai_novel.db"
 BACKEND_PORT=8008
 FRONTEND_PORT=5173
+# 后端热重载开关：1/true/yes/on 开启（仅监视 backend/app，忽略 db/log/data/docs）；其余值关闭
+BACKEND_RELOAD="${BACKEND_RELOAD:-1}"
 BACKEND_LOG="/tmp/aistoryforge-backend.log"
 FRONTEND_LOG="/tmp/aistoryforge-frontend.log"
 # 有界超时（秒）：stop 先 TERM 等 8s，再 KILL 兜底等 5s；start 就绪等待上限 60s
@@ -26,6 +28,95 @@ ok()   { echo -e "${GREEN}✔${NC} $1"; }
 warn() { echo -e "${YELLOW}⚠${NC} $1"; }
 fail() { echo -e "${RED}✘${NC} $1"; }
 info() { echo -e "${CYAN}ℹ${NC} $1"; }
+
+# ---------- 启动前的可观测性（脱敏代理模式 / 活跃任务告警） ----------
+# 开关匹配：不做大小写折叠（bash 3.2 无 ${var,,}），用 case 字符类兼容大小写
+is_disabled_word() {
+  case "$1" in
+    0|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo]|[Oo][Ff][Ff]) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_enabled_word() {
+  case "$1" in
+    1|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# 只保留 scheme://host:port：剥离 user:pass@ 与 path/query，绝不打印凭据
+mask_proxy_url() {
+  local raw="$1" scheme="" rest="$1"
+  case "$raw" in
+    *"://"*) scheme="${raw%%://*}://"; rest="${raw#*://}" ;;
+  esac
+  case "$rest" in
+    *"@"*) rest="${rest##*@}" ;;
+  esac
+  rest="${rest%%[/?]*}"
+  printf '%s%s' "$scheme" "$rest"
+}
+
+# HTTPS → HTTP → ALL 取第一个非空（含小写变体）；无配置时输出空串
+first_proxy_env() {
+  local name v
+  for name in HTTPS_PROXY https_proxy HTTP_PROXY http_proxy ALL_PROXY all_proxy; do
+    case "$name" in
+      HTTPS_PROXY) v="${HTTPS_PROXY:-}" ;;
+      https_proxy) v="${https_proxy:-}" ;;
+      HTTP_PROXY)  v="${HTTP_PROXY:-}" ;;
+      http_proxy)  v="${http_proxy:-}" ;;
+      ALL_PROXY)   v="${ALL_PROXY:-}" ;;
+      all_proxy)   v="${all_proxy:-}" ;;
+    esac
+    [ -n "$v" ] && { printf '%s' "$v"; return 0; }
+  done
+  return 0
+}
+
+print_proxy_mode() {
+  local raw
+  if is_disabled_word "${AI_HTTP_TRUST_ENV:-}"; then
+    info "后端代理模式: 已通过 AI_HTTP_TRUST_ENV 禁用环境代理（直连）"
+    return 0
+  fi
+  raw="$(first_proxy_env)"
+  if [ -z "$raw" ]; then
+    info "后端代理模式: 未配置（直连）"
+  else
+    info "后端代理模式: $(mask_proxy_url "$raw")"
+  fi
+}
+
+# stop/restart 前提醒：/health 里仍在跑了多少任务（不可达或解析失败一律静默放行）
+warn_active_tasks() {
+  local body py parsed
+  body="$(curl -s --noproxy '*' -m 2 "http://localhost:$BACKEND_PORT/health" 2>/dev/null || true)"
+  [ -n "$body" ] || return 0
+  py="$VENV_PY"
+  [ -x "$py" ] || py="$(command -v python3 || true)"
+  [ -n "$py" ] || return 0
+  parsed="$(printf '%s' "$body" | "$py" -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+tasks = d.get("active_tasks") or {}
+items = []
+for key, label in (("analysis", "分析"), ("batch", "批量"), ("background", "后台")):
+    v = tasks.get(key)
+    if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+        items.append(f"{label}={v}")
+p = d.get("plans_running")
+if isinstance(p, int) and not isinstance(p, bool) and p > 0:
+    items.append(f"计划={p}")
+print(" ".join(items))
+' 2>/dev/null || true)"
+  [ -n "$parsed" ] || return 0
+  warn "后端仍有活跃任务在运行（停止/重启会中断它们）: $parsed"
+}
 
 # ---------- 服务身份（核心：端口 → 进程 cwd → git 分支） ----------
 port_listener_pids() { lsof -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null || true; }
@@ -149,6 +240,16 @@ stop_port_deterministic() {
 }
 
 # ---------- start ----------
+# 启动后端进程：可变参数走 "$@"（空参在 bash 3.2 + set -u 下安全，不会触发 unbound variable）；
+# reload 参数含空格路径，因此不能拼字符串再 eval，必须原样作为独立参数传入。
+BACKEND_SPAWN_PID=""
+spawn_backend_uvicorn() {
+  DATABASE_URL="$DB_URL" SESSION_COOKIE_SECURE=false PYTHONPATH=backend \
+    nohup "$VENV_PY" -m uvicorn app.main:app --host 0.0.0.0 --port "$BACKEND_PORT" "$@" \
+    > "$BACKEND_LOG" 2>&1 &
+  BACKEND_SPAWN_PID=$!
+}
+
 start_backend() {
   if is_service_running "$BACKEND_PORT"; then
     if is_self_owned "$BACKEND_PORT"; then
@@ -164,10 +265,18 @@ start_backend() {
     fi
   fi
   cd "$PROJECT_ROOT"
-  DATABASE_URL="$DB_URL" SESSION_COOKIE_SECURE=false PYTHONPATH=backend \
-    nohup "$VENV_PY" -m uvicorn app.main:app --host 0.0.0.0 --port "$BACKEND_PORT" --reload \
-    > "$BACKEND_LOG" 2>&1 &
-  local spawn_pid=$!
+  print_proxy_mode
+  if is_enabled_word "$BACKEND_RELOAD"; then
+    spawn_backend_uvicorn --reload \
+      --reload-dir "$BACKEND_DIR/app" \
+      --reload-exclude "*.db" --reload-exclude "*.db-*" \
+      --reload-exclude "*.log" --reload-exclude "*.log.*" \
+      --reload-exclude "logs/*" --reload-exclude "data/*" --reload-exclude "docs/*"
+  else
+    info "后端热重载: 已关闭 (BACKEND_RELOAD=$BACKEND_RELOAD)"
+    spawn_backend_uvicorn
+  fi
+  local spawn_pid="$BACKEND_SPAWN_PID"
   if wait_backend_ready "$spawn_pid"; then
     ok "后端已启动 (PID $(port_owner_pid "$BACKEND_PORT"), 端口 $BACKEND_PORT) — $(identity_of "$BACKEND_PORT")"
   else
@@ -206,6 +315,7 @@ stop_backend_quiet()  { stop_port_deterministic "$BACKEND_PORT" backend 1; }
 stop_frontend_quiet() { stop_port_deterministic "$FRONTEND_PORT" frontend 1; }
 stop_backend() {
   if ! is_service_running "$BACKEND_PORT"; then warn "后端: 未运行"; return 0; fi
+  warn_active_tasks
   stop_port_deterministic "$BACKEND_PORT" backend 0
 }
 stop_frontend() {

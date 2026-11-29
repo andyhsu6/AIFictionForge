@@ -55,4 +55,11 @@ jobs:
             backend/tests/test_style_profile_integration.py \
             backend/tests/test_migration_schema_parity.py \
             backend/tests/test_docs_model_requirements.py \
+            backend/tests/test_stream_transport_resilience.py \
+            backend/tests/test_http_error_enrichment.py \
+            backend/tests/test_stream_usage_options.py \
+            backend/tests/test_ai_client_queue_metrics.py \
+            backend/tests/test_proxy_env_sanitize.py \
+            backend/tests/test_stream_output_cap_retry.py \
+            backend/tests/test_output_cap_recovery.py \
             -q

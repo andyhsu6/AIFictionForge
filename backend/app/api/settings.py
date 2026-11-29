@@ -29,6 +29,7 @@ from app.schemas.settings import (
     ModelsProbeRequest, ModelsProbeResponse,
 )
 from app.services.ai_clients.base_client import UPSTREAM_BODY_MARKER, _enrich_http_status_error
+from app.services.ai_config import HTTPClientConfig
 from app.user_manager import User
 from app.logger import get_logger, safe_preview
 from app.config import settings as app_settings, PROJECT_ROOT
@@ -889,7 +890,11 @@ async def get_available_models(
         provider = resolved_config["api_provider"]
         api_key = resolved_config["api_key"]
         api_base_url = validate_ai_http_url(resolved_config["api_base_url"])
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(
+            timeout=10.0,
+            # 与主链路一致：设置页的模型列表拉取同样受 AI_HTTP_TRUST_ENV 控制。
+            trust_env=HTTPClientConfig().trust_env,
+        ) as client:
             if provider == "openai" or provider == "azure" or provider == "custom":
                 # OpenAI 兼容接口获取模型列表
                 url = f"{api_base_url.rstrip('/')}/models"

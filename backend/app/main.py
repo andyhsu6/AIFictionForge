@@ -5,10 +5,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import JSONResponse, FileResponse
 from contextlib import asynccontextmanager
 from pathlib import Path
+import asyncio
 import sys
 
 from app.config import settings as config_settings
 from app.core.errors import ApiError, envelope, register_exception_handlers
+from app.core.health_status import count_active_tasks, get_http_proxy_mode
 from app.database import close_db, _session_stats
 from app.logger import setup_logging, get_logger
 from app.middleware import RequestIDMiddleware
@@ -315,16 +317,29 @@ def _health_engine():
 @app.get("/health")
 async def health_check():
     """健康检查"""
+    # 计数都必须有界：本端点被 aistoryforge.sh 以 curl -m 2 轮询，慢库不能拖住就绪判断
     try:
-        plans_running = await _count_running_plans(engine=_health_engine())
+        plans_running = await asyncio.wait_for(
+            _count_running_plans(engine=_health_engine()), timeout=1.0
+        )
     except Exception as e:  # 计数失败绝不能把健康检查带崩（aistoryforge.sh 依赖本端点）
         logger.warning(f"/health 统计运行中计划失败（忽略）: {e}")
         plans_running = None
+    try:
+        active_tasks = await asyncio.wait_for(
+            count_active_tasks(engine=_health_engine()), timeout=1.0
+        )
+    except Exception as e:  # noqa: BLE001 —— 超时/查询失败一律降级为 None
+        logger.warning(f"/health 统计活跃任务失败（忽略）: {e}")
+        active_tasks = None
+    http_proxy_mode = get_http_proxy_mode()
     return {
         "status": "ok",
         "branch": GIT_INFO["branch"],
         "commit": GIT_INFO["commit"],
         "plans_running": plans_running,
+        "active_tasks": active_tasks,
+        "http_proxy_mode": http_proxy_mode,
     }
 
 

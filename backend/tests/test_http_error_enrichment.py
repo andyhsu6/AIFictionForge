@@ -138,7 +138,7 @@ class _StubClient(BaseAIClient):
 
 def _fast_config():
     return AIClientConfig(
-        retry=RetryConfig(max_retries=2, base_delay=0.0),
+        retry=RetryConfig(max_retries=2, base_delay=0.0, stream_connect_base_delay=0.0),
         rate_limit=RateLimitConfig(request_delay=0.0),
     )
 
@@ -433,7 +433,17 @@ async def test_openai_client_resets_pooled_client_on_transport_error(monkeypatch
     client = OpenAIClient(
         api_key="pool-reset-key",
         base_url="https://pool-reset.test/v1",
-        config=_fast_config(),
+        # 本用例聚焦「单次流式传输错误后重置连接池」契约：
+        # 建连重试置 0，避免对 MockTransport 反复发起注定失败的请求。
+        config=AIClientConfig(
+            retry=RetryConfig(
+                max_retries=2,
+                base_delay=0.0,
+                stream_connect_base_delay=0.0,
+                stream_connect_max_retries=0,
+            ),
+            rate_limit=RateLimitConfig(request_delay=0.0),
+        ),
     )
     key = client._get_client_key()
     await client.http_client.aclose()
