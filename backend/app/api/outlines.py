@@ -1,13 +1,18 @@
 """大纲管理API"""
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
-from typing import List, AsyncGenerator, Dict, Any
+from typing import List, AsyncGenerator, Dict, Any, Optional
 import json
 
 from app.database import get_db
 from app.core.errors import ApiError, DYNAMIC_DETAIL_CODE
 from app.api.common import verify_project_access
+from app.api.volumes import (
+    attach_volume_metadata,
+    ensure_volume_in_project,
+    sync_outline_volume_to_chapters,
+)
 from app.models.outline import Outline
 from app.models.project import Project
 from app.models.chapter import Chapter
@@ -70,7 +75,8 @@ async def create_outline(
     # 验证用户权限
     user_id = getattr(request.state, 'user_id', None)
     project = await verify_project_access(outline.project_id, user_id, db)
-    
+    await ensure_volume_in_project(db, outline.project_id, outline.volume_id)
+
     # 创建大纲
     db_outline = Outline(**outline.model_dump())
     db.add(db_outline)
@@ -85,6 +91,7 @@ async def create_outline(
             chapter_number=db_outline.order_index,
             sub_index=1,
             outline_id=db_outline.id,
+            volume_id=db_outline.volume_id,
             status='pending',
             content=""
         )
@@ -93,6 +100,7 @@ async def create_outline(
     
     await db.commit()
     await db.refresh(db_outline)
+    await attach_volume_metadata(db, outline.project_id, [db_outline])
     return db_outline
 
 
@@ -100,25 +108,32 @@ async def create_outline(
 async def get_outlines(
     project_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    volume_id: Optional[str] = Query(None, description="按分卷筛选；传 unassigned 表示未分卷")
 ):
     """获取指定项目的所有大纲。title/content 字段是展示数据的唯一来源。"""
     # 验证用户权限
     user_id = getattr(request.state, 'user_id', None)
     await verify_project_access(project_id, user_id, db)
-    
+
+    volume_filter = None
+    if volume_id == "unassigned":
+        volume_filter = Outline.volume_id.is_(None)
+    elif volume_id:
+        volume_filter = Outline.volume_id == volume_id
+
     # 获取总数
-    count_result = await db.execute(
-        select(func.count(Outline.id)).where(Outline.project_id == project_id)
-    )
+    count_query = select(func.count(Outline.id)).where(Outline.project_id == project_id)
+    if volume_filter is not None:
+        count_query = count_query.where(volume_filter)
+    count_result = await db.execute(count_query)
     total = count_result.scalar_one()
-    
+
     # 获取大纲列表
-    result = await db.execute(
-        select(Outline)
-        .where(Outline.project_id == project_id)
-        .order_by(Outline.order_index)
-    )
+    list_query = select(Outline).where(Outline.project_id == project_id)
+    if volume_filter is not None:
+        list_query = list_query.where(volume_filter)
+    result = await db.execute(list_query.order_by(Outline.order_index))
     outlines = result.scalars().all()
 
     # 批量查询是否已展开章节（避免前端 N+1 请求）
@@ -139,6 +154,7 @@ async def get_outlines(
     for outline in outlines:
         # 动态附加是否已有章节展开状态，供前端直接使用
         setattr(outline, "has_chapters", outline_has_chapters_map.get(outline.id, False))
+    await attach_volume_metadata(db, project_id, outlines)
 
     return OutlineListResponse(total=total, items=outlines)
 
@@ -147,10 +163,11 @@ async def get_outlines(
 async def get_project_outlines(
     project_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    volume_id: Optional[str] = Query(None, description="按分卷筛选；传 unassigned 表示未分卷")
 ):
     """获取指定项目的所有大纲（路径参数版本，兼容旧API）"""
-    return await get_outlines(project_id, request, db)
+    return await get_outlines(project_id, request, db, volume_id)
 
 
 @router.get("/{outline_id}", response_model=OutlineResponse, summary="获取大纲详情")
@@ -171,7 +188,8 @@ async def get_outline(
     # 验证用户权限
     user_id = getattr(request.state, 'user_id', None)
     await verify_project_access(outline.project_id, user_id, db)
-    
+    await attach_volume_metadata(db, outline.project_id, [outline])
+
     return outline
 
 
@@ -199,6 +217,11 @@ async def update_outline(
     update_data = outline_update.model_dump(exclude_unset=True)
     if "content" in update_data and update_data["content"] is None:
         update_data["content"] = ""
+
+    # 分卷归属变更：校验同项目并按 one-to-one / one-to-many 规则联动下属章节
+    volume_changed = "volume_id" in update_data and update_data["volume_id"] != outline.volume_id
+    if volume_changed:
+        await ensure_volume_in_project(db, outline.project_id, update_data["volume_id"])
     
     # 🔧 特殊处理：如果直接传递了structure字段，优先使用它
     if 'structure' in update_data:
@@ -259,8 +282,14 @@ async def update_outline(
             logger.error(f"同步更新章节标题失败: {str(e)}")
             # 不阻断大纲更新流程，仅记录错误
     
+    if volume_changed:
+        await sync_outline_volume_to_chapters(
+            db, project, outline, outline.volume_id
+        )
+
     await db.commit()
     await db.refresh(outline)
+    await attach_volume_metadata(db, outline.project_id, [outline])
     return outline
 
 
@@ -2999,6 +3028,7 @@ async def create_single_chapter_from_outline(
             chapter_number=outline.order_index,
             sub_index=1,  # 一对一模式固定为1
             outline_id=None,  # 传统模式不关联outline_id
+            volume_id=outline.volume_id,
             status='pending'
         )
         

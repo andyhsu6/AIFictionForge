@@ -111,6 +111,51 @@ async def sync_chapter_volume_to_outline(
     return 1
 
 
+async def ensure_volume_in_project(
+    db: AsyncSession, project_id: str, volume_id: Optional[str]
+) -> Optional[Volume]:
+    """校验 `volume_id` 属于当前项目（None 直接放行）。"""
+    if not volume_id:
+        return None
+    volume = (
+        await db.execute(
+            select(Volume).where(Volume.id == volume_id, Volume.project_id == project_id)
+        )
+    ).scalar_one_or_none()
+    if volume is None:
+        raise ApiError(code="validation.volume_project_mismatch")
+    return volume
+
+
+async def attach_volume_metadata(
+    db: AsyncSession, project_id: str, rows: Iterable
+) -> None:
+    """给 ORM 行就地附加 `volume_title` / `volume_number` / `volume_order`。
+
+    `OutlineResponse` / `ChapterResponse` 的这三个字段是展示用的联查结果，
+    直接返回 ORM 对象时不会自动填充，统一用本助手补齐。
+    """
+    rows = list(rows)
+    volume_ids = {
+        getattr(row, "volume_id", None)
+        for row in rows
+        if getattr(row, "volume_id", None)
+    }
+    volumes_map: dict[str, Volume] = {}
+    if volume_ids:
+        volumes_map = {
+            volume.id: volume
+            for volume in (
+                await db.execute(select(Volume).where(Volume.id.in_(volume_ids)))
+            ).scalars().all()
+        }
+    for row in rows:
+        volume = volumes_map.get(getattr(row, "volume_id", None))
+        row.volume_title = volume.title if volume else None
+        row.volume_number = volume.volume_number if volume else None
+        row.volume_order = volume.order_index if volume else None
+
+
 # --------------------------------------------------------------------------- #
 # 内部助手
 # --------------------------------------------------------------------------- #

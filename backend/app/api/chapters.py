@@ -14,6 +14,11 @@ from math import ceil
 
 from app.database import get_db, get_engine
 from app.api.common import verify_project_access
+from app.api.volumes import (
+    attach_volume_metadata,
+    ensure_volume_in_project,
+    sync_chapter_volume_to_outline,
+)
 from app.core.errors import ApiError, DYNAMIC_DETAIL_CODE
 from app.core.db_write_lock import get_db_write_lock
 from app.services.chapter_generation_guard import (
@@ -33,6 +38,7 @@ from app.services.chapter_context_service import (
 from app.models.chapter import Chapter
 from app.models.project import Project
 from app.models.outline import Outline
+from app.models.volume import Volume
 from app.models.character import Character
 from app.models.career import Career, CharacterCareer
 from app.models.relationship import CharacterRelationship, Organization, OrganizationMember
@@ -723,12 +729,23 @@ async def create_chapter(
     # 验证用户权限和项目是否存在
     user_id = getattr(request.state, 'user_id', None)
     project = await verify_project_access(chapter.project_id, user_id, db)
-    
+
+    chapter_data = chapter.model_dump()
+    # 未显式指定分卷时继承所属大纲的分卷
+    if chapter_data.get("volume_id") is None and chapter_data.get("outline_id"):
+        inherited = (
+            await db.execute(
+                select(Outline.volume_id).where(Outline.id == chapter_data["outline_id"])
+            )
+        ).scalar_one_or_none()
+        chapter_data["volume_id"] = inherited
+    await ensure_volume_in_project(db, chapter.project_id, chapter_data.get("volume_id"))
+
     # 计算字数(处理content可能为None的情况)
     word_count = len(chapter.content) if chapter.content else 0
     
     db_chapter = Chapter(
-        **chapter.model_dump(),
+        **chapter_data,
         word_count=word_count
     )
     db.add(db_chapter)
@@ -738,6 +755,7 @@ async def create_chapter(
     
     await db.commit()
     await db.refresh(db_chapter)
+    await attach_volume_metadata(db, chapter.project_id, [db_chapter])
     return db_chapter
 
 
@@ -845,6 +863,7 @@ async def materialize_chapters_from_outlines(
                 word_count=0,
                 status="draft",
                 outline_id=outline.id,
+                volume_id=outline.volume_id,
             )
         )
         created.append(number)
@@ -874,25 +893,32 @@ async def check_derived_state_consistency(
 async def get_project_chapters(
     project_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    volume_id: Optional[str] = Query(None, description="按分卷筛选；传 unassigned 表示未分卷")
 ):
     """获取指定项目的所有章节（带大纲信息）"""
     # 验证用户权限
     user_id = getattr(request.state, 'user_id', None)
     await verify_project_access(project_id, user_id, db)
-    
+
+    volume_filter = None
+    if volume_id == "unassigned":
+        volume_filter = Chapter.volume_id.is_(None)
+    elif volume_id:
+        volume_filter = Chapter.volume_id == volume_id
+
     # 获取总数
-    count_result = await db.execute(
-        select(func.count(Chapter.id)).where(Chapter.project_id == project_id)
-    )
+    count_query = select(func.count(Chapter.id)).where(Chapter.project_id == project_id)
+    if volume_filter is not None:
+        count_query = count_query.where(volume_filter)
+    count_result = await db.execute(count_query)
     total = count_result.scalar_one()
-    
+
     # 获取章节列表，同时加载关联的大纲信息
-    result = await db.execute(
-        select(Chapter)
-        .where(Chapter.project_id == project_id)
-        .order_by(Chapter.chapter_number)
-    )
+    list_query = select(Chapter).where(Chapter.project_id == project_id)
+    if volume_filter is not None:
+        list_query = list_query.where(volume_filter)
+    result = await db.execute(list_query.order_by(Chapter.chapter_number))
     chapters = result.scalars().all()
     
     # 获取所有大纲信息（用于填充outline_title）
@@ -904,6 +930,9 @@ async def get_project_chapters(
         )
         outlines_map = {o.id: o for o in outlines_result.scalars().all()}
     
+    # 批量补充分卷元数据
+    await attach_volume_metadata(db, project_id, chapters)
+
     # 为所有章节添加大纲信息（统一处理）
     chapters_with_outline = []
     for chapter in chapters:
@@ -919,6 +948,10 @@ async def get_project_chapters(
             "outline_id": chapter.outline_id,
             "sub_index": chapter.sub_index,
             "expansion_plan": chapter.expansion_plan,
+            "volume_id": chapter.volume_id,
+            "volume_title": getattr(chapter, "volume_title", None),
+            "volume_number": getattr(chapter, "volume_number", None),
+            "volume_order": getattr(chapter, "volume_order", None),
             "created_at": chapter.created_at,
             "updated_at": chapter.updated_at,
         }
@@ -955,7 +988,8 @@ async def get_chapter(
     # 验证用户权限
     user_id = getattr(request.state, 'user_id', None)
     await verify_project_access(chapter.project_id, user_id, db)
-    
+    await attach_volume_metadata(db, chapter.project_id, [chapter])
+
     return chapter
 
 
@@ -1039,15 +1073,24 @@ async def update_chapter(
     
     # 验证用户权限
     user_id = getattr(request.state, 'user_id', None)
-    await verify_project_access(chapter.project_id, user_id, db)
+    project = await verify_project_access(chapter.project_id, user_id, db)
     
     # 记录旧字数
     old_word_count = chapter.word_count or 0
     
     # 更新字段
     update_data = chapter_update.model_dump(exclude_unset=True)
+    volume_changed = (
+        "volume_id" in update_data and update_data["volume_id"] != chapter.volume_id
+    )
+    if volume_changed:
+        await ensure_volume_in_project(db, chapter.project_id, update_data["volume_id"])
     for field, value in update_data.items():
         setattr(chapter, field, value)
+
+    # 分卷归属变更：one-to-one 模式下反向同步所属大纲
+    if volume_changed:
+        await sync_chapter_volume_to_outline(db, project, chapter, chapter.volume_id)
     
     # 如果内容更新了，重新计算字数（包括清空内容的情况）
     if "content" in update_data:
@@ -1115,7 +1158,11 @@ async def update_chapter(
         "created_at": chapter.created_at,
         "updated_at": chapter.updated_at,
         "outline_title": None,
-        "outline_order": None
+        "outline_order": None,
+        "volume_id": chapter.volume_id,
+        "volume_title": None,
+        "volume_number": None,
+        "volume_order": None
     }
     
     # 如果章节关联了大纲，查询大纲信息
@@ -1127,7 +1174,16 @@ async def update_chapter(
         if outline:
             chapter_dict["outline_title"] = outline.title
             chapter_dict["outline_order"] = outline.order_index
-    
+
+    if chapter.volume_id:
+        volume = (
+            await db.execute(select(Volume).where(Volume.id == chapter.volume_id))
+        ).scalar_one_or_none()
+        if volume:
+            chapter_dict["volume_title"] = volume.title
+            chapter_dict["volume_number"] = volume.volume_number
+            chapter_dict["volume_order"] = volume.order_index
+
     return chapter_dict
 
 

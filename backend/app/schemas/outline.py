@@ -19,6 +19,7 @@ class OutlineCreate(BaseModel):
     content: str = Field(..., description="章节内容概要")
     order_index: int = Field(..., description="章节序号", ge=1)
     structure: Optional[str] = Field(None, description="结构化大纲数据(JSON)")
+    volume_id: Optional[str] = Field(None, description="所属分卷ID（None=未分卷）")
 
 
 class OutlineUpdate(BaseModel):
@@ -26,6 +27,7 @@ class OutlineUpdate(BaseModel):
     title: Optional[str] = None
     content: Optional[str] = None
     structure: Optional[str] = Field(None, description="结构化大纲数据(JSON)")
+    volume_id: Optional[str] = Field(None, description="所属分卷ID（None=未分卷）")
     # order_index 不允许通过普通更新修改，只能通过 reorder_outlines 接口批量调整
 
 
@@ -37,6 +39,10 @@ class OutlineResponse(BaseModel):
     content: str
     structure: Optional[str] = None
     order_index: int
+    volume_id: Optional[str] = None
+    volume_title: Optional[str] = None
+    volume_number: Optional[int] = None
+    volume_order: Optional[int] = None
     has_chapters: Optional[bool] = None
     created_at: datetime
     updated_at: datetime

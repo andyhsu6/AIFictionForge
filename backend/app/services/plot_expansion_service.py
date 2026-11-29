@@ -402,17 +402,17 @@ class PlotExpansionService:
         """
         logger.info(f"根据规划创建 {len(chapter_plans)} 个章节记录")
         
+        # 1. 获取当前大纲信息（无论是否指定起始章节号都需要，用于继承 volume_id）
+        outline_result = await db.execute(
+            select(Outline).where(Outline.id == outline_id)
+        )
+        current_outline = outline_result.scalar_one_or_none()
+
+        if not current_outline:
+            raise ValueError(f"大纲 {outline_id} 不存在")
+
         # 如果没有指定起始章节号，根据大纲顺序自动计算
         if start_chapter_number is None:
-            # 1. 获取当前大纲信息
-            outline_result = await db.execute(
-                select(Outline).where(Outline.id == outline_id)
-            )
-            current_outline = outline_result.scalar_one_or_none()
-            
-            if not current_outline:
-                raise ValueError(f"大纲 {outline_id} 不存在")
-            
             # 2. 查询所有在当前大纲之前的大纲（按order_index排序）
             prev_outlines_result = await db.execute(
                 select(Outline)
@@ -456,7 +456,8 @@ class PlotExpansionService:
                 title=plan.get("title", f"第{start_chapter_number + idx}章"),
                 summary=plan.get("plot_summary", ""),
                 expansion_plan=expansion_plan_json,
-                status="draft"
+                status="draft",
+                volume_id=current_outline.volume_id,
             )
             db.add(chapter)
             chapters.append(chapter)

@@ -6,6 +6,7 @@ Part 1：迁移、模型与显式级联清理；
 `backend/app/database.py` 未启用 `PRAGMA foreign_keys=ON`，因此删除路径必须
 显式解绑/清理，本文件用 `PRAGMA foreign_key_check` 兜底校验无悬空外键。
 """
+import asyncio
 import os
 import uuid
 from pathlib import Path
@@ -643,3 +644,329 @@ async def test_volume_delete_unlinks_and_renumbers(db_session):
             project_id="project-a", volume_id=foreign.id, request=make_request(), db=db_session
         )
     assert not_found.value.code == "not_found.volume"
+
+
+# --------------------------------------------------------------------------- #
+# Part 3：大纲/章节 API 扩展、继承与导入导出
+# --------------------------------------------------------------------------- #
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: E402
+
+from app.api.chapters import (  # noqa: E402
+    create_chapter,
+    get_project_chapters,
+    materialize_chapters_from_outlines,
+    update_chapter,
+)
+from app.api.outlines import create_outline, get_outlines, update_outline  # noqa: E402
+from app.models.character import Character  # noqa: F401,E402  (保证模型注册)
+from app.schemas.chapter import ChapterCreate, ChapterUpdate  # noqa: E402
+from app.schemas.outline import OutlineCreate, OutlineUpdate  # noqa: E402
+from app.services.import_export_service import ImportExportService  # noqa: E402
+from app.services.plot_expansion_service import PlotExpansionService  # noqa: E402
+
+
+@pytest.mark.anyio
+async def test_list_outlines_and_chapters_filter_by_volume_and_unassigned(db_session):
+    await _seed_project(db_session)
+    volume = await _create_volume(db_session, "卷一")
+
+    db_session.add_all(
+        [
+            Outline(id="o1", project_id="project-a", title="O1", order_index=1,
+                    volume_id=volume.id),
+            Outline(id="o2", project_id="project-a", title="O2", order_index=2),
+            Chapter(id="c1", project_id="project-a", chapter_number=1, title="C1",
+                    outline_id="o1", volume_id=volume.id),
+            Chapter(id="c2", project_id="project-a", chapter_number=2, title="C2",
+                    outline_id="o2"),
+        ]
+    )
+    await db_session.commit()
+
+    assigned = await get_outlines(
+        project_id="project-a", request=make_request(), db=db_session,
+        volume_id=volume.id,
+    )
+    assert [item.id for item in assigned.items] == ["o1"]
+    assert assigned.total == 1
+    assert assigned.items[0].volume_title == "卷一"
+    assert assigned.items[0].volume_number == 1
+    assert assigned.items[0].volume_order == 1
+
+    unassigned = await get_outlines(
+        project_id="project-a", request=make_request(), db=db_session,
+        volume_id="unassigned",
+    )
+    assert [item.id for item in unassigned.items] == ["o2"]
+    assert unassigned.items[0].volume_title is None
+
+    everything = await get_outlines(
+        project_id="project-a", request=make_request(), db=db_session, volume_id=None
+    )
+    assert everything.total == 2
+
+    assigned_chapters = await get_project_chapters(
+        project_id="project-a", request=make_request(), db=db_session,
+        volume_id=volume.id,
+    )
+    assert [item.id for item in assigned_chapters.items] == ["c1"]
+    assert assigned_chapters.items[0].volume_title == "卷一"
+
+    unassigned_chapters = await get_project_chapters(
+        project_id="project-a", request=make_request(), db=db_session,
+        volume_id="unassigned",
+    )
+    assert [item.id for item in unassigned_chapters.items] == ["c2"]
+
+
+@pytest.mark.anyio
+async def test_create_expand_materialize_inherit_volume_id(db_session):
+    await _seed_project(db_session, outline_mode="one-to-one")
+    volume = await _create_volume(db_session, "卷一")
+
+    created = await create_outline(
+        outline=OutlineCreate(
+            project_id="project-a",
+            title="大纲一",
+            content="内容一",
+            order_index=1,
+            volume_id=volume.id,
+        ),
+        request=make_request(),
+        db=db_session,
+    )
+    assert created.volume_id == volume.id
+    assert created.volume_title == "卷一"
+
+    auto_chapter_volume = (
+        await db_session.execute(
+            select(Chapter.volume_id).where(Chapter.outline_id == created.id)
+        )
+    ).scalars().all()
+    assert auto_chapter_volume == [volume.id]
+
+    # create_chapter 未指定分卷时继承大纲
+    chapter = await create_chapter(
+        chapter=ChapterCreate(
+            project_id="project-a",
+            title="第 5 章",
+            chapter_number=5,
+            outline_id=created.id,
+        ),
+        request=make_request(),
+        db=db_session,
+    )
+    assert chapter.volume_id == volume.id
+
+    # 更新大纲分卷：one-to-one 联动章节
+    await update_outline(
+        outline_id=created.id,
+        outline_update=OutlineUpdate(volume_id=None),
+        request=make_request(),
+        db=db_session,
+    )
+    outline_volume = (
+        await db_session.execute(select(Outline.volume_id).where(Outline.id == created.id))
+    ).scalar_one()
+    assert outline_volume is None
+    chapter_volume = (
+        await db_session.execute(
+            select(Chapter.volume_id).where(Chapter.outline_id == created.id)
+        )
+    ).scalars().all()
+    assert chapter_volume and all(value is None for value in chapter_volume)
+
+    # 更新章节分卷：one-to-one 反向同步大纲
+    await update_chapter(
+        chapter_id=chapter.id,
+        chapter_update=ChapterUpdate(volume_id=volume.id),
+        request=make_request(),
+        db=db_session,
+    )
+    outline_volume = (
+        await db_session.execute(select(Outline.volume_id).where(Outline.id == created.id))
+    ).scalar_one()
+    assert outline_volume == volume.id
+
+    # materialize-outlines 继承大纲分卷
+    db_session.add(
+        Outline(id="o9", project_id="project-a", title="大纲九", order_index=9,
+                volume_id=volume.id)
+    )
+    await db_session.commit()
+    await materialize_chapters_from_outlines(
+        project_id="project-a", request=make_request(), db=db_session
+    )
+    materialized_volume = (
+        await db_session.execute(
+            select(Chapter.volume_id).where(Chapter.chapter_number == 9)
+        )
+    ).scalar_one()
+    assert materialized_volume == volume.id
+
+    # PlotExpansionService.create_chapters_from_plans 继承大纲分卷，且指定 start 时不报 UnboundLocalError
+    service = PlotExpansionService(ai_service=None)
+    plans = [
+        {
+            "sub_index": 1,
+            "title": "展开章一",
+            "plot_summary": "摘要",
+            "key_events": ["事件"],
+            "character_focus": ["角色"],
+            "emotional_tone": "紧张",
+            "narrative_goal": "推进",
+            "conflict_type": "冲突",
+            "estimated_words": 2000,
+        }
+    ]
+    expanded = await service.create_chapters_from_plans(
+        outline_id="o9",
+        chapter_plans=plans,
+        project_id="project-a",
+        db=db_session,
+        start_chapter_number=20,
+    )
+    assert [chapter.volume_id for chapter in expanded] == [volume.id]
+
+
+def _db_file() -> str:
+    return f"/tmp/test_volumes_export_{uuid.uuid4().hex}.db"
+
+
+async def _seed_export_project(db_path: str, include_style_profile: bool) -> dict:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        Session = async_sessionmaker(bind=engine, expire_on_commit=False)
+        async with Session() as db:
+            db.add_all(
+                [
+                    Project(id="proj-export", user_id=USER_ID, title="占位项目",
+                            outline_mode="one-to-many", current_words=0),
+                    Volume(id="vol-1", project_id="proj-export", volume_number=1,
+                           title="卷之一", summary="卷纲一", time_span="第一年",
+                           theme_or_arc="成长", boundary_constraints="约束",
+                           target_chapters=10, status="writing", order_index=1),
+                    Outline(id="ol-1", project_id="proj-export", title="大纲一",
+                            order_index=1, volume_id="vol-1"),
+                    Outline(id="ol-2", project_id="proj-export", title="大纲二",
+                            order_index=2),
+                    Chapter(id="ch-1", project_id="proj-export", chapter_number=1,
+                            title="章一", content="占位正文", word_count=4,
+                            outline_id="ol-1", volume_id="vol-1"),
+                    Chapter(id="ch-2", project_id="proj-export", chapter_number=2,
+                            title="章二", content="占位正文", word_count=4,
+                            outline_id="ol-2"),
+                ]
+            )
+            await db.commit()
+            exported = await ImportExportService.export_project(
+                "proj-export", db, include_style_profile=include_style_profile
+            )
+            return exported.model_dump()
+    finally:
+        await engine.dispose()
+
+
+async def _import_into(db_path: str, data: dict):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        Session = async_sessionmaker(bind=engine, expire_on_commit=False)
+        async with Session() as db:
+            result = await ImportExportService.import_project(data, db, "user-2")
+            if not result.success:
+                return result, {}
+            rows = (
+                await db.execute(
+                    select(Volume.title, Volume.order_index, Volume.status)
+                    .where(Volume.project_id == result.project_id)
+                )
+            ).all()
+            outline_volume = (
+                await db.execute(
+                    select(Outline.title, Outline.volume_id)
+                    .where(Outline.project_id == result.project_id)
+                )
+            ).all()
+            chapter_volume = (
+                await db.execute(
+                    select(Chapter.title, Chapter.volume_id)
+                    .where(Chapter.project_id == result.project_id)
+                )
+            ).all()
+            return result, {
+                "volumes": rows,
+                "outlines": dict(outline_volume),
+                "chapters": dict(chapter_volume),
+            }
+    finally:
+        await engine.dispose()
+
+
+def test_project_json_export_import_preserves_volumes_and_keeps_140_contract():
+    assert ImportExportService.CURRENT_VERSION == "1.4.0"
+
+    for include_style_profile in (False, True):
+        src_path = _db_file()
+        dst_path = _db_file()
+        try:
+            exported = asyncio.run(_seed_export_project(src_path, include_style_profile))
+            assert exported["version"] == ("1.4.0" if include_style_profile else "1.3.0")
+            assert len(exported["volumes"]) == 1
+            assert exported["volumes"][0]["title"] == "卷之一"
+
+            result, restored = asyncio.run(_import_into(dst_path, exported))
+            assert result.success, result.message
+
+            assert len(restored["volumes"]) == 1
+            title, order_index, status = restored["volumes"][0]
+            assert (title, order_index, status) == ("卷之一", 1, "writing")
+
+            volumes_by_title = {title: order_index for title, order_index, _ in restored["volumes"]}
+            assert volumes_by_title == {"卷之一": 1}
+
+            # 大纲归属：有分卷的保留，未分卷仍为 None
+            outline_titles = {title for title, _ in restored["outlines"].items()}
+            assert outline_titles == {"大纲一", "大纲二"}
+            volume_ids = set(restored["outlines"].values())
+            assert len([vid for vid in volume_ids if vid]) == 1
+
+            # 章节归属：显式分卷保留，未分卷章节不得被误继承
+            chapter_volumes = restored["chapters"]
+            assert len([vid for vid in chapter_volumes.values() if vid]) == 1
+        finally:
+            for path in (src_path, dst_path):
+                if os.path.exists(path):
+                    os.remove(path)
+
+
+def test_legacy_backup_without_volumes_key_imports_fine():
+    """旧备份包没有 volumes 键：导入正常，所有大纲/章节归入未分卷。"""
+    data = {
+        "version": "1.3.0",
+        "export_time": "2026-01-01T00:00:00",
+        "project": {"title": "旧备份项目", "outline_mode": "one-to-many"},
+        "outlines": [{"title": "旧大纲", "order_index": 1}],
+        "chapters": [
+            {
+                "title": "旧章",
+                "chapter_number": 1,
+                "content": "占位",
+                "word_count": 2,
+                "outline_title": "旧大纲",
+            }
+        ],
+    }
+    dst_path = _db_file()
+    try:
+        result, restored = asyncio.run(_import_into(dst_path, data))
+        assert result.success, result.message
+        assert restored["volumes"] == []
+        assert set(restored["outlines"].values()) == {None}
+        assert set(restored["chapters"].values()) == {None}
+    finally:
+        if os.path.exists(dst_path):
+            os.remove(dst_path)
