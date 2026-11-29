@@ -15,6 +15,13 @@ class Outline(Base):
     content = Column(Text, comment="大纲内容")
     structure = Column(Text, comment="结构化大纲数据(JSON)")
     order_index = Column(Integer, comment="排序序号")
+    volume_id = Column(
+        String(36),
+        ForeignKey("volumes.id", ondelete="SET NULL", name="fk_outlines_volume_id"),
+        nullable=True,
+        index=True,
+        comment="所属分卷ID（NULL=未分卷）",
+    )
     created_at = Column(DateTime, server_default=func.now(), comment="创建时间")
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), comment="更新时间")
     

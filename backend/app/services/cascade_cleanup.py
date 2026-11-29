@@ -16,7 +16,9 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.analysis_task import AnalysisTask
+from app.models.chapter import Chapter
 from app.models.generation_history import GenerationHistory
+from app.models.outline import Outline
 from app.models.memory import PlotAnalysis, StoryMemory
 from app.models.project_default_style import ProjectDefaultStyle
 from app.models.regeneration_task import RegenerationTask
@@ -27,6 +29,7 @@ from app.models.relationship import (
     RelationshipType,
     RelationshipTypeLink,
 )
+from app.models.volume import Volume
 from app.models.writing_style import WritingStyle
 from app.services.style_profile import profile_preset_id
 
@@ -209,11 +212,38 @@ async def delete_chapter_children(
     return counts
 
 
+async def unlink_volume_children(
+    db: AsyncSession, volume_ids: Optional[Iterable[str]]
+) -> dict[str, int]:
+    """删除分卷前把关联大纲/章节解绑为「未分卷」（SQLite 不生效 SET NULL）。
+
+    只把 `volume_id` 置 `NULL`，绝不删除大纲或章节正文。
+    返回键名与分卷删除接口保持一致。
+    """
+    ids = _dedupe_ids(volume_ids)
+    counts = {"unlinked_outlines": 0, "unlinked_chapters": 0}
+    if not ids:
+        return counts
+
+    counts["unlinked_outlines"] = (
+        await db.execute(
+            update(Outline).where(Outline.volume_id.in_(ids)).values(volume_id=None)
+        )
+    ).rowcount or 0
+    counts["unlinked_chapters"] = (
+        await db.execute(
+            update(Chapter).where(Chapter.volume_id.in_(ids)).values(volume_id=None)
+        )
+    ).rowcount or 0
+    return counts
+
+
 async def delete_project_children(
     db: AsyncSession, project_id: str, *, include_default_styles: bool = True
 ) -> dict[str, int]:
     """清理项目维度的子行（项目删除与覆盖导入共用）。
 
+    - 删除项目下所有分卷（`outlines.volume_id` / `chapters.volume_id` 随父行一并删除）；
     - 删除 plot_analysis / story_memories / analysis_tasks / regeneration_tasks
       （按 project_id）；
     - `include_default_styles=True`（默认，项目删除）时一并删除
@@ -226,6 +256,7 @@ async def delete_project_children(
     counts = {
         "project_default_styles": 0,
         "style_profiles": 0,
+        "volumes": 0,
         "plot_analysis": 0,
         "story_memories": 0,
         "analysis_tasks": 0,
@@ -252,6 +283,9 @@ async def delete_project_children(
                 )
             )
         ).rowcount or 0
+    counts["volumes"] = (
+        await db.execute(delete(Volume).where(Volume.project_id == project_id))
+    ).rowcount or 0
     counts["plot_analysis"] = (
         await db.execute(
             delete(PlotAnalysis).where(PlotAnalysis.project_id == project_id)
