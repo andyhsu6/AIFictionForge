@@ -97,7 +97,8 @@ def test_continuation_block_carries_tail_and_remaining_budget():
     assert "至少再写" in block
     # 只带末尾 1200 字，避免把整章再灌一遍
     assert block.count("甲") == 1200
-    assert "500" in block  # 软兜底下限 2500，已写 2000
+    # 补写阈值 = target × 0.80（3000 → 2400），已写 2000 → 还差 400
+    assert "400" in block
 
     # 6000 目标且触发异常短章补写时，仍只按软兜底 2500 提示剩余字数，不逼写 3580 字
     block_6k = build_continuation_block("甲" * 2000, 6000, "zh")
@@ -133,7 +134,9 @@ def test_every_full_chapter_path_checkpoints_and_continues():
     用源码守卫钉住接线：漏一处就等于该路径回到"中断即零产出 / 短章照收"。
     """
     source = _CHAPTERS_PY.read_text(encoding="utf-8")
-    assert source.count("ChapterCheckpointer(") == 3, "断点写入器必须覆盖 SSE/后台/批量"
+    assert source.count("ChapterCheckpointer(") == 4, (
+        "断点写入器必须覆盖 SSE/后台/批量三条生成路径，外加落库失败时的正文保底"
+    )
     assert source.count("build_resume_plan(") == 3, (
         "续写判定必须三条路径各一次（提示词块与初值同源，不能各判一次）"
     )
@@ -522,6 +525,7 @@ async def test_batch_generate_checkpoint_and_cancel_check_do_not_self_lock(tmp_p
                     previous_chapter_summary="",
                     recent_chapters_context="",
                     full_book_context="",
+                    volume_context="",
                     world_context="",
                     context_stats={},
                 )

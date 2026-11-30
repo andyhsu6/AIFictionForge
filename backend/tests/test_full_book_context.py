@@ -84,8 +84,9 @@ def test_full_book_context_middle_chapters_become_summary_chain():
     assert "甲" * 200 in text and "戊" * 200 in text
     # 中间章节以摘要链呈现（不再丢信息）
     assert "【中间章节摘要链】" in text
-    assert "第二章情节点" in text  # summary 为空时回退 legacy plot_summary
-    assert "关键事件：事件B1；事件B2" in text
+    # 第2章 summary 为空但有正文 → 用正文派生摘要（优先章尾），不再拿写前规划冒充已写内容
+    assert "乙" * 100 in text and "…" in text
+    assert "关键事件：事件B1；事件B2" in text  # 规划关键事件仍作为补充保留
     assert "第三章摘要" in text and "第四章摘要" in text
     assert "乙" * 2000 not in text  # 中间章全文不注入
     assert len(text) <= 1000 * 1.2

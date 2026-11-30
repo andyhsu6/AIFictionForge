@@ -29,7 +29,7 @@ from app.services.chapter_generation_guard import (
     ChapterCheckpointer,
     build_continuation_block,
     build_resume_plan,
-    length_floor_for,
+    length_guidance_range,
     needs_top_up,
     restore_before_top_up,
     top_up_max_tokens,
@@ -37,6 +37,7 @@ from app.services.chapter_generation_guard import (
 from app.services.chapter_context_service import (
     OneToManyContextBuilder,
     OneToOneContextBuilder,
+    is_summary_from_content,
     relationship_display_name,
 )
 from app.models.chapter import Chapter
@@ -209,6 +210,50 @@ def _append_world_context(prompt: str, world_context: Optional[str]) -> str:
         + world_context
         + "\n</world_rules>"
     )
+
+
+CONTINUITY_ANCHOR_CHARS = 600
+
+
+def _append_continuity_anchor(
+    prompt: str,
+    previous_content: Optional[str],
+    *,
+    chapter_number: int,
+    language: Optional[str] = "zh",
+) -> str:
+    """在近因位置追加「上一章结尾」硬衔接锚点（首章或无上文时不注入）。
+
+    位置契约：位于 `_append_world_context` 之后、`_append_style_tail` 之前，
+    保证 prompt 的单调顺序仍是 full_book → volume → world → 衔接锚点 → 风格/篇幅。
+    模板中部的 `<previous_chapter>` 会被后面的十万字上下文稀释，这里用最末尾的
+    上一章结尾原文 + 三条硬规则把「第一段该接哪里」钉死。
+    """
+    text = (previous_content or "").strip()
+    if chapter_number <= 1 or not text:
+        return prompt
+    tail = text[-CONTINUITY_ANCHOR_CHARS:] if len(text) > CONTINUITY_ANCHOR_CHARS else text
+    if (language or "").lower().startswith("en"):
+        body = (
+            "【Hard continuity anchor: the ending of the previous chapter】\n"
+            f"--- previous ending ---\n{tail}\n--- end ---\n"
+            "Rules:\n"
+            "1. The first paragraph must continue directly from the time, place, character states "
+            "and actions above; do not jump back to an earlier moment.\n"
+            "2. No time rollback, no scene rewind, and no replay of events that already happened "
+            "in the previous chapter (finished ceremonies, concluded conversations, places left).\n"
+            "3. Do not borrow plot from the next chapter's outline; close this chapter inside its own plan."
+        )
+    else:
+        body = (
+            "【硬衔接锚点：上一章结尾原文】\n"
+            f"--- 上一章结尾 ---\n{tail}\n--- 结束 ---\n"
+            "写作硬规则：\n"
+            "1. 本章第一段必须紧接上述结尾的时间、地点、人物状态与动作继续推进，不得跳回更早的时点。\n"
+            "2. 禁止时间倒流、场景倒带，禁止重演上一章已经发生的事件（已完成的仪式、已结束的对话、已离开的地点）。\n"
+            "3. 禁止提前抢写下一章大纲中的情节；本章只在自己的规划范围内自然收束。"
+        )
+    return prompt + "\n\n<continuity_anchor priority=\"P0\">\n" + body + "\n</continuity_anchor>"
 
 
 def _build_style_anchor_override(
@@ -407,7 +452,11 @@ def _spawn_batch_generation(
 
 
 def _build_lightweight_chapter_summary(content: str, max_length: int = 300) -> str:
-    """生成可立即用于下一章衔接的轻量摘要兜底。"""
+    """生成可立即用于下一章衔接的轻量摘要兜底。
+
+    只用于「本次生成的预览/返回值」，**不得写回 `Chapter.summary`**：
+    该列的唯一语义是章节规划概要（见 `chapter_context_service.is_summary_from_content`）。
+    """
     if not content:
         return ""
     normalized = " ".join(content.split())
@@ -551,19 +600,29 @@ def _extract_anchor_block(text: str) -> str:
 
 
 def _length_floor_note(target_chars: Optional[int], language: str) -> str:
-    """生成「篇幅参考」软提倡尾注（3000–6000 字推荐，不做硬限）；无目标字数时返回空串。"""
-    floor = length_floor_for(target_chars)
-    if floor <= 0:
+    """生成「篇幅引导」近因尾注（target ± 15%，不做硬限）；无目标字数时返回空串。
+
+    这段文本贴在 User Prompt 最末尾（最强近因位置），必须与
+    ``chapter_generation_guard.length_guidance_range`` 同源：模板里即使残留旧口径，
+    模型最后读到的仍是这里的区间。
+    """
+    guidance = length_guidance_range(target_chars)
+    if not guidance:
         return ""
+    low, high = guidance
+    target = int(target_chars)
     if (language or "").lower().startswith("en"):
         return (
-            "\n\n【Length guidance】A chapter length around 3000–6000 characters is encouraged "
-            "(soft guidance, not a hard limit). Let the scene and plot pace decide when to close; "
-            "never pad with summary/filler or cut off prematurely."
+            f"\n\n【Length guidance】Target about {target} characters for this chapter "
+            f"(acceptable range {low}–{high}). Close the chapter naturally once it is met: "
+            "do not pad with filler, do not cut off a scene mid-way, and do not write this "
+            "chapter's ending into the next chapter's plot. Start writing now."
         )
     return (
-        "\n\n【篇幅参考】建议本章正文在 3000–6000 字左右（仅作提倡，不做硬性限制）。"
-        "请以情节自然推进与完整收束为准，不要为凑字数注水，也不必因担心偏长而草草收尾。"
+        f"\n\n【篇幅引导】本章目标约 {target} 字，可接受区间约 {low}–{high} 字"
+        f"（明显低于 {low} 视为偏短，高于 {high} 视为偏长）。"
+        "达标即可自然收束：不要为凑字数注水，也不要在情节未完成时草草收尾，"
+        "更不要抢写下一章大纲中的情节。现在开始创作本章正文。"
     )
 
 
@@ -1107,6 +1166,8 @@ async def update_chapter(
     
     # 记录旧字数
     old_word_count = chapter.word_count or 0
+    # 清空正文时要据此判断 summary 是否是被清掉旧稿的前缀副本
+    old_content = chapter.content
     
     # 更新字段
     update_data = chapter_update.model_dump(exclude_unset=True)
@@ -1138,6 +1199,16 @@ async def update_chapter(
         # 如果内容被清空，清理相关数据
             if not chapter.content or chapter.content.strip() == "":
                 chapter.status = "draft"
+
+                # 自愈历史旧稿摘要污染：summary 若就是被清掉正文的前缀副本，
+                # 置空让 resolve_plan 回退到 outline 规划（用户本次显式改摘要则保留）
+                if "summary" not in update_data and is_summary_from_content(
+                    chapter.summary, old_content
+                ):
+                    chapter.summary = None
+                    logger.info(
+                        f"🧽 章节 {chapter_id[:8]} 的 summary 是旧稿正文前缀，已置空回退大纲规划"
+                    )
                 
                 # 清理章节子行（分析任务/分析结果/故事记忆/再生成任务），并断开生成历史的章节外键
                 cleanup_counts = await delete_chapter_children(db, [chapter_id])
@@ -2677,6 +2748,12 @@ async def generate_chapter_content_stream(
                 prompt = _append_full_book_context(prompt, chapter_context.full_book_context)
                 prompt = _append_volume_context(prompt, chapter_context.volume_context)
                 prompt = _append_world_context(prompt, chapter_context.world_context)
+                prompt = _append_continuity_anchor(
+                    prompt,
+                    chapter_context.continuation_point,
+                    chapter_number=current_chapter.chapter_number,
+                    language=generation_language,
+                )
                 
                 # === 准备阶段 ===
                 yield await tracker.preparing("准备AI提示词...")
@@ -2887,7 +2964,6 @@ async def generate_chapter_content_stream(
                 new_word_count = len(full_content)
                 current_chapter.word_count = new_word_count
                 current_chapter.status = "completed"
-                current_chapter.summary = _build_lightweight_chapter_summary(full_content)
                 
                 # 更新项目字数
                 project.current_words = project.current_words - old_word_count + new_word_count
@@ -3616,6 +3692,12 @@ async def _run_chapter_generation_bg(
     prompt = _append_full_book_context(prompt, chapter_context.full_book_context)
     prompt = _append_volume_context(prompt, chapter_context.volume_context)
     prompt = _append_world_context(prompt, chapter_context.world_context)
+    prompt = _append_continuity_anchor(
+        prompt,
+        chapter_context.continuation_point,
+        chapter_number=current_chapter.chapter_number,
+        language=generation_language,
+    )
 
     # === 准备阶段 ===
     await tracker.preparing("准备AI提示词...")
@@ -3806,7 +3888,6 @@ async def _run_chapter_generation_bg(
         new_word_count = len(full_content)
         current_chapter.word_count = new_word_count
         current_chapter.status = "completed"
-        current_chapter.summary = _build_lightweight_chapter_summary(full_content)
 
         # 更新项目字数
         project_result = await db.execute(
@@ -5340,7 +5421,6 @@ async def _write_batch_chapter_once(
     chapter.content = content
     chapter.word_count = new_word_count
     chapter.status = "completed"
-    chapter.summary = _build_lightweight_chapter_summary(content)
     project.current_words = (project.current_words or 0) - old_word_count + new_word_count
     db_session.add(
         GenerationHistory(
@@ -5646,6 +5726,12 @@ async def generate_single_chapter_for_batch(
     prompt = _append_full_book_context(prompt, chapter_context.full_book_context)
     prompt = _append_volume_context(prompt, chapter_context.volume_context)
     prompt = _append_world_context(prompt, chapter_context.world_context)
+    prompt = _append_continuity_anchor(
+        prompt,
+        chapter_context.continuation_point,
+        chapter_number=chapter.chapter_number,
+        language=generation_language,
+    )
     
     # 🎨 将写作风格 / Skill 注入到系统提示词（批量生成，文笔画像优先于 Skill）
     system_prompt_with_style = _build_generation_system_prompt(
