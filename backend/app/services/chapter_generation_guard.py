@@ -71,6 +71,8 @@ def length_guidance_range(target_chars: Optional[int]) -> Optional[tuple[int, in
     提示词模板、近因尾注与断流续写上限共用这一个来源，避免各处再写字面量。
     按百位向上取整便于阅读（3000 → 2600–3500、2000 → 1700–2300）；
     小于 1000 的目标按精确值保护，不向上取整到百位。
+    下限还会被 ``length_floor_for`` 抬起：引导区间不许低于补写硬底线，
+    否则模型按要求写到下限反而会被 ``needs_top_up`` 强行补写（target≈500 时真实存在）。
     """
     try:
         target = int(target_chars or 0)
@@ -81,9 +83,11 @@ def length_guidance_range(target_chars: Optional[int]) -> Optional[tuple[int, in
     low = target * (1 - LENGTH_GUIDANCE_RATIO)
     high = target * (1 + LENGTH_GUIDANCE_RATIO)
     if target < 1000:
-        return (max(100, int(low)), int(high))
+        low = max(100, int(low), length_floor_for(target))
+        return (low, max(low + 1, int(high)))
     low = int(math.ceil(low / 100.0) * 100)
     high = int(math.ceil(high / 100.0) * 100)
+    low = max(low, length_floor_for(target))
     return (max(100, low), max(low + 100, high))
 
 
@@ -180,11 +184,16 @@ def build_continuation_block(
             if resumed and guidance
             else ""
         )
+        closing = (
+            f"Write at least {remaining} more characters to finish the chapter."
+            if remaining > 0
+            else "The draft already reaches the target length; close the chapter now."
+        )
         return (
             f"\n\n{header}"
             "Continue from the last character; do not restate, rewrite or summarise what is above.\n"
             f"--- existing text ---\n{tail}\n--- end ---\n"
-            f"Write at least {remaining} more characters to finish the chapter."
+            f"{closing}"
             + (f"\n{ceiling_note}" if ceiling_note else "")
         )
     header = (
@@ -197,11 +206,16 @@ def build_continuation_block(
         if resumed and guidance
         else ""
     )
+    closing = (
+        f"至少再写 {remaining} 字把本章写完。"
+        if remaining > 0
+        else "草稿已达到目标篇幅，请直接收束本章，不要新增支线。"
+    )
     return (
         f"\n\n{header}\n"
         "请从最后一个字之后接着写，禁止复述、改写或总结前文，也不要重开场景。\n"
         f"--- 已有正文 ---\n{tail}\n--- 已有正文结束 ---\n"
-        f"至少再写 {remaining} 字把本章写完。"
+        f"{closing}"
         + (f"\n{ceiling_note}" if ceiling_note else "")
     )
 

@@ -7,6 +7,7 @@ from app.logger import get_logger
 from app.services.onnx_embedding import OnnxEmbeddingModel
 import os
 import hashlib
+import math
 
 logger = get_logger(__name__)
 
@@ -34,7 +35,7 @@ def _distance_to_similarity(distance: Any, space: str) -> float:
         value = float(distance)
     except (TypeError, ValueError):
         return 0.0
-    if value < 0:
+    if math.isnan(value) or value < 0:
         value = 0.0
     if space in ("cosine", "ip"):
         return max(0.0, min(1.0, 1.0 - value))

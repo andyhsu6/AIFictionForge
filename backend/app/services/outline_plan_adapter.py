@@ -246,9 +246,35 @@ def to_storage_plan(
     return stored
 
 
+#: 旧稿摘要污染的最小长度：`Chapter.summary` 的合法规划概要通常远短于百字，
+#: 只有「正文前 300 字逐字副本」这种形态才值得怀疑。
+DRAFT_SUMMARY_MIN_CHARS = 100
+
+
+def is_summary_from_draft_content(summary: Optional[str], content: Optional[str]) -> bool:
+    """`summary` 是否是正文开头的逐字前缀副本（历史生成落库留下的旧稿污染）。
+
+    旧版三条生成路径会用正文前 300 字覆写 `Chapter.summary`；这份副本描述的是
+    「正文怎么开头」，不是「本章规划是什么」，一旦进入 `plot_summary` 就会以
+    `<outline priority="P0">【章节概要】` 的身份劫持本章大纲。
+    """
+    normalized_summary = " ".join((summary or "").split())
+    normalized_content = " ".join((content or "").split())
+    if len(normalized_summary) < DRAFT_SUMMARY_MIN_CHARS or not normalized_content:
+        return False
+    return normalized_content.startswith(normalized_summary)
+
+
 def resolve_plan(chapter: Any, outline: Any = None, target_word_count: int = 0) -> dict:
-    """唯一读取入口：有 expansion_plan 用 plan，否则用 outline.structure。"""
+    """唯一读取入口：有 expansion_plan 用 plan，否则用 outline.structure。
+
+    入口处统一过滤旧稿摘要污染：只要 `Chapter.summary` 与当前正文开头逐字一致，
+    就视为「没有规划概要」，让 `expansion_plan` / `outline` 的规划重新生效。
+    存量库不必先清洗——重生成已写章节时不会再被旧稿劫持（issue #334）。
+    """
     summary = _text(getattr(chapter, "summary", None))
+    if is_summary_from_draft_content(summary, getattr(chapter, "content", None)):
+        summary = ""
     plan = _parse_plan(getattr(chapter, "expansion_plan", None))
     if plan is not None:
         return from_expansion_plan(plan, summary=summary)

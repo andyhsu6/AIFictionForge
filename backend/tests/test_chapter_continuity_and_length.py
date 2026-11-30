@@ -69,14 +69,30 @@ def test_pollution_detection_requires_a_long_verbatim_prefix():
 
 
 def test_generation_paths_must_not_overwrite_chapter_summary():
-    """`Chapter.summary` 只能是规划概要；生成落库绝不能再写它。"""
+    """`Chapter.summary` 只能是规划概要；赋值点必须白名单化。"""
+    import re
     from pathlib import Path
 
     source = (
         Path(__file__).resolve().parents[1] / "app" / "api" / "chapters.py"
     ).read_text(encoding="utf-8")
-    assert "chapter.summary = _build_lightweight_chapter_summary" not in source
-    assert "current_chapter.summary = _build_lightweight_chapter_summary" not in source
+    assigned = set(
+        re.findall(r"^\s*(?:current_)?chapter\.summary\s*=\s*(.+?)\s*$", source, re.MULTILINE)
+    )
+    assert assigned == {"None", "summary_value"}, (
+        f"只允许两处赋值：清空正文时自愈置空、规划编辑端点写入用户概要；实际={assigned}"
+    )
+
+
+def test_continuity_anchor_is_wired_into_all_three_generation_paths():
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[1] / "app" / "api" / "chapters.py"
+    ).read_text(encoding="utf-8")
+    assert source.count("= _append_continuity_anchor(") == 3, (
+        "SSE/后台/批量三条生成路径都必须注入近因衔接锚点"
+    )
 
 
 # ===== 全书注入边界与去重（真实 AsyncSession） =====
@@ -440,3 +456,148 @@ def test_continuity_anchor_has_english_variant():
     prompt = _append_continuity_anchor("BODY", "previous ending", chapter_number=2, language="en")
     assert "<continuity_anchor" in prompt
     assert "No time rollback" in prompt
+
+
+# ===== resolve_plan：存量污染 summary 不得进入本章大纲 =====
+
+
+def test_resolve_plan_discards_draft_prefix_summary():
+    """旧版落库留下的「正文前 300 字」不能以【章节概要】身份劫持本章大纲。"""
+    from app.services.outline_plan_adapter import resolve_plan, render_plan_text
+
+    content = "旧稿开头" + "铺陈" * 200
+    chapter = SimpleNamespace(
+        summary=content[:300],
+        content=content,
+        expansion_plan=None,
+    )
+    outline = SimpleNamespace(
+        content="第3章规划：主角离开客栈向南。",
+        structure='{"summary": "结构概要：主角离开客栈向南。", "key_points": ["离店"]}',
+    )
+    plan = resolve_plan(chapter, outline, target_word_count=3000)
+
+    assert "旧稿开头" not in (plan.get("plot_summary") or "")
+    # summary 被判污染后回退到 outline 规划文本（outline.content 优先于 structure.summary）
+    assert plan.get("plot_summary") == "第3章规划：主角离开客栈向南。"
+    assert "旧稿开头" not in render_plan_text(plan)
+
+
+def test_resolve_plan_keeps_clean_plan_summary():
+    from app.services.outline_plan_adapter import resolve_plan
+
+    chapter = SimpleNamespace(
+        summary="本章规划：主角与师父对峙。",
+        content="正文开头与规划无关。" * 30,
+        expansion_plan=None,
+    )
+    plan = resolve_plan(chapter, None, target_word_count=3000)
+    assert plan["plot_summary"] == "本章规划：主角与师父对峙。"
+
+
+def test_resolve_plan_prefers_expansion_plan_after_dropping_polluted_summary():
+    import json
+
+    from app.services.outline_plan_adapter import resolve_plan
+
+    content = "旧稿正文" * 100
+    chapter = SimpleNamespace(
+        summary=content[:300],
+        content=content,
+        expansion_plan=json.dumps({"plot_summary": "plan 里的旧摘要", "key_events": ["事件A"]}),
+    )
+    plan = resolve_plan(chapter, None, target_word_count=3000)
+    # summary 被判定为污染后，expansion_plan 的旧摘要成为兜底（不再是正文前缀）
+    assert plan["plot_summary"] == "plan 里的旧摘要"
+    assert plan["key_events"] == ["事件A"]
+
+
+# ===== 1-N 构建器：同样的边界与去重 =====
+
+
+@pytest.mark.anyio
+async def test_one_to_many_builder_excludes_current_draft_and_previous_chapter(tmp_path):
+    from app.services.chapter_context_service import OneToManyContextBuilder
+
+    engine = _sqlite_engine(tmp_path / "continuity_1n.db")
+    await _prepare_sqlite(engine)
+    Session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        async with Session() as seed:
+            seed.add(
+                Project(
+                    id="p1",
+                    user_id="u1",
+                    title="项目",
+                    description="d",
+                    outline_mode="one-to-many",
+                )
+            )
+            seed.add_all([_outline("p1", n, f"第{n}章概要") for n in (1, 2, 3)])
+            seed.add_all(
+                [
+                    Chapter(
+                        id="c1",
+                        project_id="p1",
+                        outline_id="o-1",
+                        chapter_number=1,
+                        title="第1章",
+                        content="第一章已写成稿。",
+                        status="completed",
+                    ),
+                    Chapter(
+                        id="c2",
+                        project_id="p1",
+                        outline_id="o-2",
+                        chapter_number=2,
+                        title="第2章",
+                        content="第二章已写成稿，结尾停在渡口。",
+                        status="completed",
+                    ),
+                    Chapter(
+                        id="c3",
+                        project_id="p1",
+                        outline_id="o-3",
+                        chapter_number=3,
+                        title="第3章",
+                        content="第三章断点草稿不该进全书块。",
+                        status="writing",
+                    ),
+                ]
+            )
+            await seed.commit()
+
+        async with Session() as db:
+            chapter = await db.get(Chapter, "c3")
+            project = await db.get(Project, "p1")
+            outline = await db.get(Outline, "o-3")
+            builder = OneToManyContextBuilder(
+                memory_service=None,
+                foreshadow_service=None,
+                full_book_budget_chars=100_000,
+            )
+            context = await builder.build(chapter, project, outline, "u1", db)
+
+        assert context.continuation_point == "第二章已写成稿，结尾停在渡口。"
+        assert "第三章断点草稿" not in (context.full_book_context or "")
+        assert "第二章已写成稿" not in (context.full_book_context or "")
+        assert "第一章已写成稿" in (context.full_book_context or "")
+    finally:
+        await engine.dispose()
+
+
+def test_small_target_guidance_never_sits_below_the_top_up_floor():
+    """target=500（API 允许的最小值）时，引导下限必须被补写硬底线抬起。"""
+    low, high = length_guidance_range(500)
+    assert low >= length_floor_for(500) == 500
+    assert low < high
+    assert needs_top_up(low, 500, "stop") is False
+
+
+def test_resume_block_asks_to_close_when_draft_already_reaches_target():
+    block = build_continuation_block("字" * 3000, 3000, "zh", reason="resume")
+    assert "直接收束" in block
+    assert "至少再写 0 字" not in block
+
+    en = build_continuation_block("word " * 600, 3000, "en", reason="resume")
+    assert "close the chapter now" in en.lower()

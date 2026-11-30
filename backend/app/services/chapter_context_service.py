@@ -17,6 +17,7 @@ from app.models.relationship import CharacterRelationship, Organization, Organiz
 from app.services.relationship_service import relationship_display_name
 from app.services.outline_plan_adapter import (
     from_expansion_plan,
+    is_summary_from_draft_content as is_summary_from_content,
     render_plan_text,
     resolve_plan,
 )
@@ -456,8 +457,6 @@ def _build_one_chapter_render(chapter: Any) -> str:
 
 # 摘要派生长度：与历史 300 字口径一致，便于替换旧行为
 SUMMARY_DERIVE_CHARS = 300
-# 旧稿摘要污染的最小长度：规划概要通常很短，只有百字以上逐字前缀才值得怀疑
-SUMMARY_POLLUTION_MIN_CHARS = 100
 
 
 def derive_chapter_text_summary(
@@ -477,15 +476,6 @@ def derive_chapter_text_summary(
     head_len = max(0, max_length // 3)
     tail_len = max(0, max_length - head_len - 1)
     return f"{text[:head_len]}…{text[-tail_len:]}"
-
-
-def is_summary_from_content(summary: Optional[str], content: Optional[str]) -> bool:
-    """`summary` 是否是正文开头的逐字前缀副本（历史生成落库留下的旧稿污染）。"""
-    normalized_summary = " ".join((summary or "").split())
-    normalized_content = " ".join((content or "").split())
-    if len(normalized_summary) < SUMMARY_POLLUTION_MIN_CHARS or not normalized_content:
-        return False
-    return normalized_content.startswith(normalized_summary)
 
 
 def _render_summary_entry(c: Any, *, derive_from_content: bool = True) -> str:
@@ -508,10 +498,8 @@ def _render_summary_entry(c: Any, *, derive_from_content: bool = True) -> str:
         description = summary[:180]
     elif derive_from_content:
         description = derive_chapter_text_summary(content, max_length=180)
-    elif polluted:
-        # 摘要已被判定为旧稿污染，resolve_plan 的 plot_summary 同源不可信
-        description = ""
     else:
+        # resolve_plan 已在入口过滤旧稿前缀，这里的规划摘要可以安全使用
         description = (plan.get("plot_summary") or "")[:180]
 
     line = f"第{c.chapter_number}章《{title}》"
@@ -1611,8 +1599,11 @@ class OneToOneContextBuilder:
         )
         full_book_chapters = [
             c for c in full_book_result.scalars().all()
-            # 上一章全文已作为 <previous_chapter> 注入，不再在全书块里重复一遍
-            if prev_chapter is None or c.id != prev_chapter.id
+            # 只有「真的会作为衔接锚点注入」的上一章才从全书块剔除：
+            # 无正文的上一章仍以标题/规划摘要留在全书块里（与 1-N 一致）
+            if prev_chapter is None
+            or not prev_chapter.content
+            or c.id != prev_chapter.id
         ]
         volume_summaries = (
             await build_volume_summaries_map(db, project.id)
