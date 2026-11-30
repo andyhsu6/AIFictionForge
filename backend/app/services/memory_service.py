@@ -7,8 +7,43 @@ from app.logger import get_logger
 from app.services.onnx_embedding import OnnxEmbeddingModel
 import os
 import hashlib
+import math
 
 logger = get_logger(__name__)
+
+
+def _collection_space(collection: Any) -> str:
+    """读取 collection 实际的向量距离空间（存量库未声明时按 L2 处理）。"""
+    space = (getattr(collection, "metadata", None) or {}).get("hnsw:space")
+    if not space:
+        try:
+            configuration = collection.configuration or {}
+            space = (configuration.get("hnsw") or {}).get("space")
+        except Exception:  # pragma: no cover - chromadb 版本差异时退化为 L2
+            space = None
+    return (space or "l2").strip().lower()
+
+
+def _distance_to_similarity(distance: Any, space: str) -> float:
+    """把 ChromaDB 距离换算成 [0, 1] 的相似度。
+
+    - ``cosine`` / ``ip``：距离即 ``1 - similarity``，直接取反；
+    - ``l2``（存量库默认）：平方距离范围 ``[0, +∞)``，用单调有界的
+      ``1 / (1 + d)`` 映射，避免 ``1 - d`` 产生负相似度导致阈值永久失效。
+    """
+    try:
+        value = float(distance)
+    except (TypeError, ValueError):
+        return 0.0
+    if math.isnan(value):
+        # 异常距离不得伪装成最高相似度（否则会绕过 0.60 阈值进入提示词）
+        return 0.0
+    if value < 0:
+        value = 0.0
+    if space in ("cosine", "ip"):
+        return max(0.0, min(1.0, 1.0 - value))
+    return max(0.0, min(1.0, 1.0 / (1.0 + value)))
+
 
 class MemoryService:
     """向量记忆管理服务 - 实现语义检索和长期记忆"""
@@ -80,7 +115,10 @@ class MemoryService:
                 metadata={
                     "user_id": user_id,
                     "project_id": project_id,
-                    "created_at": datetime.now().isoformat()
+                    "created_at": datetime.now().isoformat(),
+                    # 新建集合统一用 cosine 距离，使 1-distance 直接落在 [0,1]；
+                    # 存量集合的 metadata 不会被改写，读取侧按实际空间换算（见 _collection_space）。
+                    "hnsw:space": "cosine",
                 }
             )
         except Exception as e:
@@ -275,15 +313,17 @@ class MemoryService:
             )
             
             # 格式化结果
+            space = _collection_space(collection)
             memories = []
             if results['ids'] and results['ids'][0]:
                 for i in range(len(results['ids'][0])):
+                    distance = results['distances'][0][i] if 'distances' in results else 0.0
                     memories.append({
                         "id": results['ids'][0][i],
                         "content": results['documents'][0][i],
                         "metadata": results['metadatas'][0][i],
-                        "similarity": 1 - results['distances'][0][i] if 'distances' in results else 1.0,
-                        "distance": results['distances'][0][i] if 'distances' in results else 0.0
+                        "similarity": _distance_to_similarity(distance, space),
+                        "distance": distance
                     })
             
             logger.info(f"🔍 语义搜索完成: 查询='{query[:30]}...', 找到{len(memories)}条记忆")

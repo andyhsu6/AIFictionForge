@@ -198,16 +198,19 @@ def test_length_floor_note_zh():
     from app.api.chapters import _length_floor_note
 
     note = _length_floor_note(3000, "zh")
-    assert "3000–6000" in note
-    assert "不做硬性限制" in note
+    # target ± 15%（向上取整到百位）：3000 → 2600–3500
+    assert "2600–3500" in note
+    assert "3000 字" in note
+    assert "现在开始创作" in note
 
 
 def test_length_floor_note_en():
     from app.api.chapters import _length_floor_note
 
     note = _length_floor_note(3000, "en")
-    assert "3000–6000" in note
-    assert "not a hard limit" in note
+    assert "2600–3500" in note
+    assert "3000 characters" in note
+    assert "Start writing now" in note
 
 
 def test_length_floor_note_empty_without_target():
@@ -222,7 +225,7 @@ def test_append_style_tail_applies_floor_even_without_profile():
 
     prompt = _append_style_tail("BODY", "", 3000)
     assert prompt.startswith("BODY")
-    assert "3000–6000" in prompt
+    assert "2600–3500" in prompt
 
 
 def test_append_style_tail_has_no_floor_when_target_missing():
@@ -371,7 +374,7 @@ def test_length_floor_stays_after_the_anchor_sample():
     from app.api.chapters import _append_style_tail
 
     prompt = _append_style_tail("BODY", _anchor_content(), 3000)
-    assert prompt.index("3000–6000") > prompt.index("甲句")
+    assert prompt.index("2600–3500") > prompt.index("甲句")
 
 
 def test_style_tail_without_anchor_does_not_invent_one():

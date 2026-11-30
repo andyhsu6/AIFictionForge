@@ -17,6 +17,7 @@ from app.models.relationship import CharacterRelationship, Organization, Organiz
 from app.services.relationship_service import relationship_display_name
 from app.services.outline_plan_adapter import (
     from_expansion_plan,
+    is_summary_from_draft_content as is_summary_from_content,
     render_plan_text,
     resolve_plan,
 )
@@ -91,6 +92,13 @@ def _stringify_list_items(value: Any, limit: int = 5) -> List[str]:
         if text:
             result.append(text)
     return result
+
+
+def _count_memory_entries(memory_text: Optional[str]) -> int:
+    """统计注入提示词的记忆条数（`【相关记忆】` 块内每条形如 `- (...)`）。"""
+    return sum(
+        1 for line in (memory_text or "").splitlines() if line.strip().startswith("- ")
+    )
 
 
 def _format_memory_query_section(label: str, values: List[str]) -> Optional[str]:
@@ -425,8 +433,11 @@ def _build_volume_weighted_full_book_context(
 
     selected_ids = {id(c) for c in full_selected}
     current_chain = [c for c in current if id(c) not in selected_ids]
+    # 其它卷（已完成卷）只保留卷纲 + 规划摘要，绝不再注入旧卷正文片段
     chain = _build_summary_chain(
-        others + current_chain, max(budget_chars - used, 0)
+        others + current_chain,
+        max(budget_chars - used, 0),
+        derive_content_ids={id(c) for c in current_chain},
     )
 
     parts = []
@@ -444,15 +455,56 @@ def _build_one_chapter_render(chapter: Any) -> str:
     return f"【第{chapter.chapter_number}章 {chapter.title}】\n{(chapter.content or '')}"
 
 
-def _render_summary_entry(c: Any) -> str:
-    """单章一行摘要（复用最近章节构建器的摘要模式，纯存量字段，零 LLM 调用）。"""
+# 摘要派生长度：与历史 300 字口径一致，便于替换旧行为
+SUMMARY_DERIVE_CHARS = 300
+
+
+def derive_chapter_text_summary(
+    content: Optional[str], max_length: int = SUMMARY_DERIVE_CHARS
+) -> str:
+    """从正文派生可衔接的轻量摘要（零 LLM 调用）。
+
+    已写章节的衔接信息必须来自真实正文，而不是写前规划或章首片段：
+    取章首 1/3 建立人物/场景，再取章尾 2/3 保留收束时的状态，
+    因为下一章要接的是「章尾发生了什么」，不是「这一章开头写了什么」。
+    """
+    text = " ".join((content or "").split())
+    if not text:
+        return ""
+    if len(text) <= max_length:
+        return text
+    head_len = max(0, max_length // 3)
+    tail_len = max(0, max_length - head_len - 1)
+    return f"{text[:head_len]}…{text[-tail_len:]}"
+
+
+def _render_summary_entry(c: Any, *, derive_from_content: bool = True) -> str:
+    """单章一行摘要（优先已写正文，其次规划字段，零 LLM 调用）。
+
+    ``derive_from_content=False`` 用于「已完成卷压缩」场景：旧卷只保留卷纲 + 规划摘要，
+    不能把旧卷正文片段重新灌回当前章的上下文预算。
+    """
     title = c.title or ""
+    content = getattr(c, "content", None)
+    summary = getattr(c, "summary", None)
+    polluted = is_summary_from_content(summary, content)
+    if polluted:
+        # 旧稿污染：这段摘要描述的是正文开头，不是本章规划，必须丢弃
+        summary = None
+
     plan = resolve_plan(c)
-    plot_summary = plan.get("plot_summary") or ""
     key_events = plan.get("key_events") or []
+    if summary:
+        description = summary[:180]
+    elif derive_from_content:
+        description = derive_chapter_text_summary(content, max_length=180)
+    else:
+        # resolve_plan 已在入口过滤旧稿前缀，这里的规划摘要可以安全使用
+        description = (plan.get("plot_summary") or "")[:180]
+
     line = f"第{c.chapter_number}章《{title}》"
-    if plot_summary:
-        line += f"：{plot_summary[:180]}"
+    if description:
+        line += f"：{description}"
     if key_events:
         line += f"（关键事件：{'；'.join(key_events[:3])}）"
     return line
@@ -460,7 +512,9 @@ def _render_summary_entry(c: Any) -> str:
 
 def _build_summary_chain(
     chapters: list[Any],
-    max_chars: int
+    max_chars: int,
+    *,
+    derive_content_ids: Optional[set] = None,
 ) -> Optional[str]:
     """构建中间被丢弃章节的存量摘要链（每章一行，tail 优先）。
 
@@ -472,7 +526,8 @@ def _build_summary_chain(
     entries = []
     total = 0
     for c in reversed(sorted(chapters, key=lambda cc: cc.chapter_number)):
-        line = _render_summary_entry(c)
+        derive = derive_content_ids is None or id(c) in derive_content_ids
+        line = _render_summary_entry(c, derive_from_content=derive)
         if entries and total + len(line) > max_chars:
             break
         entries.append(line)
@@ -590,22 +645,45 @@ class OneToManyContextBuilder:
             )
             logger.info(f"  ✅ 最近章节规划: {len(context.recent_chapters_context or '')}字符")
 
+        # === 衔接锚点（上一章完整正文 + 摘要）===
+        if chapter_number == 1:
+            context.continuation_point = None
+            context.previous_chapter_summary = None
+            context.previous_chapter_events = None
+            ending_info = {}
+            logger.info("  ✅ 第1章无需衔接锚点")
+        else:
+            ending_info = await self._get_last_ending_enhanced(
+                chapter, db, self.ENDING_LENGTH
+            )
+            context.continuation_point = ending_info.get('ending_text')
+            context.previous_chapter_summary = ending_info.get('summary')
+            context.previous_chapter_events = ending_info.get('key_events')
+            logger.info(f"  ✅ 衔接锚点: {len(context.continuation_point or '')}字符")
+
         # === Tier3 全书注入（1M 上下文利用，双模式）===
         # 预算已在构造处守卫为正数 ⇒ 全书注入是无条件步骤，
         # 「取不到预算就悄悄不注入」这一状态已随需求 #55 步骤 4 消失。
+        # 边界必须是 ``< 当前章``：当前章未写完的断点草稿绝不能混进全书上下文。
         full_book_result = await db.execute(
             select(Chapter)
             .where(Chapter.project_id == project.id)
-            .where(Chapter.chapter_number <= chapter_number)
+            .where(Chapter.chapter_number < chapter_number)
             .order_by(Chapter.chapter_number)
         )
+        prev_id = ending_info.get('chapter_id') if context.continuation_point else None
+        full_book_chapters = [
+            c for c in full_book_result.scalars().all()
+            # 上一章全文已作为衔接锚点注入，不再在全书块里重复一遍
+            if prev_id is None or c.id != prev_id
+        ]
         volume_summaries = (
             await build_volume_summaries_map(db, project.id)
             if chapter.volume_id
             else None
         )
         context.full_book_context = _build_full_book_context(
-            full_book_result.scalars().all(),
+            full_book_chapters,
             budget_chars=self.full_book_budget_chars,
             current_volume_id=chapter.volume_id,
             volume_summaries=volume_summaries,
@@ -619,21 +697,6 @@ class OneToManyContextBuilder:
         context.world_context = _build_world_context(project)
         if context.world_context:
             logger.info(f"  ✅ 世界观规则: {len(context.world_context)}字符")
-        
-        # === 衔接锚点（上一章完整正文 + 摘要）===
-        if chapter_number == 1:
-            context.continuation_point = None
-            context.previous_chapter_summary = None
-            context.previous_chapter_events = None
-            logger.info("  ✅ 第1章无需衔接锚点")
-        else:
-            ending_info = await self._get_last_ending_enhanced(
-                chapter, db, self.ENDING_LENGTH
-            )
-            context.continuation_point = ending_info.get('ending_text')
-            context.previous_chapter_summary = ending_info.get('summary')
-            context.previous_chapter_events = ending_info.get('key_events')
-            logger.info(f"  ✅ 衔接锚点: {len(context.continuation_point or '')}字符")
         
         # === P1-重要信息 ===
         # 角色信息（完整版：含年龄、外貌、背景、关系、组织、职业）+ 独立职业详情
@@ -674,6 +737,7 @@ class OneToManyContextBuilder:
             "full_book_length": len(context.full_book_context or ""),
             "volume_context_length": len(context.volume_context or ""),
             "memories_length": len(context.relevant_memories or ""),
+            "memory_count": _count_memory_entries(context.relevant_memories),
             "foreshadow_length": len(context.foreshadow_reminders or ""),
             "total_length": context.get_total_context_length()
         }
@@ -970,10 +1034,17 @@ class OneToManyContextBuilder:
         project_id: str,
         db: AsyncSession
     ) -> Optional[str]:
-        """构建最近10章的expansion_plan摘要"""
+        """构建最近10章的已写正文/规划摘要（规划只用于尚未落笔的章节）"""
         try:
             result = await db.execute(
-                select(Chapter.id, Chapter.chapter_number, Chapter.title, Chapter.expansion_plan, Chapter.summary)
+                select(
+                    Chapter.id,
+                    Chapter.chapter_number,
+                    Chapter.title,
+                    Chapter.expansion_plan,
+                    Chapter.summary,
+                    Chapter.content,
+                )
                 .where(Chapter.project_id == project_id)
                 .where(Chapter.chapter_number < chapter.chapter_number)
                 .order_by(Chapter.chapter_number.desc())
@@ -1008,11 +1079,14 @@ class OneToManyContextBuilder:
                 }
             
             lines = ["【最近章节规划】"]
-            for ch_id, ch_num, ch_title, expansion_plan, summary in recent_chapters:
+            for ch_id, ch_num, ch_title, expansion_plan, summary, content in recent_chapters:
                 real_summary = summary_map.get(ch_id)
                 analysis = analysis_map.get(ch_id)
-                if real_summary:
-                    line = f"第{ch_num}章《{ch_title}》：{real_summary[:180]}"
+                # 已写章节的摘要必须来自真实正文（分析记忆优先，其次正文派生），
+                # 绝不能拿写前规划冒充「已经发生了什么」。
+                derived_summary = "" if real_summary else derive_chapter_text_summary(content, 180)
+                if real_summary or derived_summary:
+                    line = f"第{ch_num}章《{ch_title}》：{(real_summary or derived_summary)[:180]}"
                     if analysis and analysis.get("plot_points"):
                         points = []
                         for point in analysis["plot_points"][:3]:
@@ -1142,7 +1216,8 @@ class OneToManyContextBuilder:
         result_info = {
             'ending_text': None,
             'summary': None,
-            'key_events': []
+            'key_events': [],
+            'chapter_id': None,
         }
         
         if chapter.chapter_number <= 1:
@@ -1160,6 +1235,8 @@ class OneToManyContextBuilder:
         
         if not prev_chapter:
             return result_info
+
+        result_info['chapter_id'] = prev_chapter.id
         
         # 1. 提取上一章完整正文；max_length 仅作为兼容兜底
         if prev_chapter.content:
@@ -1182,10 +1259,17 @@ class OneToManyContextBuilder:
         plan = resolve_plan(prev_chapter)
         if summary_mem:
             result_info['summary'] = summary_mem[:300]
-        elif prev_chapter.summary:
-            result_info['summary'] = prev_chapter.summary[:300]
-        elif plan.get('plot_summary'):
-            result_info['summary'] = plan['plot_summary'][:300]
+        else:
+            # 无分析摘要时从正文派生（保留章尾状态），规划概要只作最后兜底
+            derived = derive_chapter_text_summary(prev_chapter.content, 300)
+            if derived:
+                result_info['summary'] = derived
+            elif prev_chapter.summary and not is_summary_from_content(
+                prev_chapter.summary, prev_chapter.content
+            ):
+                result_info['summary'] = prev_chapter.summary[:300]
+            elif plan.get('plot_summary'):
+                result_info['summary'] = plan['plot_summary'][:300]
         
         # 3. 提取上一章关键事件
         key_events = plan.get('key_events') or []
@@ -1490,22 +1574,44 @@ class OneToOneContextBuilder:
             )
             logger.info(f"  ✅ P1-最近章节摘要: {len(context.recent_chapters_context or '')}字符")
 
+        # 0.4 上一章（衔接锚点 + 摘要）：先取出来，供全书注入去重
+        prev_chapter = None
+        if chapter_number > 1:
+            # 查找前一章：不假设序号连续，取 chapter_number < 当前章 中最大的
+            prev_chapter_result = await db.execute(
+                select(Chapter)
+                .where(Chapter.project_id == chapter.project_id)
+                .where(Chapter.chapter_number < chapter_number)
+                .order_by(Chapter.chapter_number.desc())
+                .limit(1)
+            )
+            prev_chapter = prev_chapter_result.scalar_one_or_none()
+
         # 0.5 Tier3 全书注入（1M 上下文利用，双模式）
         # 预算已在构造处守卫为正数 ⇒ 全书注入是无条件步骤，
         # 「取不到预算就悄悄不注入」这一状态已随需求 #55 步骤 4 消失。
+        # 边界必须是 ``< 当前章``：当前章未写完的断点草稿绝不能混进全书上下文。
         full_book_result = await db.execute(
             select(Chapter)
             .where(Chapter.project_id == project.id)
-            .where(Chapter.chapter_number <= chapter_number)
+            .where(Chapter.chapter_number < chapter_number)
             .order_by(Chapter.chapter_number)
         )
+        full_book_chapters = [
+            c for c in full_book_result.scalars().all()
+            # 只有「真的会作为衔接锚点注入」的上一章才从全书块剔除：
+            # 无正文的上一章仍以标题/规划摘要留在全书块里（与 1-N 一致）
+            if prev_chapter is None
+            or not prev_chapter.content
+            or c.id != prev_chapter.id
+        ]
         volume_summaries = (
             await build_volume_summaries_map(db, project.id)
             if chapter.volume_id
             else None
         )
         context.full_book_context = _build_full_book_context(
-            full_book_result.scalars().all(),
+            full_book_chapters,
             budget_chars=self.full_book_budget_chars,
             current_volume_id=chapter.volume_id,
             volume_summaries=volume_summaries,
@@ -1520,50 +1626,45 @@ class OneToOneContextBuilder:
         if context.world_context:
             logger.info(f"  ✅ 世界观规则: {len(context.world_context)}字符")
 
-        # 1. 获取上一章完整正文和上一章摘要
-        if chapter_number > 1:
-            # 查找前一章：不假设序号连续，取 chapter_number < 当前章 中最大的
-            prev_chapter_result = await db.execute(
-                select(Chapter)
-                .where(Chapter.project_id == chapter.project_id)
-                .where(Chapter.chapter_number < chapter_number)
-                .order_by(Chapter.chapter_number.desc())
+        # 1. 上一章完整正文与摘要（衔接锚点）
+        if prev_chapter and prev_chapter.content:
+            content = prev_chapter.content.strip()
+            context.continuation_point = content
+            logger.info(f"  ✅ P1-上一章完整正文: {len(context.continuation_point)}字符")
+
+            # 上一章摘要：分析记忆 > 正文派生（保留章尾状态）> 未被污染的规划概要
+            summary_result = await db.execute(
+                select(StoryMemory.content)
+                .where(StoryMemory.project_id == chapter.project_id)
+                .where(StoryMemory.chapter_id == prev_chapter.id)
+                .where(StoryMemory.memory_type == 'chapter_summary')
                 .limit(1)
             )
-            prev_chapter = prev_chapter_result.scalar_one_or_none()
-            
-            if prev_chapter and prev_chapter.content:
-                content = prev_chapter.content.strip()
-                context.continuation_point = content
-                logger.info(f"  ✅ P1-上一章完整正文: {len(context.continuation_point)}字符")
-                
-                # 获取上一章摘要（优先从记忆系统获取，其次使用章节摘要）
-                summary_result = await db.execute(
-                    select(StoryMemory.content)
-                    .where(StoryMemory.project_id == chapter.project_id)
-                    .where(StoryMemory.chapter_id == prev_chapter.id)
-                    .where(StoryMemory.memory_type == 'chapter_summary')
-                    .limit(1)
-                )
-                summary_mem = summary_result.scalar_one_or_none()
-                
-                if summary_mem:
-                    context.previous_chapter_summary = summary_mem[:300]
-                    logger.info(f"  ✅ P1-上一章摘要(记忆): {len(context.previous_chapter_summary)}字符")
-                elif prev_chapter.summary:
+            summary_mem = summary_result.scalar_one_or_none()
+
+            if summary_mem:
+                context.previous_chapter_summary = summary_mem[:300]
+                logger.info(f"  ✅ P1-上一章摘要(记忆): {len(context.previous_chapter_summary)}字符")
+            else:
+                derived = derive_chapter_text_summary(prev_chapter.content, 300)
+                if derived:
+                    context.previous_chapter_summary = derived
+                    logger.info(f"  ✅ P1-上一章摘要(正文派生): {len(context.previous_chapter_summary)}字符")
+                elif prev_chapter.summary and not is_summary_from_content(
+                    prev_chapter.summary, prev_chapter.content
+                ):
                     context.previous_chapter_summary = prev_chapter.summary[:300]
-                    logger.info(f"  ✅ P1-上一章摘要(章节): {len(context.previous_chapter_summary)}字符")
+                    logger.info(f"  ✅ P1-上一章摘要(章节规划): {len(context.previous_chapter_summary)}字符")
                 else:
                     context.previous_chapter_summary = None
                     logger.info(f"  ⚠️ P1-上一章摘要: 无")
-            else:
-                context.continuation_point = None
-                context.previous_chapter_summary = None
-                logger.info(f"  ⚠️ P1-上一章内容: 无")
         else:
             context.continuation_point = None
             context.previous_chapter_summary = None
-            logger.info(f"  ✅ P1-第1章无需上一章内容")
+            if chapter_number > 1:
+                logger.info(f"  ⚠️ P1-上一章内容: 无")
+            else:
+                logger.info(f"  ✅ P1-第1章无需上一章内容")
         
         # 2. 根据规划中的角色焦点获取角色信息（含职业）
         character_names = resolve_plan(chapter, outline).get('character_focus') or []
@@ -1683,6 +1784,7 @@ class OneToOneContextBuilder:
             "careers_length": len(context.chapter_careers or ""),
             "foreshadow_length": len(context.foreshadow_reminders or ""),
             "memories_length": len(context.relevant_memories or ""),
+            "memory_count": _count_memory_entries(context.relevant_memories),
             "total_length": context.get_total_context_length()
         }
         
@@ -1699,7 +1801,13 @@ class OneToOneContextBuilder:
         """构建最近N章剧情摘要窗口（1-1模式）。"""
         try:
             result = await db.execute(
-                select(Chapter.id, Chapter.chapter_number, Chapter.title, Chapter.summary)
+                select(
+                    Chapter.id,
+                    Chapter.chapter_number,
+                    Chapter.title,
+                    Chapter.summary,
+                    Chapter.content,
+                )
                 .where(Chapter.project_id == project_id)
                 .where(Chapter.chapter_number < chapter.chapter_number)
                 .order_by(Chapter.chapter_number.desc())
@@ -1733,8 +1841,11 @@ class OneToOneContextBuilder:
                 }
 
             lines = [f"【最近{len(recent_chapters)}章剧情摘要】"]
-            for ch_id, ch_num, ch_title, summary in recent_chapters:
-                real_summary = summary_map.get(ch_id) or summary
+            for ch_id, ch_num, ch_title, summary, content in recent_chapters:
+                # 已写章节：分析记忆 > 正文派生；写前规划只在尚未落笔时使用
+                real_summary = summary_map.get(ch_id) or derive_chapter_text_summary(content, 180)
+                if not real_summary and summary and not is_summary_from_content(summary, content):
+                    real_summary = summary
                 if real_summary:
                     line = f"第{ch_num}章《{ch_title}》：{real_summary[:180]}"
                 else:

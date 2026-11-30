@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Any, Optional
 
@@ -33,9 +34,12 @@ from app.models.chapter import Chapter
 
 logger = logging.getLogger(__name__)
 
-# 字数下限相对目标字数的比例（用于长章节补写参考）
-LENGTH_FLOOR_RATIO = 0.93
-# 软提倡兜底阈值：只把明显短于 2500 字的正常收尾视作异常残章；3000–6000 字区间不再强迫补写凑字
+# 字数引导区间：目标字数 ± 15%（提示词与近因尾注共用这一个口径）
+LENGTH_GUIDANCE_RATIO = 0.15
+# 补写硬底线的相对比例：必须低于引导下限（0.85），留出缓冲带，
+# 否则模型按 ±15% 正常收尾（如 target=2000 写到 1700）也会被 needs_top_up 强行补写。
+LENGTH_FLOOR_RATIO = 0.80
+# 软提倡兜底阈值：只把明显短于 2500 字的正常收尾视作异常残章
 SOFT_TOP_UP_FLOOR_CAP = 2500
 # 低于这个长度不当作"可续写的草稿"：可能是失败的空壳，重写比接续更安全
 MIN_RESUMABLE_CHARS = 300
@@ -59,6 +63,32 @@ def length_floor_for(target_chars: Optional[int]) -> int:
     if target <= 0:
         return 0
     return max(500, int(target * LENGTH_FLOOR_RATIO))
+
+
+def length_guidance_range(target_chars: Optional[int]) -> Optional[tuple[int, int]]:
+    """目标字数对应的引导区间 ``[low, high]`` = ``target ± 15%``。
+
+    提示词模板、近因尾注与断流续写上限共用这一个来源，避免各处再写字面量。
+    按百位向上取整便于阅读（3000 → 2600–3500、2000 → 1700–2300）；
+    小于 1000 的目标按精确值保护，不向上取整到百位。
+    下限还会被 ``length_floor_for`` 抬起：引导区间不许低于补写硬底线，
+    否则模型按要求写到下限反而会被 ``needs_top_up`` 强行补写（target≈500 时真实存在）。
+    """
+    try:
+        target = int(target_chars or 0)
+    except (TypeError, ValueError):
+        return None
+    if target <= 0:
+        return None
+    low = target * (1 - LENGTH_GUIDANCE_RATIO)
+    high = target * (1 + LENGTH_GUIDANCE_RATIO)
+    if target < 1000:
+        low = max(100, int(low), length_floor_for(target))
+        return (low, max(low + 1, int(high)))
+    low = int(math.ceil(low / 100.0) * 100)
+    high = int(math.ceil(high / 100.0) * 100)
+    low = max(low, length_floor_for(target))
+    return (max(100, low), max(low + 100, high))
 
 
 def should_resume(status: Optional[str], content: Optional[str]) -> bool:
@@ -140,6 +170,7 @@ def build_continuation_block(
     floor = length_floor_for(target_chars)
     effective_floor = floor if reason == "resume" else min(SOFT_TOP_UP_FLOOR_CAP, floor)
     remaining = max(0, effective_floor - len(existing))
+    guidance = length_guidance_range(target_chars)
     tail = _tail(existing)
     resumed = reason == "resume"
     if _is_en(language):
@@ -148,22 +179,44 @@ def build_continuation_block(
             if resumed
             else "【Continue the chapter】The text below is the current ending of this chapter. "
         )
+        ceiling_note = (
+            f"Keep the whole chapter within {guidance[1]} characters; stop once the ending lands."
+            if resumed and guidance
+            else ""
+        )
+        closing = (
+            f"Write at least {remaining} more characters to finish the chapter."
+            if remaining > 0
+            else "The draft already reaches the target length; close the chapter now."
+        )
         return (
             f"\n\n{header}"
             "Continue from the last character; do not restate, rewrite or summarise what is above.\n"
             f"--- existing text ---\n{tail}\n--- end ---\n"
-            f"Write at least {remaining} more characters to finish the chapter."
+            f"{closing}"
+            + (f"\n{ceiling_note}" if ceiling_note else "")
         )
     header = (
         "【续写中断的草稿】本章上次生成被中断，下面是已经写好的结尾原文。"
         if resumed
         else "【接续本章】下面这段话是本章目前的结尾原文。"
     )
+    ceiling_note = (
+        f"全章总篇幅控制在 {guidance[1]} 字以内，收束到位就停笔。"
+        if resumed and guidance
+        else ""
+    )
+    closing = (
+        f"至少再写 {remaining} 字把本章写完。"
+        if remaining > 0
+        else "草稿已达到目标篇幅，请直接收束本章，不要新增支线。"
+    )
     return (
         f"\n\n{header}\n"
         "请从最后一个字之后接着写，禁止复述、改写或总结前文，也不要重开场景。\n"
         f"--- 已有正文 ---\n{tail}\n--- 已有正文结束 ---\n"
-        f"至少再写 {remaining} 字把本章写完。"
+        f"{closing}"
+        + (f"\n{ceiling_note}" if ceiling_note else "")
     )
 
 
