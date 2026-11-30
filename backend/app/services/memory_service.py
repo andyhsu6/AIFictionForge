@@ -35,7 +35,10 @@ def _distance_to_similarity(distance: Any, space: str) -> float:
         value = float(distance)
     except (TypeError, ValueError):
         return 0.0
-    if math.isnan(value) or value < 0:
+    if math.isnan(value):
+        # 异常距离不得伪装成最高相似度（否则会绕过 0.60 阈值进入提示词）
+        return 0.0
+    if value < 0:
         value = 0.0
     if space in ("cosine", "ip"):
         return max(0.0, min(1.0, 1.0 - value))

@@ -403,6 +403,12 @@ def test_legacy_l2_space_maps_to_bounded_similarity():
     assert _distance_to_similarity(5.0, "l2") < 0.60
 
 
+def test_nan_distance_never_becomes_a_top_similarity():
+    """异常距离不得换算成满分，否则会绕过 0.60 阈值直接进提示词。"""
+    for space in ("cosine", "ip", "l2", "unknown"):
+        assert _distance_to_similarity(float("nan"), space) == 0.0
+
+
 def test_collection_space_reads_metadata_then_configuration():
     assert _collection_space(SimpleNamespace(metadata={"hnsw:space": "cosine"}, configuration={})) == "cosine"
 
@@ -601,3 +607,73 @@ def test_resume_block_asks_to_close_when_draft_already_reaches_target():
 
     en = build_continuation_block("word " * 600, 3000, "en", reason="resume")
     assert "close the chapter now" in en.lower()
+
+
+@pytest.mark.anyio
+async def test_one_to_one_keeps_previous_chapter_without_content_in_full_book(tmp_path):
+    """无正文的上一章不会被当作衔接锚点剔除，仍以标题/规划留在全书块。"""
+    engine = _sqlite_engine(tmp_path / "empty_prev.db")
+    await _prepare_sqlite(engine)
+    Session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        async with Session() as seed:
+            seed.add(
+                Project(
+                    id="p1",
+                    user_id="u1",
+                    title="项目",
+                    description="d",
+                    outline_mode="one-to-one",
+                )
+            )
+            seed.add_all([_outline("p1", n, f"第{n}章概要") for n in (1, 2, 3)])
+            seed.add_all(
+                [
+                    Chapter(
+                        id="c1",
+                        project_id="p1",
+                        outline_id="o-1",
+                        chapter_number=1,
+                        title="第1章",
+                        content="第一章已写成稿。",
+                        status="completed",
+                    ),
+                    Chapter(
+                        id="c2",
+                        project_id="p1",
+                        outline_id="o-2",
+                        chapter_number=2,
+                        title="第2章空稿",
+                        content="",
+                        status="draft",
+                    ),
+                    Chapter(
+                        id="c3",
+                        project_id="p1",
+                        outline_id="o-3",
+                        chapter_number=3,
+                        title="第3章",
+                        content="",
+                        status="draft",
+                    ),
+                ]
+            )
+            await seed.commit()
+
+        async with Session() as db:
+            chapter = await db.get(Chapter, "c3")
+            project = await db.get(Project, "p1")
+            outline = await db.get(Outline, "o-3")
+            builder = OneToOneContextBuilder(
+                memory_service=None,
+                foreshadow_service=None,
+                full_book_budget_chars=100_000,
+            )
+            context = await builder.build(chapter, project, outline, "u1", db)
+
+        assert context.continuation_point is None
+        assert "第2章空稿" in (context.full_book_context or ""), (
+            "无正文的上一章没有被注入，就不能从全书块里剔除"
+        )
+    finally:
+        await engine.dispose()
