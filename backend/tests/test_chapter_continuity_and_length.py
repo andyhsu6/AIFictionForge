@@ -396,3 +396,47 @@ def test_collection_space_reads_metadata_then_configuration():
     # 两处都取不到 → 按存量 L2 处理（不会 error）
     bare = SimpleNamespace(metadata=None, configuration=None)
     assert _collection_space(bare) == "l2"
+
+
+# ===== 近因衔接锚点：位置契约与截断 =====
+
+
+def test_continuity_anchor_sits_between_world_rules_and_style_tail():
+    from app.api.chapters import (
+        CONTINUITY_ANCHOR_CHARS,
+        _append_continuity_anchor,
+        _append_style_tail,
+        _append_world_context,
+    )
+
+    previous = "前" * 100 + "上一章结尾状态"
+    prompt = "BODY"
+    prompt = _append_world_context(prompt, "世界规则占位")
+    prompt = _append_continuity_anchor(
+        prompt, previous * 20, chapter_number=3, language="zh"
+    )
+    prompt = _append_style_tail(prompt, "", 3000)
+
+    assert prompt.index("<world_rules") < prompt.index("<continuity_anchor")
+    assert prompt.index("<continuity_anchor") < prompt.index("【篇幅引导】")
+    # 只带上一章结尾，不整章回灌
+    tail_block = prompt[prompt.index("<continuity_anchor") : prompt.index("</continuity_anchor>")]
+    assert len(tail_block) < CONTINUITY_ANCHOR_CHARS + 500
+    # 三条硬规则必须齐备
+    assert "时间倒流" in tail_block and "抢写下一章" in tail_block
+
+
+def test_continuity_anchor_is_skipped_for_first_chapter_or_empty_context():
+    from app.api.chapters import _append_continuity_anchor
+
+    assert _append_continuity_anchor("BODY", "上文", chapter_number=1) == "BODY"
+    assert _append_continuity_anchor("BODY", "", chapter_number=5) == "BODY"
+    assert _append_continuity_anchor("BODY", None, chapter_number=5) == "BODY"
+
+
+def test_continuity_anchor_has_english_variant():
+    from app.api.chapters import _append_continuity_anchor
+
+    prompt = _append_continuity_anchor("BODY", "previous ending", chapter_number=2, language="en")
+    assert "<continuity_anchor" in prompt
+    assert "No time rollback" in prompt
