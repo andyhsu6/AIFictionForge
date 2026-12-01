@@ -29,7 +29,7 @@
   1. **计划定稿 → 建 Issue**：有可执行拆分与验收标准后，在 `andyhsu6/AIFictionForge` 建中文 Issue（`[Feature]` + `enhancement` + `status:planned`，或 `[Bug]` + `bug`，使用 `.github/ISSUE_TEMPLATE/`），计划要点同步为 Issue 评论。
   2. **开工 → Draft PR（条件触发）**：多会话/多天任务或重大改动，首个非空 commit 后即推分支开 Draft PR（正文 `refs #N`，label `status:in-progress`）；单会话小改动可实现完直接开 Ready PR。
   3. **实现完成 → PR 转 Ready**：单测与端到端验证通过后转 Ready，PR **正文**必须含 `closes #N` / `fixes #N` / `resolves #N` 并附验证证据（命令、输出、截图路径）；评审结论写 PR 评论 + label（如 `status:verified`）。
-  4. **合并 → Issue 自动关闭（唯一关闭点）**：禁止手动提前关闭有对应 PR 的 Issue（纯文档/运维无 PR 除外）。建 PR 后用 `gh pr view <N> --repo andyhsu6/AIFictionForge --json closingIssuesReferences` 核对关联；合并后用 `gh issue view <N> --repo andyhsu6/AIFictionForge --json state,stateReason` 核对自动关闭。
+  4. **合并 → Issue 自动关闭与本地主干同步（唯一关闭点）**：禁止手动提前关闭有对应 PR 的 Issue（纯文档/运维无 PR 除外）。建 PR 后用 `gh pr view <N> --repo andyhsu6/AIFictionForge --json closingIssuesReferences` 核对关联；合并后用 `gh issue view <N> --repo andyhsu6/AIFictionForge --json state,stateReason` 核对自动关闭，并**直接执行收尾（无需再询问）**：将本地主 checkout 切回 `main`、执行 `git -C <checkout> pull --ff-only andy main` 与 `fetch --prune andy`、删除已合并的本地临时分支，再重启相关服务并执行 `aistoryforge.sh verify` 刷新运行态分支身份。
 
 ---
 
