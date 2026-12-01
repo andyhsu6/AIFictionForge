@@ -90,8 +90,14 @@ def test_continuity_anchor_is_wired_into_all_three_generation_paths():
     source = (
         Path(__file__).resolve().parents[1] / "app" / "api" / "chapters.py"
     ).read_text(encoding="utf-8")
-    assert source.count("= _append_continuity_anchor(") == 3, (
-        "SSE/后台/批量三条生成路径都必须注入近因衔接锚点"
+    assert "= _append_continuity_anchor(" in source, (
+        "公共上下文装配函数必须调用 _append_continuity_anchor"
+    )
+    assert source.count("= _append_generation_context_blocks(") == 3, (
+        "SSE/后台/批量三条生成路径都必须经由 _append_generation_context_blocks 注入近因衔接锚点"
+    )
+    assert source.count("= _append_generation_tail_blocks(") == 3, (
+        "SSE/后台/批量三条生成路径都必须经由 _append_generation_tail_blocks 注入硬红线与风格尾块"
     )
 
 
