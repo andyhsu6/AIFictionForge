@@ -64,8 +64,8 @@
 
 ### 验证与浏览器约定
 - **端到端验证**：任何功能/修复宣称完成或开 PR 前，必须跑相关单测 + 至少一条真实端到端路径（API 或 UI）；验证暴露的问题必须修复后重验。
-- **UI 视觉与交互验证**：UI 改动禁止仅靠 grep 代码推断位置与文案，必须用本机 Brave（`/Applications/Brave Browser.app`）实际操作关键控件并断言 URL/DOM 与截图（存 `/tmp/` 或 `.omo/evidence/`）。
-- **浏览器工具**：统一走 `browse` 扩展（`browse.execute` / `browse execute`），使用 `--rm` 一次性 session，**禁止** `session_adopt` 用户已登录标签页，**禁止**额外安装 Chrome/Chromium/Edge 或 Playwright 自带浏览器。仅在 `browse` 不可用时回退 `.omo/pw-tools/node_modules` 的 `playwright-core` 指向本机 Brave。
+- **UI 视觉与交互验证**：UI 改动禁止仅靠 grep 代码推断位置与文案，必须用 `browse` 实际操作关键控件并断言 URL/DOM 与截图（存 `/tmp/` 或 `.omo/evidence/`）。
+- **浏览器工具**：统一使用 `browse`（Code Mode 下为 `tools["browse"]`，命令行场景为 `browse execute`）；不安装、不引入 Playwright/Puppeteer 或任何自带浏览器内核，本地也不再保留 `.omo/pw-tools`。需要登录态时用 `handoff` 让用户自行完成，**禁止**接管用户已登录的标签页。
 
 ---
 
