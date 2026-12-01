@@ -2239,7 +2239,17 @@ async def _analyze_chapter_background_impl(
                 project_id=project_id,
                 memories=memory_records
             )
-            logger.info(f"✅ 添加{added_count}条记忆到向量库")
+            # added_count 恒 <= 期望条数：batch_add_memories 吞掉异常后返回 0，
+            # 用 ✅ 打在失败路径上会让「向量一条没进」看起来像成功（实测事故：
+            # chromadb compaction 失败，每次分析都打 ✅ 添加0条，无人发现）。
+            expected_count = len(memory_records)
+            if added_count >= expected_count:
+                logger.info(f"✅ 添加{added_count}条记忆到向量库")
+            else:
+                logger.warning(
+                    f"⚠️ 向量入库不完整: {added_count}/{expected_count} 条"
+                    f"（关系库记忆已保存，检索会退化为兜底；检查 chromadb 状态）"
+                )
         
         # 💼 更新角色职业（根据分析结果）
         if analysis_result.get('character_states'):
