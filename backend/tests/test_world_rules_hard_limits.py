@@ -150,3 +150,26 @@ def test_generation_context_and_tail_helpers_preserve_order_and_anchor_isolation
     assert ANCHOR_HEADER in anchor_only
     assert "<hard_limits" not in anchor_only
     assert "严禁出现修仙体系" not in anchor_only
+
+
+def test_tail_helper_forwards_target_chars_to_length_floor_note():
+    """``target_chars`` 必须真的走到篇幅尾注（源码守卫的行为面兜底）。
+
+    守卫测试只能证明 helper 调用处"写了 target_chars="；漏在 helper 内部转发时，
+    行数下限尾注会静默消失、正文退回 2,200–2,600 字，而所有断言仍全绿。这里直接
+    断言目标 3,000 字对应的引导区间真的出现在 prompt 里。
+    """
+    prompt = _append_generation_tail_blocks(
+        "基础提示词",
+        established_names=None,
+        world_rules="【硬红线】\n严禁跨题材修仙词。",
+        style_content="",  # 本项目无画像：尾块只剩篇幅引导
+        target_chars=3000,
+    )
+    assert "【篇幅引导】" in prompt
+    assert "2600" in prompt and "3500" in prompt
+
+
+def test_tail_helper_omits_length_note_without_target_chars():
+    prompt = _append_generation_tail_blocks("基础提示词", style_content="")
+    assert "【篇幅引导】" not in prompt

@@ -264,18 +264,38 @@ def test_every_generation_path_appends_the_style_tail_block():
     全绿 —— 因为「模型是否听话」无法在单测里断言。这里用源码守卫钉住接线本身：
     少了任何一处，模型就会退回被 12 万 token 上下文稀释的短句腔。
 
-    只按**精确调用形式**分别计数：全章三条路径必须带 `target_word_count`（字数下限
-    尾注的接线点），续写/局部重写两条路径不带。放宽成前缀匹配会让"漏传第三参"
-    静默通过 —— 那等于字数下限失效，正文退回到 2,200–2,600 字 / 3,000 目标。
+    接线已被收口到公共 helper（``_append_generation_tail_blocks``），因此守卫分三段：
+    1. 全章三条路径各调用 helper 一次（``== 3``）；
+    2. **每一次**调用都带 ``target_chars=``（字数下限尾注的接线点，漏传即静默失效）；
+    3. helper 内部确实把 ``target_chars`` 转发给 ``_append_style_tail``（恰 1 处）。
+    放宽成前缀匹配会让"漏传第三参"静默通过 —— 那等于字数下限失效，正文退回到
+    2,200–2,600 字 / 3,000 目标；行为面另由
+    ``test_world_rules_hard_limits.py::test_tail_helper_forwards_target_chars_to_length_floor_note``
+    兜底（断言篇幅尾注真的出现在 prompt 里）。
     """
     source = CHAPTERS_PY.read_text(encoding="utf-8")
-    full_chapter = "prompt = _append_style_tail(prompt, style_content, target_word_count)"
-    segment = "prompt = _append_style_tail(prompt, style_content)"
-    assert source.count(full_chapter) == 3, (
-        "预期 3 处全章生成路径（SSE/后台/批量）都传 target_word_count，"
-        f"实际 {source.count(full_chapter)} 处"
+    tail_calls = re.findall(
+        r"= _append_generation_tail_blocks\((.*?)\n\s*\)", source, re.S
+    )
+    assert len(tail_calls) == 3, (
+        "预期 3 处全章生成路径（SSE/后台/批量）都经由 _append_generation_tail_blocks 装配尾块，"
+        f"实际 {len(tail_calls)} 处"
+    )
+    missing = [
+        index for index, call in enumerate(tail_calls, 1) if "target_chars=" not in call
+    ]
+    assert not missing, (
+        "第 "
+        + "、".join(str(index) for index in missing)
+        + " 处 helper 调用漏传 target_chars —— 篇幅下限尾注会静默失效"
+    )
+    forwarded = "prompt = _append_style_tail(prompt, style_content, target_chars)"
+    assert source.count(forwarded) == 1, (
+        "公共尾块 helper 必须把 target_chars 转发给 _append_style_tail，"
+        f"实际 {source.count(forwarded)} 处"
     )
     # 续写/局部重写是分段生成，不加全章级字数下限；它们必须保持两参形式。
+    segment = "prompt = _append_style_tail(prompt, style_content)"
     assert source.count(segment) == 2, (
         "预期 2 处分段生成路径（续写/局部重写）不带字数下限，"
         f"实际 {source.count(segment)} 处"
