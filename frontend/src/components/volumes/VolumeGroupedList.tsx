@@ -94,7 +94,7 @@ export function VolumeGroupedList<T extends { id: string; volume_id?: string | n
               ) : (
                 // 用 List 承载条目：antd 的 List.Item 样式（卡片布局、Meta 头像/标题/描述排版）靠 List 组件注入，
                 // 直接 map 渲染会退化为浏览器默认的 <li> 样式（圆点、内容纵向堆叠）。
-                <List dataSource={pageItems} renderItem={renderItem} />
+                <List dataSource={pageItems} renderItem={renderItem} rowKey="id" />
               )}
               {group.pages.length > 1 && (
                 <Pagination

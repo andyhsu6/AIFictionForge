@@ -978,7 +978,13 @@ export default function Chapters() {
                       onClick={() => handleOpenReader(item)}
                       size={isMobile ? 'small' : 'middle'}
                       disabled={!item.content || item.content.trim() === ''}
-                      title={!item.content || item.content.trim() === '' ? t('list.noContent') : t('list.read')}
+                      title={
+                        !item.content || item.content.trim() === ''
+                          ? t('list.noContent')
+                          : isMobile
+                            ? t('list.read')
+                            : t('list.immersiveRead')
+                      }
                     >
                       {!isMobile && t('list.read')}
                     </Button>
