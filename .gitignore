@@ -147,3 +147,9 @@ docs/*
 # Qoder editor local state
 .qoder/
 
+
+# 仓库根目录的散落图片（封面图等属用户数据，禁止入库；用通配避免把作品名写进本文件）
+/*.jpeg
+/*.jpg
+/*.png
+/*.webp
