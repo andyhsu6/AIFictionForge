@@ -63,4 +63,8 @@ jobs:
             backend/tests/test_stream_output_cap_retry.py \
             backend/tests/test_output_cap_recovery.py \
             backend/tests/test_app_version_source.py \
+            backend/tests/test_chapter_output_budget.py \
+            backend/tests/test_chapter_continuity_and_length.py \
+            backend/tests/test_world_rules_hard_limits.py \
+            backend/tests/test_constraint_checker.py \
             -q
