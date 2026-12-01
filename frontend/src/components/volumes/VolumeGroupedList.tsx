@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Collapse, Empty, Pagination } from 'antd';
+import { Collapse, Empty, List, Pagination } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { Volume } from '../../types';
 import { VolumeHeaderBar } from './VolumeHeaderBar';
@@ -89,7 +89,13 @@ export function VolumeGroupedList<T extends { id: string; volume_id?: string | n
             />
           ) : (
             <>
-              {renderGroup ? renderGroup(pageItems) : pageItems.map((item) => renderItem(item))}
+              {renderGroup ? (
+                renderGroup(pageItems)
+              ) : (
+                // 用 List 承载条目：antd 的 List.Item 样式（卡片布局、Meta 头像/标题/描述排版）靠 List 组件注入，
+                // 直接 map 渲染会退化为浏览器默认的 <li> 样式（圆点、内容纵向堆叠）。
+                <List dataSource={pageItems} renderItem={renderItem} rowKey="id" />
+              )}
               {group.pages.length > 1 && (
                 <Pagination
                   size="small"

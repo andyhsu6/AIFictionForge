@@ -905,68 +905,6 @@ export default function Chapters() {
                   flexDirection: isMobile ? 'column' : 'row',
                   alignItems: isMobile ? 'flex-start' : 'center',
                 }}
-                actions={isMobile ? undefined : [
-                  <Button
-                    type="text"
-                    icon={<ReadOutlined />}
-                    onClick={() => handleOpenReader(item)}
-                    disabled={!item.content || item.content.trim() === ''}
-                    title={!item.content || item.content.trim() === '' ? t('list.noContent') : t('list.immersiveRead')}
-                  >
-                    {t('list.read')}
-                  </Button>,
-                  <Button
-                    type="text"
-                    icon={<EditOutlined />}
-                    onClick={() => handleOpenEditor(item.id)}
-                  >
-                    {t('list.edit')}
-                  </Button>,
-                  (() => {
-                    const task = analysisTasksMap[item.id];
-                    const isAnalyzing = task && (task.status === 'pending' || task.status === 'running');
-                    const hasContent = item.content && item.content.trim() !== '';
-
-                    return (
-                      <Button
-                        type="text"
-                        icon={isAnalyzing ? <SyncOutlined spin /> : <FundOutlined />}
-                        onClick={() => handleShowAnalysis(item.id)}
-                        disabled={!hasContent || isAnalyzing}
-                        loading={isAnalyzing}
-                        title={
-                          !hasContent ? t('list.analyzeNeedContent') :
-                            isAnalyzing ? t('list.analyzeInProgress') :
-                              ''
-                        }
-                      >
-                        {isAnalyzing ? t('list.analyzing') : t('list.analyze')}
-                      </Button>
-                    );
-                  })(),
-                  <Button
-                    type="text"
-                    icon={<SettingOutlined />}
-                    onClick={() => handleOpenModal(item.id)}
-                  >
-                    {t('list.modify')}
-                  </Button>,
-                  ...(currentProject?.outline_mode === 'one-to-many'
-                    ? [
-                        <Popconfirm
-                          key="delete"
-                          title={t('list.deleteConfirm')}
-                          onConfirm={() => handleDeleteChapter(item.id)}
-                          okText={t('list.deleteOk')}
-                          cancelText={t('list.cancel')}
-                        >
-                          <Button type="text" danger icon={<DeleteOutlined />}>
-                            {t('list.delete')}
-                          </Button>
-                        </Popconfirm>,
-                      ]
-                    : []),
-                ]}
               >
                 <div style={{ width: '100%' }}>
                   <List.Item.Meta
@@ -1028,53 +966,88 @@ export default function Chapters() {
                     }
                   />
 
-                  {isMobile && (
-                    <Space style={{ marginTop: 12, width: '100%', justifyContent: 'flex-end' }} wrap>
-                      <Button
-                        type="text"
-                        icon={<ReadOutlined />}
-                        onClick={() => handleOpenReader(item)}
-                        size="small"
-                        disabled={!item.content || item.content.trim() === ''}
-                        title={!item.content || item.content.trim() === '' ? t('list.noContent') : t('list.read')}
-                      />
-                      <Button
-                        type="text"
-                        icon={<EditOutlined />}
-                        onClick={() => handleOpenEditor(item.id)}
-                        size="small"
-                        title={t('list.edit')}
-                      />
-                      {(() => {
-                        const task = analysisTasksMap[item.id];
-                        const isAnalyzing = task && (task.status === 'pending' || task.status === 'running');
-                        const hasContent = item.content && item.content.trim() !== '';
+                  {/* 操作按钮统一一行排布：桌面显示文字，移动端仅图标（不撑高卡片、不挤压正文） */}
+                  <Space
+                    style={{ marginTop: 12, width: '100%', justifyContent: 'flex-end' }}
+                    size={isMobile ? 4 : 8}
+                    wrap
+                  >
+                    <Button
+                      type="text"
+                      icon={<ReadOutlined />}
+                      onClick={() => handleOpenReader(item)}
+                      size={isMobile ? 'small' : 'middle'}
+                      disabled={!item.content || item.content.trim() === ''}
+                      title={
+                        !item.content || item.content.trim() === ''
+                          ? t('list.noContent')
+                          : isMobile
+                            ? t('list.read')
+                            : t('list.immersiveRead')
+                      }
+                    >
+                      {!isMobile && t('list.read')}
+                    </Button>
+                    <Button
+                      type="text"
+                      icon={<EditOutlined />}
+                      onClick={() => handleOpenEditor(item.id)}
+                      size={isMobile ? 'small' : 'middle'}
+                      title={t('list.edit')}
+                    >
+                      {!isMobile && t('list.edit')}
+                    </Button>
+                    {(() => {
+                      const task = analysisTasksMap[item.id];
+                      const isAnalyzing = task && (task.status === 'pending' || task.status === 'running');
+                      const hasContent = item.content && item.content.trim() !== '';
 
-                        return (
-                          <Button
-                            type="text"
-                            icon={isAnalyzing ? <SyncOutlined spin /> : <FundOutlined />}
-                            onClick={() => handleShowAnalysis(item.id)}
-                            size="small"
-                            disabled={!hasContent || isAnalyzing}
-                            loading={isAnalyzing}
-                            title={
-                              !hasContent ? t('list.analyzeNeedContent') :
-                                isAnalyzing ? t('list.analyzing') :
-                                  t('list.analyze')
-                            }
-                          />
-                        );
-                      })()}
-                      <Button
-                        type="text"
-                        icon={<SettingOutlined />}
-                        onClick={() => handleOpenModal(item.id)}
-                        size="small"
-                        title={t('list.modify')}
-                      />
-                    </Space>
-                  )}
+                      return (
+                        <Button
+                          type="text"
+                          icon={isAnalyzing ? <SyncOutlined spin /> : <FundOutlined />}
+                          onClick={() => handleShowAnalysis(item.id)}
+                          size={isMobile ? 'small' : 'middle'}
+                          disabled={!hasContent || isAnalyzing}
+                          loading={isAnalyzing}
+                          title={
+                            !hasContent ? t('list.analyzeNeedContent') :
+                              isAnalyzing ? t('list.analyzeInProgress') :
+                                t('list.analyze')
+                          }
+                        >
+                          {!isMobile && (isAnalyzing ? t('list.analyzing') : t('list.analyze'))}
+                        </Button>
+                      );
+                    })()}
+                    <Button
+                      type="text"
+                      icon={<SettingOutlined />}
+                      onClick={() => handleOpenModal(item.id)}
+                      size={isMobile ? 'small' : 'middle'}
+                      title={t('list.modify')}
+                    >
+                      {!isMobile && t('list.modify')}
+                    </Button>
+                    {currentProject?.outline_mode === 'one-to-many' && (
+                      <Popconfirm
+                        title={t('list.deleteConfirm')}
+                        onConfirm={() => handleDeleteChapter(item.id)}
+                        okText={t('list.deleteOk')}
+                        cancelText={t('list.cancel')}
+                      >
+                        <Button
+                          type="text"
+                          danger
+                          icon={<DeleteOutlined />}
+                          size={isMobile ? 'small' : 'middle'}
+                          title={t('list.delete')}
+                        >
+                          {!isMobile && t('list.delete')}
+                        </Button>
+                      </Popconfirm>
+                    )}
+                  </Space>
                 </div>
               </List.Item>
   );
