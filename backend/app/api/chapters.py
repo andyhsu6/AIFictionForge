@@ -37,6 +37,7 @@ from app.services.chapter_generation_guard import (
 from app.services.chapter_context_service import (
     OneToManyContextBuilder,
     OneToOneContextBuilder,
+    extract_world_hard_limits,
     is_summary_from_content,
     relationship_display_name,
 )
@@ -720,6 +721,56 @@ def _append_style_tail(
         # 篇幅软提倡对"有没有画像"都成立：它参考的是篇幅，不是文风。
         block = f"{block}{floor_note}" if block else floor_note.strip()
     return f"{prompt}\n{block}" if block else prompt
+
+
+def _append_hard_limits_tail(prompt: str, hard_limits: Optional[str]) -> str:
+    """把从 world_rules【硬红线】提取的硬边界追加在风格尾块之前（P0 近因位置）。"""
+    text = (hard_limits or "").strip()
+    if not text:
+        return prompt
+    return (
+        prompt
+        + "\n\n<hard_limits priority=\"P0\">\n"
+        + "【世界规则硬红线 - 严禁突破】\n"
+        + text
+        + "\n</hard_limits>"
+    )
+
+
+def _append_generation_context_blocks(
+    prompt: str,
+    chapter_context: Any,
+    *,
+    chapter_number: int,
+    language: Optional[str] = "zh",
+) -> str:
+    """统一装配 3 条正文生成链路的主上下文块（单调顺序：full_book → volume → world → continuity）。"""
+    prompt = _append_full_book_context(prompt, chapter_context.full_book_context)
+    prompt = _append_volume_context(prompt, chapter_context.volume_context)
+    prompt = _append_world_context(prompt, chapter_context.world_context)
+    prompt = _append_continuity_anchor(
+        prompt,
+        chapter_context.continuation_point,
+        chapter_number=chapter_number,
+        language=language,
+    )
+    return prompt
+
+
+def _append_generation_tail_blocks(
+    prompt: str,
+    *,
+    established_names: Optional[str] = None,
+    world_rules: Optional[str] = None,
+    style_content: Optional[str] = None,
+    target_chars: Optional[int] = None,
+) -> str:
+    """统一装配 3 条正文生成链路的近因尾块（established_names → hard_limits → style_tail）。"""
+    if established_names:
+        prompt = f"{prompt}\n{established_names}"
+    prompt = _append_hard_limits_tail(prompt, extract_world_hard_limits(world_rules))
+    prompt = _append_style_tail(prompt, style_content, target_chars)
+    return prompt
 
 
 def _extract_chapter_numbers(message: str) -> set[int]:
@@ -2745,12 +2796,9 @@ async def generate_chapter_content_stream(
                     prompt = WritingStyleManager.apply_style_to_prompt(base_prompt, style_content)
                 else:
                     prompt = base_prompt
-                prompt = _append_full_book_context(prompt, chapter_context.full_book_context)
-                prompt = _append_volume_context(prompt, chapter_context.volume_context)
-                prompt = _append_world_context(prompt, chapter_context.world_context)
-                prompt = _append_continuity_anchor(
+                prompt = _append_generation_context_blocks(
                     prompt,
-                    chapter_context.continuation_point,
+                    chapter_context,
                     chapter_number=current_chapter.chapter_number,
                     language=generation_language,
                 )
@@ -2815,9 +2863,13 @@ async def generate_chapter_content_stream(
                 established_names = await build_established_names_block(
                     db_session, project=project, chapter_number=current_chapter.chapter_number
                 )
-                if established_names:
-                    prompt = f"{prompt}\n{established_names}"
-                prompt = _append_style_tail(prompt, style_content, target_word_count)
+                prompt = _append_generation_tail_blocks(
+                    prompt,
+                    established_names=established_names,
+                    world_rules=getattr(project, "world_rules", None),
+                    style_content=style_content,
+                    target_chars=target_word_count,
+                )
                 resume_language = getattr(generate_request, "content_language", None) or "zh"
                 # 补写轮次用"未注入续写块"的提示词，避免两份尾块叠加导致模型复述
                 prompt_without_resume = prompt
@@ -3689,12 +3741,9 @@ async def _run_chapter_generation_bg(
         prompt = WritingStyleManager.apply_style_to_prompt(base_prompt, style_content)
     else:
         prompt = base_prompt
-    prompt = _append_full_book_context(prompt, chapter_context.full_book_context)
-    prompt = _append_volume_context(prompt, chapter_context.volume_context)
-    prompt = _append_world_context(prompt, chapter_context.world_context)
-    prompt = _append_continuity_anchor(
+    prompt = _append_generation_context_blocks(
         prompt,
-        chapter_context.continuation_point,
+        chapter_context,
         chapter_number=current_chapter.chapter_number,
         language=generation_language,
     )
@@ -3752,9 +3801,13 @@ async def _run_chapter_generation_bg(
     established_names = await build_established_names_block(
         db, project=project, chapter_number=current_chapter.chapter_number
     )
-    if established_names:
-        prompt = f"{prompt}\n{established_names}"
-    prompt = _append_style_tail(prompt, style_content, target_word_count)
+    prompt = _append_generation_tail_blocks(
+        prompt,
+        established_names=established_names,
+        world_rules=getattr(project, "world_rules", None),
+        style_content=style_content,
+        target_chars=target_word_count,
+    )
     resume_language = task_input.get("content_language") or "zh"
     prompt_without_resume = prompt
     resume_block, resume_content = build_resume_plan(
@@ -5723,12 +5776,9 @@ async def generate_single_chapter_for_batch(
         prompt = WritingStyleManager.apply_style_to_prompt(base_prompt, style_content)
     else:
         prompt = base_prompt
-    prompt = _append_full_book_context(prompt, chapter_context.full_book_context)
-    prompt = _append_volume_context(prompt, chapter_context.volume_context)
-    prompt = _append_world_context(prompt, chapter_context.world_context)
-    prompt = _append_continuity_anchor(
+    prompt = _append_generation_context_blocks(
         prompt,
-        chapter_context.continuation_point,
+        chapter_context,
         chapter_number=chapter.chapter_number,
         language=generation_language,
     )
@@ -5788,9 +5838,13 @@ async def generate_single_chapter_for_batch(
     established_names = await build_established_names_block(
         db_session, project=project, chapter_number=chapter.chapter_number
     )
-    if established_names:
-        prompt = f"{prompt}\n{established_names}"
-    prompt = _append_style_tail(prompt, style_content, target_word_count)
+    prompt = _append_generation_tail_blocks(
+        prompt,
+        established_names=established_names,
+        world_rules=getattr(project, "world_rules", None),
+        style_content=style_content,
+        target_chars=target_word_count,
+    )
     resume_language = content_language or "zh"
     prompt_without_resume = prompt
     resume_block, resume_content = build_resume_plan(

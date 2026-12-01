@@ -37,6 +37,15 @@ jobs:
       # several modules import memory_service, which downloads a 457MB embedding
       # model that is not in the repo (`backend/embedding/` is gitignored), and the
       # full run also takes >15 minutes.
+      # 因此本子集只能收「导入链不经过 app.api.chapters」的测试：
+      # app.api.chapters → app.services.memory_service 会在模块导入时实例化
+      # MemoryService，进而加载 457MB ONNX 模型，离线 + 仓库内无模型时直接
+      # FileNotFoundError（collection error）。下列两个测试正因此不能进子集，
+      # 只能本地跑：
+      #   - backend/tests/test_chapter_continuity_and_length.py
+      #   - backend/tests/test_world_rules_hard_limits.py
+      # 想覆盖它们的唯一低成本路径是把 memory_service 的全局实例改成惰性初始化，
+      # 属独立重构，不在此处顺手改。
       - name: Run curated backend test subset
         env:
           ONNX_EMBEDDING_OFFLINE: '1'
@@ -63,4 +72,6 @@ jobs:
             backend/tests/test_stream_output_cap_retry.py \
             backend/tests/test_output_cap_recovery.py \
             backend/tests/test_app_version_source.py \
+            backend/tests/test_chapter_output_budget.py \
+            backend/tests/test_constraint_checker.py \
             -q
