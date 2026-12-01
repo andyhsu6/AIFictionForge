@@ -275,6 +275,42 @@ def _require_full_book_budget_chars(value: Any) -> int:
     return value
 
 
+WORLD_HARD_LIMITS_HEADER = "【硬红线】"
+
+
+def extract_world_hard_limits(
+    world_rules: Optional[str],
+    *,
+    max_chars: int = 100,
+) -> str:
+    """从 project.world_rules 中确定性提取【硬红线】小节正文（供尾块近因注入）。
+
+    规则：
+    - 定位首个 `【硬红线】`，截取到下一个 `【` 或文本末尾；
+    - 支持同行或换行起写，去除首尾空白；
+    - 无该小节或正文为空时返回空串；
+    - 超出 `max_chars` 时截断并记录 WARNING 日志。
+    """
+    text = world_rules or ""
+    idx = text.find(WORLD_HARD_LIMITS_HEADER)
+    if idx < 0:
+        return ""
+    body = text[idx + len(WORLD_HARD_LIMITS_HEADER):]
+    next_section = body.find("【")
+    if next_section >= 0:
+        body = body[:next_section]
+    extracted = body.strip()
+    if not extracted:
+        return ""
+    if len(extracted) > max_chars:
+        logger.warning(
+            f"⚠️ world_rules{WORLD_HARD_LIMITS_HEADER}超长截断："
+            f"{len(extracted)} 字 > {max_chars} 字上限，仅保留前 {max_chars} 字"
+        )
+        return extracted[:max_chars]
+    return extracted
+
+
 def _build_world_context(
     project: Project,
     *,
@@ -285,6 +321,11 @@ def _build_world_context(
     parts: List[str] = []
     rules = (getattr(project, "world_rules", None) or "").strip()
     if rules:
+        if len(rules) > max_rules_chars:
+            logger.warning(
+                f"⚠️ world_rules 超长截断：{len(rules)} 字 > {max_rules_chars} 字上限，"
+                "尾部规则未注入世界观上下文"
+            )
         parts.append(f"世界规则与力量体系：{rules[:max_rules_chars]}")
     atmosphere = (getattr(project, "world_atmosphere", None) or "").strip()
     if atmosphere:
