@@ -1109,3 +1109,155 @@ async def test_world_sync_merges_valid_claims_and_rejects_invalid(db_session):
     assert stats["claims_rejected"] == 1
     facts = json.loads(project.world_facts)
     assert [fact["text"] for fact in facts] == ["占位议会统治占位城邦"]
+
+
+async def test_incremental_sync_merges_with_existing_profile_facts_before_rendering(db_session):
+    """增量同步必须先合并历史 profile_facts 再渲染，不得用单批增量覆写旧性格与背景。"""
+    await _seed(
+        db_session,
+        chapters=[
+            (1, "第1章占位正文。角色甲出身寒门，性情沉稳克制。"),
+            (10, "第10章占位正文。角色甲重情守信，接掌边城防务。"),
+        ],
+    )
+    existing_facts = [
+        {
+            "field": "personality",
+            "claim": "沉稳克制",
+            "quote": "角色甲出身寒门，性情沉稳克制",
+            "chapter_number": 1,
+            "inferred": False,
+        },
+        {
+            "field": "background",
+            "claim": "出身寒门",
+            "quote": "角色甲出身寒门，性情沉稳克制",
+            "chapter_number": 1,
+            "inferred": False,
+        },
+    ]
+    character = Character(
+        project_id=PROJECT_ID,
+        name="角色甲",
+        personality="沉稳克制",
+        background="出身寒门",
+        profile_facts=json.dumps(existing_facts, ensure_ascii=False),
+        ai_profile_snapshot=json.dumps(
+            {"personality": "沉稳克制", "background": "出身寒门"}, ensure_ascii=False
+        ),
+        profile_synced_through_chapter=5,
+    )
+    db_session.add(character)
+    await db_session.commit()
+
+    ai = FakeAIService(
+        _facts_payload(
+            "角色甲",
+            facts=[
+                {
+                    "field": "personality",
+                    "claim": "重情守信",
+                    "quote": "角色甲重情守信，接掌边城防务",
+                    "chapter_number": 10,
+                    "inferred": False,
+                },
+                {
+                    "field": "background",
+                    "claim": "接掌边城防务",
+                    "quote": "角色甲重情守信，接掌边城防务",
+                    "chapter_number": 10,
+                    "inferred": False,
+                },
+            ],
+        )
+    )
+
+    stats = await character_profile_sync_service.sync(
+        db=db_session, user_id=USER_ID, project_id=PROJECT_ID, through_chapter=10, ai_service=ai
+    )
+
+    refreshed = await _character(db_session, "角色甲")
+    assert refreshed.personality == "沉稳克制、重情守信"
+    assert refreshed.background == "出身寒门、接掌边城防务"
+    assert refreshed.profile_synced_through_chapter == 10
+    assert stats["fields_updated"] == 2
+    stored_claims = [f["claim"] for f in json.loads(refreshed.profile_facts)]
+    assert stored_claims == ["沉稳克制", "重情守信", "出身寒门", "接掌边城防务"]
+
+
+async def test_incremental_sync_dry_run_matches_real_merged_render(db_session):
+    """增量同步 dry_run 预览结果必须与真实落库的合并渲染结果一致，且不写库。"""
+    from app.services.character_profile_sync_service import ProfileDiffCollector
+
+    await _seed(
+        db_session,
+        chapters=[
+            (1, "第1章占位正文。角色甲出身寒门，性情沉稳克制。"),
+            (10, "第10章占位正文。角色甲重情守信，接掌边城防务。"),
+        ],
+    )
+    existing_facts = [
+        {
+            "field": "personality",
+            "claim": "沉稳克制",
+            "quote": "角色甲出身寒门，性情沉稳克制",
+            "chapter_number": 1,
+            "inferred": False,
+        },
+        {
+            "field": "background",
+            "claim": "出身寒门",
+            "quote": "角色甲出身寒门，性情沉稳克制",
+            "chapter_number": 1,
+            "inferred": False,
+        },
+    ]
+    character = Character(
+        project_id=PROJECT_ID,
+        name="角色甲",
+        personality="沉稳克制",
+        background="出身寒门",
+        profile_facts=json.dumps(existing_facts, ensure_ascii=False),
+        ai_profile_snapshot=json.dumps(
+            {"personality": "沉稳克制", "background": "出身寒门"}, ensure_ascii=False
+        ),
+        profile_synced_through_chapter=5,
+    )
+    db_session.add(character)
+    await db_session.commit()
+    char_id = character.id
+
+    ai = FakeAIService(
+        _facts_payload(
+            "角色甲",
+            facts=[
+                {
+                    "field": "background",
+                    "claim": "接掌边城防务",
+                    "quote": "角色甲重情守信，接掌边城防务",
+                    "chapter_number": 10,
+                    "inferred": False,
+                }
+            ],
+        )
+    )
+    collector = ProfileDiffCollector()
+    await character_profile_sync_service.sync(
+        db=db_session,
+        user_id=USER_ID,
+        project_id=PROJECT_ID,
+        through_chapter=10,
+        ai_service=ai,
+        dry_run=True,
+        collector=collector,
+    )
+
+    entry = collector.entities[char_id]
+    by_field = {row["field"]: row for row in entry["fields"]}
+    assert by_field["background"]["old"] == "出身寒门"
+    assert by_field["background"]["new"] == "出身寒门、接掌边城防务"
+    assert by_field["background"]["action"] == "change"
+
+    refreshed = await _character(db_session, "角色甲")
+    assert refreshed.background == "出身寒门"
+    assert refreshed.profile_synced_through_chapter == 5
