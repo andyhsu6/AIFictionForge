@@ -16,6 +16,7 @@ class CharacterBase(BaseModel):
     personality: Optional[str] = Field(None, description="性格特点/组织特性")
     background: Optional[str] = Field(None, description="背景故事")
     appearance: Optional[str] = Field(None, description="外貌特征")
+    preferences: Optional[str] = Field(None, description="习惯与偏好（香氛/饮食忌口/随身器物/固定习惯）")
     relationships: Optional[str] = Field(None, description="人际关系(JSON)")
     organization_type: Optional[str] = Field(None, description="组织类型")
     organization_purpose: Optional[str] = Field(None, description="组织目的")
@@ -34,6 +35,7 @@ class CharacterCreate(BaseModel):
     personality: Optional[str] = Field(None, description="性格特点/组织特性")
     background: Optional[str] = Field(None, description="背景故事")
     appearance: Optional[str] = Field(None, description="外貌特征")
+    preferences: Optional[str] = Field(None, description="习惯与偏好（香氛/饮食忌口/随身器物/固定习惯）")
     organization_type: Optional[str] = Field(None, description="组织类型")
     organization_purpose: Optional[str] = Field(None, description="组织目的")
     organization_members: Optional[str] = Field(None, description="组织成员(JSON)")
@@ -62,6 +64,7 @@ class CharacterUpdate(BaseModel):
     personality: Optional[str] = None
     background: Optional[str] = None
     appearance: Optional[str] = None
+    preferences: Optional[str] = None
     organization_type: Optional[str] = None
     organization_purpose: Optional[str] = None
     organization_members: Optional[str] = None
@@ -173,7 +176,7 @@ class CharacterProfileRefreshSelectionItem(BaseModel):
     entity_id: str = Field(..., description="实体ID（角色/组织）")
     fields: List[str] = Field(
         default_factory=list,
-        description="要应用的档案字段（personality/background/appearance/current_state）",
+        description="要应用的档案字段（personality/background/appearance/preferences/current_state）",
     )
 
 
