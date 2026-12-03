@@ -969,7 +969,7 @@ export default interface Resources {
     "organizationType": "类型：",
     "personality": "性格：",
     "powerLevel": "势力等级：",
-    "preferences": "习惯与偏好：",
+    "preferences": "偏好：",
     "purpose": "目的：",
     "quoteLabel": "原文",
     "relationships": "关系：",
@@ -2804,6 +2804,7 @@ export default interface Resources {
       "field_invalid": "字段无效",
       "inferred_not_allowed": "不允许推断",
       "org_personality_dropped": "组织性格已丢弃",
+      "org_preferences_dropped": "组织偏好已丢弃",
       "quote_invalid": "引文无效",
       "quote_not_found": "引文未命中"
     },

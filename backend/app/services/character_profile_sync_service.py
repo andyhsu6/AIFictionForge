@@ -54,6 +54,7 @@ from app.services.world_facts import (
     validate_world_facts_claims,
 )
 from app.services.profile_facts import (
+    ORG_EXCLUDED_FIELDS,
     PROFILE_FACTS_PROMPT_ENABLED,
     filter_org_profile_values,
     merge_profile_facts,
@@ -350,8 +351,8 @@ def _render_profiles(characters: Iterable[Character]) -> str:
         if aliases:
             lines.append(f"  别名：{'、'.join(aliases)}")
         for field in PROFILE_FIELDS:
-            # issue #210：组织不设 personality，存量值也不再喂回模型（否则 prompt 自相矛盾）
-            if character.is_organization and field == "personality":
+            # issue #210：组织不设 personality / preferences，存量值也不再喂回模型（否则 prompt 自相矛盾）
+            if character.is_organization and field in ORG_EXCLUDED_FIELDS:
                 continue
             value = getattr(character, field, None)
             if value:

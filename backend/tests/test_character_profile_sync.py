@@ -1342,3 +1342,27 @@ def test_rerender_character_fields_from_facts_updates_preferences_and_respects_m
     )
     _rerender_character_fields_from_facts(manual_char, kept_facts)
     assert manual_char.preferences == "作者手写偏好"
+
+
+def test_render_profiles_omits_org_personality_and_preferences():
+    """组织存量脏 personality/preferences 不得拼入刷新上下文喂给模型。"""
+    from app.services.character_profile_sync_service import _render_profiles
+
+    org = Character(
+        name="占位组织",
+        is_organization=True,
+        personality="脏组织性格",
+        preferences="脏组织偏好",
+        background="立于城北",
+    )
+    person = Character(
+        name="占位角色",
+        is_organization=False,
+        personality="沉稳",
+        preferences="喜饮清茶",
+    )
+    rendered = _render_profiles([org, person])
+    assert "脏组织性格" not in rendered
+    assert "脏组织偏好" not in rendered
+    assert "立于城北" in rendered
+    assert "喜饮清茶" in rendered

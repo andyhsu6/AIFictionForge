@@ -72,6 +72,7 @@
     "field_invalid": "Invalid field",
     "inferred_not_allowed": "Inference not allowed",
     "org_personality_dropped": "Organization personality dropped",
+    "org_preferences_dropped": "Organization preferences dropped",
     "quote_invalid": "Invalid quote",
     "quote_not_found": "Quote not found"
   },

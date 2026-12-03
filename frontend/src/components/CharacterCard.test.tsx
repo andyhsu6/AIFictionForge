@@ -165,7 +165,7 @@ describe('CharacterCard uniform height', () => {
     };
 
     render(<CharacterCard character={personalCharacter} onDelete={vi.fn()} />);
-    expect(screen.getByText('习惯与偏好：')).toBeInTheDocument();
+    expect(screen.getByText('偏好：')).toBeInTheDocument();
     expect(screen.getByText('喜饮清茶，习惯清晨散步，偏爱安静环境')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '查看档案依据' }));
@@ -174,7 +174,7 @@ describe('CharacterCard uniform height', () => {
     cleanup();
 
     render(<CharacterCard character={orgWithPreferences} onDelete={vi.fn()} />);
-    expect(screen.queryByText('习惯与偏好：')).toBeNull();
+    expect(screen.queryByText('偏好：')).toBeNull();
     expect(screen.queryByText('不应显示的组织偏好文案')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '查看档案依据' }));

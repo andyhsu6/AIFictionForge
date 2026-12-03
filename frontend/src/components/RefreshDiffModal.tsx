@@ -105,6 +105,7 @@ const REJECTION_KEYS = [
   'chapter_invalid',
   'inferred_not_allowed',
   'org_personality_dropped',
+  'org_preferences_dropped',
 ] as const;
 
 export default function RefreshDiffModal({ open, plan, applying, result, onCancel, onApply }: RefreshDiffModalProps) {
