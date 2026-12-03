@@ -37,6 +37,7 @@ interface CharacterFormValues {
   role_type?: string;
   personality?: string;
   appearance?: string;
+  preferences?: string;
   background?: string;
   main_career_id?: string;
   main_career_stage?: number;
@@ -61,6 +62,7 @@ interface CharacterCreateData {
   role_type?: string;
   personality?: string;
   appearance?: string;
+  preferences?: string;
   background?: string;
   main_career_id?: string;
   main_career_stage?: number;
@@ -82,6 +84,7 @@ interface CharacterUpdateData {
   role_type?: string;
   personality?: string;
   appearance?: string;
+  preferences?: string;
   background?: string;
   main_career_id?: string;
   main_career_stage?: number;
@@ -274,6 +277,7 @@ export default function Characters() {
         createData.role_type = values.role_type || 'supporting';
         createData.personality = values.personality;
         createData.appearance = values.appearance;
+        createData.preferences = values.preferences;
         createData.background = values.background;
         
         // 职业字段
@@ -331,6 +335,9 @@ export default function Characters() {
       // 提取副职业数据，剩余的作为更新数据
       const { sub_career_data: subCareerData, ...restValues } = values;
       const updateData: CharacterUpdateData = { ...restValues };
+      if (editingCharacter.is_organization) {
+        delete updateData.preferences;
+      }
 
       // 转换为sub_careers格式
       if (subCareerData && Array.isArray(subCareerData) && subCareerData.length > 0) {
@@ -961,6 +968,11 @@ export default function Characters() {
                 </Col>
               </Row>
 
+              {/* 习惯与偏好 */}
+              <Form.Item label={t('form.preferences')} name="preferences" style={{ marginBottom: 12 }}>
+                <TextArea rows={2} placeholder={t('placeholder.preferences')} />
+              </Form.Item>
+
               {/* 人际关系（只读，由关系管理页面维护） */}
               {editingCharacter?.relationships && (
                 <Form.Item label={t('form.relationshipsReadonly')} style={{ marginBottom: 12 }}>
@@ -1251,6 +1263,11 @@ export default function Characters() {
                   </Form.Item>
                 </Col>
               </Row>
+
+              {/* 习惯与偏好 */}
+              <Form.Item label={t('form.preferences')} name="preferences" style={{ marginBottom: 12 }}>
+                <TextArea rows={2} placeholder={t('placeholder.preferences')} />
+              </Form.Item>
 
               {/* 第三行：角色背景 */}
               <Form.Item label={t('form.backgroundCharacter')} name="background" style={{ marginBottom: 12 }}>

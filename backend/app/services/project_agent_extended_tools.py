@@ -314,7 +314,7 @@ EXTENDED_TOOL_SPECS: list[dict[str, Any]] = [
         "description": "创建或删除角色/旧版组织记录；执行前必须确认。更新请使用 update_character。",
         "parameters": _schema({"action": {"type": "string", "enum": ["create", "delete"]}, "character_id": ID, "data": _data_schema(
             "角色字段：name（必填）、age、gender、role_type、personality、background、"
-            "appearance、current_state、status、traits；组织实体设 is_organization=true，"
+            "appearance、preferences、current_state、status、traits；组织实体设 is_organization=true，"
             "并可给 organization_type / organization_purpose。"
         )}, ["action"]),
         "risk_level": 2,
@@ -415,7 +415,7 @@ class ProjectAgentExtendedTools:
 
     CHARACTER_FIELDS = {
         "name", "age", "gender", "is_organization", "role_type", "personality",
-        "background", "appearance", "organization_type", "organization_purpose",
+        "background", "appearance", "preferences", "organization_type", "organization_purpose",
         "traits", "avatar_url", "status", "status_changed_chapter",
         "current_state", "state_updated_chapter",
     }

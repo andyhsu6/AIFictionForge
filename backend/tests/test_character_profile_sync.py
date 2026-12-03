@@ -1261,3 +1261,108 @@ async def test_incremental_sync_dry_run_matches_real_merged_render(db_session):
     refreshed = await _character(db_session, "角色甲")
     assert refreshed.background == "出身寒门"
     assert refreshed.profile_synced_through_chapter == 5
+
+
+def test_profile_fingerprint_changes_when_preferences_change():
+    from app.services.character_profile_sync_service import profile_fingerprint
+
+    char = Character(id="c-fp-1", name="角色甲", preferences="喜饮苦茶")
+    fp1 = profile_fingerprint(char)
+    char.preferences = "喜饮苦茶、随身携旧折扇"
+    fp2 = profile_fingerprint(char)
+    assert fp1 != fp2
+
+
+def test_org_entry_drops_preferences_from_legacy_and_facts():
+    org = Character(name="占位组织", is_organization=True, preferences=None)
+    entry = {"fields": {"preferences": "喜焚沉香", "background": "立于城北"}}
+    asyncio.run(
+        character_profile_sync_service._apply_entry(
+            db=None, character=org, entry=entry, stats=_stats()
+        )
+    )
+    assert org.preferences is None
+    assert org.background == "立于城北"
+
+    org2 = Character(name="占位组织乙", is_organization=True, preferences=None)
+    facts_entry = {
+        "profile_facts": [
+            {
+                "field": "preferences",
+                "claim": "喜焚沉香",
+                "quote": "占位正文甲。占位正文乙",
+                "chapter_number": 1,
+                "inferred": False,
+            },
+            {
+                "field": "background",
+                "claim": "立于城北",
+                "quote": "占位正文甲。占位正文乙",
+                "chapter_number": 1,
+                "inferred": False,
+            },
+        ]
+    }
+    asyncio.run(
+        character_profile_sync_service._apply_entry(
+            db=None,
+            character=org2,
+            entry=facts_entry,
+            stats=_stats(),
+            chapters_by_number={1: "占位正文甲。占位正文乙"},
+        )
+    )
+    assert org2.preferences is None
+    assert org2.background == "立于城北"
+
+
+def test_rerender_character_fields_from_facts_updates_preferences_and_respects_manual_edit():
+    from app.services.derived_state import _rerender_character_fields_from_facts
+
+    # AI 写入过的 preferences 在删章裁剪事实后同步回退/重渲染
+    ai_char = Character(
+        name="角色甲",
+        is_organization=False,
+        preferences="喜饮苦茶、后期新增偏好",
+        ai_profile_snapshot=json.dumps({"preferences": "喜饮苦茶、后期新增偏好"}, ensure_ascii=False),
+    )
+    kept_facts = [
+        {"field": "preferences", "claim": "喜饮苦茶", "quote": "他素来喜饮苦茶", "chapter_number": 1, "inferred": False}
+    ]
+    _rerender_character_fields_from_facts(ai_char, kept_facts)
+    assert ai_char.preferences == "喜饮苦茶"
+    assert json.loads(ai_char.ai_profile_snapshot)["preferences"] == "喜饮苦茶"
+
+    # 用户手改过的 preferences 必须保留
+    manual_char = Character(
+        name="角色乙",
+        is_organization=False,
+        preferences="作者手写偏好",
+        ai_profile_snapshot=json.dumps({"preferences": "AI旧偏好"}, ensure_ascii=False),
+    )
+    _rerender_character_fields_from_facts(manual_char, kept_facts)
+    assert manual_char.preferences == "作者手写偏好"
+
+
+def test_render_profiles_omits_org_personality_and_preferences():
+    """组织存量脏 personality/preferences 不得拼入刷新上下文喂给模型。"""
+    from app.services.character_profile_sync_service import _render_profiles
+
+    org = Character(
+        name="占位组织",
+        is_organization=True,
+        personality="脏组织性格",
+        preferences="脏组织偏好",
+        background="立于城北",
+    )
+    person = Character(
+        name="占位角色",
+        is_organization=False,
+        personality="沉稳",
+        preferences="喜饮清茶",
+    )
+    rendered = _render_profiles([org, person])
+    assert "脏组织性格" not in rendered
+    assert "脏组织偏好" not in rendered
+    assert "立于城北" in rendered
+    assert "喜饮清茶" in rendered

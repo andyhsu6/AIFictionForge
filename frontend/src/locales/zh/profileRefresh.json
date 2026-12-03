@@ -35,6 +35,7 @@
     "organization_type": "组织类型",
     "personality": "性格",
     "power_level": "势力等级",
+    "preferences": "习惯与偏好",
     "role_type": "角色定位"
   },
   "fieldsWritten": "写入 {{count}} 个字段",
@@ -65,6 +66,7 @@
     "field_invalid": "字段无效",
     "inferred_not_allowed": "不允许推断",
     "org_personality_dropped": "组织性格已丢弃",
+    "org_preferences_dropped": "组织偏好已丢弃",
     "quote_invalid": "引文无效",
     "quote_not_found": "引文未命中"
   },

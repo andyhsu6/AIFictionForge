@@ -766,6 +766,7 @@ export const characterApi = {
     personality?: string;
     background?: string;
     appearance?: string;
+    preferences?: string;
     relationships?: string;
     organization_type?: string;
     organization_purpose?: string;

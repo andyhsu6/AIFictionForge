@@ -172,6 +172,7 @@ async def get_characters(
             "personality": char.personality,
             "background": char.background,
             "appearance": char.appearance,
+            "preferences": None if char.is_organization else char.preferences,
             # issue #190：原始 JSON 文本，由 CharacterResponse 的校验器解析成数组
             "profile_facts": char.profile_facts,
             "profile_facts_updated_at": char.profile_facts_updated_at,
@@ -252,6 +253,7 @@ async def get_project_characters(
             "personality": char.personality,
             "background": char.background,
             "appearance": char.appearance,
+            "preferences": None if char.is_organization else char.preferences,
             # issue #190：原始 JSON 文本，由 CharacterResponse 的校验器解析成数组
             "profile_facts": char.profile_facts,
             "profile_facts_updated_at": char.profile_facts_updated_at,
@@ -323,6 +325,7 @@ async def get_character(
         "personality": character.personality,
         "background": character.background,
         "appearance": character.appearance,
+        "preferences": None if character.is_organization else character.preferences,
         "relationships": rel_summary,
         "organization_type": character.organization_type,
         "organization_purpose": character.organization_purpose,
@@ -542,8 +545,9 @@ async def update_character(
     for field, value in update_data.items():
         setattr(character, field, value)
     if character.is_organization:
-        # 角色翻转为组织时，旧性格文本一并作废：组织没有这个字段
+        # 角色翻转为组织时，旧性格与偏好文本一并作废：组织没有这些字段
         character.personality = None
+        character.preferences = None
     
     # 如果是组织且有需要同步的字段，更新 Organization 表
     if character.is_organization and org_fields:
@@ -585,6 +589,7 @@ async def update_character(
         "personality": character.personality,
         "background": character.background,
         "appearance": character.appearance,
+        "preferences": None if character.is_organization else character.preferences,
         "relationships": rel_summary,
         "organization_type": character.organization_type,
         "organization_purpose": character.organization_purpose,
@@ -712,6 +717,7 @@ async def create_character(
             personality=None if character_data.is_organization else character_data.personality,  # #210
             background=character_data.background,
             appearance=character_data.appearance,
+            preferences=None if character_data.is_organization else character_data.preferences,
             organization_type=character_data.organization_type,
             organization_purpose=character_data.organization_purpose,
             traits=character_data.traits,
@@ -824,6 +830,7 @@ async def create_character(
             "personality": character.personality,
             "background": character.background,
             "appearance": character.appearance,
+            "preferences": None if character.is_organization else character.preferences,
             "relationships": "",
             "organization_type": character.organization_type,
             "organization_purpose": character.organization_purpose,
@@ -1137,6 +1144,7 @@ async def generate_character_stream(
                 personality=None if is_organization else character_data.get("personality", ""),  # #210
                 background=character_data.get("background", ""),
                 appearance=character_data.get("appearance", ""),
+                preferences=None if is_organization else character_data.get("preferences"),
                 organization_type=character_data.get("organization_type") if is_organization else None,
                 organization_purpose=character_data.get("organization_purpose") if is_organization else None,
                 traits=traits_json,

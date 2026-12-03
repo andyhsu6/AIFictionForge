@@ -71,6 +71,7 @@ interface CharacterDetail {
   personality: string;
   background: string;
   appearance: string;
+  preferences?: string;
   organization_type: string;
   organization_purpose: string;
   organization_members: string;
@@ -1485,6 +1486,7 @@ export default function RelationshipGraph() {
                   <>
                     {renderCareerTags()}
                     <InfoField label={t('detail.appearance')} value={nodeDetail.appearance} rows={2} />
+                    <InfoField label={t('detail.preferences')} value={nodeDetail.preferences} rows={2} />
                     <InfoField label={t('detail.personality')} value={nodeDetail.personality} rows={3} />
                     <InfoField label={t('detail.background')} value={nodeDetail.background} rows={4} />
 

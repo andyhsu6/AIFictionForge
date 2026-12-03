@@ -565,25 +565,37 @@ export default function Organizations() {
                       </Descriptions.Item>
                     )}
                   </Descriptions>
-                  {(selectedOrg.profile_facts?.length ?? 0) > 0 && (
-                    <Button
-                      type="link"
-                      size="small"
-                      icon={<ReadOutlined />}
-                      aria-label={tCharacterCard('sourceLabel')}
-                      onClick={() => setSourceModalOpen(true)}
-                    >
-                      {tCharacterCard('sourceLabel')}
-                    </Button>
-                  )}
+                  {(() => {
+                    const orgProfileFacts = (selectedOrg.profile_facts ?? []).filter(
+                      (fact) => fact.field !== 'personality' && fact.field !== 'preferences',
+                    );
+                    return (
+                      <>
+                        {orgProfileFacts.length > 0 && (
+                          <Button
+                            type="link"
+                            size="small"
+                            icon={<ReadOutlined />}
+                            aria-label={tCharacterCard('sourceLabel')}
+                            onClick={() => setSourceModalOpen(true)}
+                          >
+                            {tCharacterCard('sourceLabel')}
+                          </Button>
+                        )}
+                      </>
+                    );
+                  })()}
                 </Card>
                 <ProfileSourceModal
                   open={sourceModalOpen}
                   onClose={() => setSourceModalOpen(false)}
                   title={selectedOrg.name}
-                  facts={selectedOrg.profile_facts ?? []}
+                  facts={(selectedOrg.profile_facts ?? []).filter(
+                    (fact) => fact.field !== 'personality' && fact.field !== 'preferences',
+                  )}
                   updatedAt={selectedOrg.updated_at}
                   factsUpdatedAt={selectedOrg.profile_facts_updated_at}
+                  isOrganization
                 />
 
                 <Card

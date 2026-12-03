@@ -591,3 +591,68 @@ def test_apply_rendered_profile_keeps_character_personality():
     assert wrote is True
     assert item["personality"] == "性情沉稳"
     assert [f["field"] for f in item["profile_facts"]] == ["personality"]
+
+
+def test_missing_profile_fields_excludes_preferences():
+    """拆书导入 _PROFILE_REQUIRED_FIELDS 严禁包含 preferences，无喜好角色不触发多余补全。"""
+    assert "preferences" not in bis._PROFILE_REQUIRED_FIELDS
+    entity = _character(CHAR_A, preferences=None)
+    assert bis._missing_profile_fields(entity) == []
+
+
+async def test_profile_facts_persists_preferences_for_character_only(
+    db_session, patched_prompts, monkeypatch
+):
+    """facts 模式：个人角色 preferences 落库并进快照，组织实体 preferences 被剥离。"""
+    project = await _seed(db_session)
+
+    def generation(_prompt):
+        return [
+            {
+                "name": CHAR_A,
+                "role_type": "supporting",
+                "profile_facts": [
+                    {
+                        "field": "preferences",
+                        "claim": "常年佩戴木牌",
+                        "quote": _FACT_QUOTE,
+                        "chapter_number": 1,
+                        "inferred": False,
+                    }
+                ],
+            },
+            {
+                "name": ORG_NAME,
+                "is_organization": True,
+                "role_type": "supporting",
+                "profile_facts": [
+                    {
+                        "field": "preferences",
+                        "claim": "成员喜饮清茶",
+                        "quote": _FACT_QUOTE,
+                        "chapter_number": 1,
+                        "inferred": False,
+                    },
+                    {
+                        "field": "background",
+                        "claim": "立足占位城镇",
+                        "quote": _FACT_QUOTE,
+                        "chapter_number": 1,
+                        "inferred": False,
+                    },
+                ],
+            },
+        ]
+
+    ai_service, _ = _install_ai_service(monkeypatch, generation=generation)
+    created = await _run(project, db_session, ai_service, profile_stats={})
+    assert created == 2
+
+    rows = {c.name: c for c in (await db_session.execute(select(Character))).scalars().all()}
+    assert rows[CHAR_A].preferences == "常年佩戴木牌"
+    snapshot = json.loads(rows[CHAR_A].ai_profile_snapshot)
+    assert snapshot.get("preferences") == "常年佩戴木牌"
+
+    assert rows[ORG_NAME].preferences is None
+    org_snapshot = json.loads(rows[ORG_NAME].ai_profile_snapshot)
+    assert org_snapshot.get("preferences") is None

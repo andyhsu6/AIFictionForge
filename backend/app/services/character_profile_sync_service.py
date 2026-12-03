@@ -54,6 +54,7 @@ from app.services.world_facts import (
     validate_world_facts_claims,
 )
 from app.services.profile_facts import (
+    ORG_EXCLUDED_FIELDS,
     PROFILE_FACTS_PROMPT_ENABLED,
     filter_org_profile_values,
     merge_profile_facts,
@@ -64,7 +65,7 @@ from app.services.profile_facts import (
 logger = get_logger(__name__)
 
 # 允许 AI 回流的档案字段
-PROFILE_FIELDS = ("personality", "background", "appearance", "current_state")
+PROFILE_FIELDS = ("personality", "background", "appearance", "preferences", "current_state")
 
 # 允许 AI 回流的世界设定字段（title/theme/genre/description 不动）
 WORLD_FIELDS = ("world_time_period", "world_location", "world_atmosphere", "world_rules")
@@ -120,6 +121,7 @@ _PROMPT_TEMPLATE = """请根据下列章节正文，更新角色/组织档案。
         "personality": "稳定的性格特质（形容词/短句），无新信息填 null；组织不要输出该字段",
         "background": "背景故事，无新信息填 null",
         "appearance": "稳定的外貌与常驻装束，无新信息填 null",
+        "preferences": "跨章稳定的习惯与偏好（香氛/饮食忌口/随身器物/固定习惯），无新信息填 null；组织不要输出该字段",
         "current_state": "当前处境与心理状态，无新信息填 null"
       }},
       "organizations": [
@@ -349,8 +351,8 @@ def _render_profiles(characters: Iterable[Character]) -> str:
         if aliases:
             lines.append(f"  别名：{'、'.join(aliases)}")
         for field in PROFILE_FIELDS:
-            # issue #210：组织不设 personality，存量值也不再喂回模型（否则 prompt 自相矛盾）
-            if character.is_organization and field == "personality":
+            # issue #210：组织不设 personality / preferences，存量值也不再喂回模型（否则 prompt 自相矛盾）
+            if character.is_organization and field in ORG_EXCLUDED_FIELDS:
                 continue
             value = getattr(character, field, None)
             if value:
@@ -394,6 +396,7 @@ def profile_fingerprint(character: Character) -> str:
         "personality": getattr(character, "personality", None),
         "background": getattr(character, "background", None),
         "appearance": getattr(character, "appearance", None),
+        "preferences": getattr(character, "preferences", None),
         "current_state": getattr(character, "current_state", None),
         "profile_facts": character.profile_facts,
         "profile_facts_updated_at": _iso(character.profile_facts_updated_at),

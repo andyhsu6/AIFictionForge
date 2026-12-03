@@ -110,7 +110,7 @@ function fieldLabel(field: string, t: TFunction<'projectAgentPanel'>): string {
     title: t('fieldLabels.title'), description: t('fieldLabels.description'), theme: t('fieldLabels.theme'), genre: t('fieldLabels.genre'),
     target_words: t('fieldLabels.target_words'), status: t('fieldLabels.status'), content: t('fieldLabels.content'), summary: t('fieldLabels.summary'),
     name: t('fieldLabels.name'), age: t('fieldLabels.age'), gender: t('fieldLabels.gender'), role_type: t('fieldLabels.role_type'),
-    personality: t('fieldLabels.personality'), background: t('fieldLabels.background'), appearance: t('fieldLabels.appearance'), traits: t('fieldLabels.traits'),
+    personality: t('fieldLabels.personality'), background: t('fieldLabels.background'), appearance: t('fieldLabels.appearance'), preferences: t('fieldLabels.preferences'), traits: t('fieldLabels.traits'),
     world_time_period: t('fieldLabels.world_time_period'), world_location: t('fieldLabels.world_location'),
     world_atmosphere: t('fieldLabels.world_atmosphere'), world_rules: t('fieldLabels.world_rules'),
     chapter_count: t('fieldLabels.chapter_count'), narrative_perspective: t('fieldLabels.narrative_perspective'),

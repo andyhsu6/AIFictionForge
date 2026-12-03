@@ -3805,6 +3805,7 @@ class BookImportService:
                 personality=None if is_organization else item.get("personality"),
                 background=item.get("background"),
                 appearance=item.get("appearance"),
+                preferences=None if is_organization else item.get("preferences"),
                 # issue #173：current_state 已在提示词里要求生成，旧实现只生成不落库
                 current_state=item.get("current_state"),
                 organization_type=item.get("organization_type") if is_organization else None,
@@ -3823,6 +3824,7 @@ class BookImportService:
                     personality=None if is_organization else item.get("personality"),
                     background=item.get("background"),
                     appearance=item.get("appearance"),
+                    preferences=None if is_organization else item.get("preferences"),
                     current_state=item.get("current_state"),
                 ),
                 # issue #190：档案事实落库做溯源（渲染文本由这些事实拼出）

@@ -33,13 +33,16 @@ PROFILE_FACTS_PROMPT_ENABLED = os.getenv("PROFILE_FACTS_PROMPT", "1").strip().lo
     "no",
 }
 
-FACT_FIELDS = ("personality", "background", "appearance")  # current_state 由章节分析链路拥有，不在范围内
+FACT_FIELDS = ("personality", "background", "appearance", "preferences")  # current_state 由章节分析链路拥有，不在范围内
 MIN_QUOTE_CHARS = 8
 MAX_CLAIM_CHARS = 60
 MAX_FACTS_PER_FIELD = 6
 # 按字段的渲染条数上限：background 承载身份/师承/经历，信息密度最高；
-# appearance 靠 2-4 条覆盖体态/容貌/衣着，再多就是同义堆叠。
-FACT_FIELD_LIMITS = {"personality": 6, "background": 8, "appearance": 4}
+# appearance 靠 2-4 条覆盖体态/容貌/衣着，preferences 只留少量稳定习惯，再多就是堆叠。
+FACT_FIELD_LIMITS = {"personality": 6, "background": 8, "appearance": 4, "preferences": 4}
+# 组织档案只保留 background 与 appearance（issue #210）：性格与习惯偏好都属于
+# 组织不应拥有的个体特征，代码层按 kind 硬丢弃，不依赖提示词。
+ORG_EXCLUDED_FIELDS = frozenset({"personality", "preferences"})
 # background 首尾双锚配额：最早确立的 3 条核心身世永久锁定不被挤出，后 5 条按最新里程碑滚动
 BACKGROUND_ANCHOR_SLOTS = 3
 BACKGROUND_ROLLING_SLOTS = 5
@@ -127,6 +130,7 @@ _STAT_KEYS = (
     "chapter_invalid",
     "inferred_not_allowed",
     "org_personality_dropped",
+    "org_preferences_dropped",
     "chapter_corrected",
 )
 
@@ -324,11 +328,15 @@ def validate_profile_facts(
             stats["field_invalid"] += 1
             continue
 
-        # 组织不设 personality（issue #210）：模型分不清「组织作风」与
-        # 「作为/资源/结构/立场」，三轮实测放宽与收紧都会把后四类写成性格。
+        # 组织只保留 background 与 appearance（issue #210）：模型分不清「组织作风」
+        # 与「作为/资源/结构/立场」，也分不清「成员个人习惯」与「组织特征」，
+        # 三轮实测放宽与收紧都会写出不该有的字段。
         # 这里按 kind 硬丢弃，不依赖提示词——提示词只是让模型少产出，代码才是保证。
-        if kind == "organization" and field == "personality":
-            stats["org_personality_dropped"] += 1
+        if kind == "organization" and field in ORG_EXCLUDED_FIELDS:
+            if field == "personality":
+                stats["org_personality_dropped"] += 1
+            else:
+                stats["org_preferences_dropped"] += 1
             continue
 
         claim = raw.get("claim")
@@ -411,9 +419,9 @@ def render_profile(facts: list[dict], *, kind: str = "character") -> dict[str, s
     事实的**存活集合**与输入顺序无关，但多父簇场景下的相对次序不保证等于源顺序。
     复杂度 O(n²)：落库路径已按字段封顶，单批 payload 未封顶时仍可正常运行。
 
-    ``kind="organization"`` 时不出 ``personality`` 段：该字段对组织已取消
-    （issue #210），这里再兜一道，保证即使调用方绕过了 validate 也不会渲染出来。
-    其余字段的渲染规则与角色相同。
+    ``kind="organization"`` 时不出 ``ORG_EXCLUDED_FIELDS``（personality / preferences）
+    对应的段：这两个字段对组织已取消（issue #210），这里再兜一道，保证即使调用方
+    绕过了 validate 也不会渲染出来。其余字段的渲染规则与角色相同。
     """
     buckets: dict[str, list[tuple[int, str, str]]] = {field: [] for field in FACT_FIELDS}
     seen: dict[str, set[str]] = {field: set() for field in FACT_FIELDS}
@@ -425,7 +433,7 @@ def render_profile(facts: list[dict], *, kind: str = "character") -> dict[str, s
         field = fact.get("field")
         if field not in FACT_FIELDS:
             continue
-        if kind == "organization" and field == "personality":
+        if kind == "organization" and field in ORG_EXCLUDED_FIELDS:
             continue
         claim = fact.get("claim")
         if not isinstance(claim, str):
@@ -565,38 +573,43 @@ def parse_profile_payload(payload: Any) -> ParsedProfile:
 
 
 def strip_org_personality(item: dict, facts: list[dict]) -> list[dict]:
-    """组织不设 personality（issue #210）：清掉顶层字段，并过滤溯源事实。
+    """组织只保留 background 与 appearance（issue #210）：清掉排除字段，并过滤溯源事实。
 
     提示词只能让模型「少产出」，实测三轮都能被近义词绕过；模型还可能完全无视
-    字段说明，直接给出顶层 ``personality``。``validate_profile_facts`` 的 kind 守卫
-    只覆盖 ``facts`` 数组这条车道，所以落库前必须在这里再剥一次。
+    字段说明，直接给出顶层 ``personality``/``preferences``。``validate_profile_facts``
+    的 kind 守卫只覆盖 ``facts`` 数组这条车道，所以落库前必须在这里再剥一次。
+
+    函数名保留 ``strip_org_personality`` 以兼容全仓调用方；实际按
+    ``ORG_EXCLUDED_FIELDS`` 同时剥离 ``personality`` 与 ``preferences``。
 
     原地修改 ``item``，返回过滤后的事实列表（调用方负责写回）。
     """
-    item.pop("personality", None)
+    for field in ORG_EXCLUDED_FIELDS:
+        item.pop(field, None)
     return [
         fact
         for fact in facts or []
-        if not (isinstance(fact, dict) and fact.get("field") == "personality")
+        if not (isinstance(fact, dict) and fact.get("field") in ORG_EXCLUDED_FIELDS)
     ]
 
 
 def filter_org_profile_values(values: dict, is_organization: bool) -> dict:
-    """组织不设 personality：从 legacy/同步回传的字段字典里剔除该键。"""
+    """组织只保留 background 与 appearance：从 legacy/同步回传的字段字典里剔除排除字段。"""
     if not is_organization:
         return values
-    return {key: value for key, value in values.items() if key != "personality"}
+    return {key: value for key, value in values.items() if key not in ORG_EXCLUDED_FIELDS}
 
 
 def drop_org_personality_field(fields: dict, is_organization: bool) -> dict:
-    """组织不设 personality：写入前去掉该键（原地修改并返回同一 dict）。
+    """组织只保留 background 与 appearance：写入前去掉排除字段（原地修改并返回同一 dict）。
 
     见 issue #210；这条是 issue #214 补的收口：``strip_org_personality`` 与
     ``filter_org_profile_values`` 拦的是模型/同步/导入导出车道，而人工 API 与
     agent 工具是「人/agent 主动指定」的车道，需要在这里统一再拦一次。
     """
     if is_organization:
-        fields.pop("personality", None)
+        for field in ORG_EXCLUDED_FIELDS:
+            fields.pop(field, None)
     return fields
 
 

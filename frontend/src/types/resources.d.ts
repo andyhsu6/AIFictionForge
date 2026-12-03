@@ -969,6 +969,7 @@ export default interface Resources {
     "organizationType": "类型：",
     "personality": "性格：",
     "powerLevel": "势力等级：",
+    "preferences": "偏好：",
     "purpose": "目的：",
     "quoteLabel": "原文",
     "relationships": "关系：",
@@ -1042,6 +1043,7 @@ export default interface Resources {
       "personality": "性格特点",
       "powerLevel": "势力等级",
       "powerLevelTooltip": "0-100的数值",
+      "preferences": "习惯与偏好",
       "relationshipsReadonly": "人际关系（由关系管理维护）",
       "requirements": "其他要求",
       "roleType": "角色定位",
@@ -1100,6 +1102,7 @@ export default interface Resources {
       "organizationType": "如：门派、帮派",
       "organizationTypeForGen": "如：门派、帮派、公司、学院（可选，AI会根据世界观生成）",
       "personality": "描述角色的性格特点...",
+      "preferences": "描述角色的习惯、饮食口味或日常偏好...",
       "requirements": "其他特殊要求...",
       "selectMainCareer": "选择主职业",
       "selectRoleType": "选择角色定位",
@@ -2770,6 +2773,7 @@ export default interface Resources {
       "organization_type": "组织类型",
       "personality": "性格",
       "power_level": "势力等级",
+      "preferences": "习惯与偏好",
       "role_type": "角色定位"
     },
     "fieldsWritten": "写入 {{count}} 个字段",
@@ -2800,6 +2804,7 @@ export default interface Resources {
       "field_invalid": "字段无效",
       "inferred_not_allowed": "不允许推断",
       "org_personality_dropped": "组织性格已丢弃",
+      "org_preferences_dropped": "组织偏好已丢弃",
       "quote_invalid": "引文无效",
       "quote_not_found": "引文未命中"
     },
@@ -2869,6 +2874,7 @@ export default interface Resources {
       "name": "名称",
       "narrative_perspective": "叙事视角",
       "personality": "性格",
+      "preferences": "习惯与偏好",
       "role_type": "角色类型",
       "status": "状态",
       "summary": "摘要",
@@ -3325,6 +3331,7 @@ export default interface Resources {
       "organizationTitle": "组织详情",
       "personality": "性格特点",
       "powerLevel": "势力等级",
+      "preferences": "习惯与偏好",
       "traits": "特征标签"
     },
     "edgeModal": {

@@ -309,6 +309,7 @@ class PromptService:
   "personality": "性格特点（有明确描写时写 50-150 字；正文未明确描写则输出空字符串 \"\"，严禁抄录原文句子/对话/叙述）",
   "background": "背景故事（有明确描写时写 50-150 字；正文未明确描写则输出空字符串 \"\"，严禁抄录原文叙述）",
   "appearance": "外貌描述（有明确描写时写 30-100 字；正文未明确描写则输出空字符串 \"\"，严禁抄录原文叙述）",
+  "preferences": "习惯与偏好（仅收跨章稳定复现的香氛/饮食忌口/随身器物/固定习惯，单次偶发行为不写；无明确依据输出空字符串 \"\"）",
   "traits": ["特长1", "特长2", "特长3"],
   "relationships_array": [
     {{
@@ -503,13 +504,13 @@ aliases说明：同一角色的其他称呼（昵称、亲属称谓、职业称�
 1. claim：短语，不是句子。不超过 60 字，不得包含 。！？；!?; 这些句末标点，不得写成第一人称或第三人称叙述。appearance 的 claim 允许 20-45 字，同类外形细节可用一两个逗号连接，但仍不得写成叙述句。
 2. quote：从【章节原文摘录】里**逐字复制**的一段连续原文，至少 8 个字。禁止改写、缩写、拼接、补字，禁止包含省略号（……）。引文必须能在摘录中原样找到，一个字都不能差。
 3. chapter_number：该引文实际所在的章号（摘录里每章开头标有【第N章 …】）。
-4. inferred：只有 personality 允许为 true，表示「性格由行为推断、正文没有直接形容」，此时 quote 仍必须是真实原文。background 与 appearance 必须为 false。
+4. inferred：只有 personality 允许为 true，表示「性格由行为推断、正文没有直接形容」，此时 quote 仍必须是真实原文。background、appearance 与 preferences 必须为 false。
 5. 每个实体的 profile_facts 建议 3-8 条；某字段没有原文依据时，就不要为该字段生成事实（不要编造、不要用空字符串占位）。
 6. 同一实体内不要重复表达同一含义的事实。
 7. 严禁把原文的叙述句、对话、内心独白直接作为 claim；叙述内容只能出现在 quote 里。
 8. personality 的 claim 必须是「形容这个人」的短语，不是「他做了什么」。自检：能接在「他是……」后面才算合格
    （「他是鄙视江湖人士」✓ / 「他是见弱者受辱便拔剑」✗）。不合格就改写成概括这层性格的短语，写不出短语就整条不要。
-9. 组织不生成 personality（组织只有 background 与 appearance 两个字段）：宗旨与立场、门规与层级、做过的事与遭遇、掌握的资源与人手、惯常手法写进 background；标识、制服、器物写进 appearance；也不得把首领或成员的个人特质写成组织特性。
+9. 组织不生成 personality 与 preferences（组织只有 background 与 appearance 两个字段）：宗旨与立场、门规与层级、做过的事与遭遇、掌握的资源与人手、惯常手法写进 background；标识、制服、器物写进 appearance；也不得把首领或成员的个人特质或个人习惯写成组织特性。
 
 aliases说明：同一角色的其他称呼（昵称、亲属称谓、职业称谓）。例如 主角 李四 的 aliases 为 ["四哥","小李"]；女主角 王芳 的 aliases 为 ["小芳","姐姐","王老师"]。若没有别名给空数组 []。
 
@@ -577,7 +578,7 @@ aliases说明：同一角色的其他称呼（昵称、亲属称谓、职业称�
 【重要】这是整体整理，不是增量补充：
 - 不要因为该实体现有档案里已经写了某条，就把那条省略；凡是正文里有依据的事实，都要以 field/claim/quote/chapter_number/inferred 的形式重新给出。
 - 一段正文里对某个实体只能支撑几条事实，这很正常；但不要因为"档案里已经有了"而少给。
-- 每个字段尽量给足：personality 最多 6 条、background 最多 8 条、appearance 最多 4 条；确实没有依据的字段给空数组。
+- 每个字段尽量给足：personality 最多 6 条、background 最多 8 条、appearance 最多 4 条、preferences 最多 4 条（仅收长期稳定的习惯与偏好，无明确依据则留空不强求，组织不生成）；确实没有依据的字段给空数组。
 - 越稳定、越能代表该实体的排在前面。
 </task>
 
@@ -610,7 +611,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 
 <rules>
 1. chapter_number 必须是该 quote 所属章的章号（摘录里每章都有标注）。
-2. 只输出 personality / background / appearance 三个字段，不要 current_state，不要新增实体。
+2. 只输出 personality / background / appearance / preferences 四个字段（组织仅输出 background / appearance），不要 current_state，不要新增实体。
 3. 正文没有依据的字段输出空数组，不要编造。
 4. 同一实体同一字段不要重复表达同一个特质。
 </rules>

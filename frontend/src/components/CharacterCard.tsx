@@ -41,7 +41,9 @@ export const CharacterCard: React.FC<CharacterCardProps> = ({ character, onEdit,
   const isOrganization = character.is_organization;
   const charStatus = character.status || 'active';
   const isInactive = charStatus !== 'active';
-  const profileFacts = character.profile_facts ?? [];
+  const profileFacts = isOrganization
+    ? (character.profile_facts ?? []).filter(fact => fact.field !== 'preferences')
+    : (character.profile_facts ?? []);
   const organizationMembersText = character.organization_members
     ? (typeof character.organization_members === 'string'
       ? character.organization_members
@@ -116,6 +118,7 @@ export const CharacterCard: React.FC<CharacterCardProps> = ({ character, onEdit,
         facts={profileFacts}
         updatedAt={character.updated_at}
         factsUpdatedAt={character.profile_facts_updated_at}
+        isOrganization={isOrganization}
       />
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flexShrink: 0, minWidth: 0 }}>
         <div style={{ flexShrink: 0, paddingTop: 2, display: 'flex', alignItems: 'center' }}>
@@ -182,6 +185,17 @@ export const CharacterCard: React.FC<CharacterCardProps> = ({ character, onEdit,
                       ellipsis={{ tooltip: character.appearance }}
                     >
                       {character.appearance}
+                    </Text>
+                  </div>
+                )}
+                {character.preferences && (
+                  <div style={{ marginBottom: 6, display: 'flex', alignItems: 'flex-start' }}>
+                    <Text type="secondary" style={{ flexShrink: 0 }}>{t('preferences')}</Text>
+                    <Text
+                      style={{ flex: 1, minWidth: 0 }}
+                      ellipsis={{ tooltip: character.preferences }}
+                    >
+                      {character.preferences}
                     </Text>
                   </div>
                 )}

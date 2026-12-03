@@ -772,3 +772,98 @@ def test_merge_background_dedupes_nested_before_anchoring():
     assert "边城守将" not in claims
     assert claims[:3] == ["北境边城守将", "寒门出身", "师承玄铁门"]
     assert len(claims) == 8
+
+
+def test_preferences_fact_accepted_and_inferred_rejected():
+    chapters = {1: "他常年佩一枚旧玉佩，素来喜饮清茶而从不沾酒。"}
+    payload = {
+        "name": "占位角色",
+        "facts": [
+            {
+                "field": "preferences",
+                "claim": "常年佩戴旧玉佩",
+                "quote": "他常年佩一枚旧玉佩",
+                "chapter_number": 1,
+                "inferred": False,
+            },
+            {
+                "field": "preferences",
+                "claim": "偏好清淡饮食",
+                "quote": "素来喜饮清茶而从不沾酒",
+                "chapter_number": 1,
+                "inferred": True,
+            },
+        ],
+    }
+    result = validate_profile_facts(payload, chapters, kind="character")
+    assert [f["claim"] for f in result.facts] == ["常年佩戴旧玉佩"]
+    assert result.stats["facts_accepted"] == 1
+    assert result.stats["inferred_not_allowed"] == 1
+    rendered = render_profile(result.facts, kind="character")
+    assert rendered == {"preferences": "常年佩戴旧玉佩"}
+
+
+def test_organization_drops_preferences_in_validate_render_and_helpers():
+    from app.services.profile_facts import (
+        ORG_EXCLUDED_FIELDS,
+        drop_org_personality_field,
+        filter_org_profile_values,
+        strip_org_personality,
+    )
+
+    assert ORG_EXCLUDED_FIELDS == frozenset({"personality", "preferences"})
+    chapters = {1: "青云阁素来喜焚沉香，山门立于城北高崖。"}
+    payload = {
+        "name": "青云阁",
+        "facts": [
+            {
+                "field": "preferences",
+                "claim": "常年喜焚沉香",
+                "quote": "青云阁素来喜焚沉香",
+                "chapter_number": 1,
+                "inferred": False,
+            },
+            {
+                "field": "background",
+                "claim": "山门立于城北高崖",
+                "quote": "山门立于城北高崖",
+                "chapter_number": 1,
+                "inferred": False,
+            },
+        ],
+    }
+    result = validate_profile_facts(payload, chapters, kind="organization")
+    assert [f["field"] for f in result.facts] == ["background"]
+    assert result.stats["org_preferences_dropped"] == 1
+
+    # 即使绕过 validate 直接传给 render_profile 也必须硬跳过
+    rendered = render_profile(
+        [
+            {"field": "preferences", "claim": "喜焚沉香"},
+            {"field": "background", "claim": "山门立于城北"},
+        ],
+        kind="organization",
+    )
+    assert "preferences" not in rendered
+    assert rendered == {"background": "山门立于城北"}
+
+    item = {"name": "青云阁", "personality": "隐秘", "preferences": "沉香", "background": "城北"}
+    kept = strip_org_personality(
+        item,
+        [
+            {"field": "personality", "claim": "隐秘"},
+            {"field": "preferences", "claim": "沉香"},
+            {"field": "background", "claim": "城北"},
+        ],
+    )
+    assert "personality" not in item and "preferences" not in item
+    assert [f["field"] for f in kept] == ["background"]
+
+    filtered = filter_org_profile_values(
+        {"personality": "甲", "preferences": "乙", "background": "丙"}, True
+    )
+    assert filtered == {"background": "丙"}
+
+    fields = {"personality": "甲", "preferences": "乙", "appearance": "青袍"}
+    drop_org_personality_field(fields, True)
+    assert fields == {"appearance": "青袍"}

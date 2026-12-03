@@ -26,6 +26,7 @@ class Character(Base):
     personality = Column(Text, comment="性格特点/组织特性")
     background = Column(Text, comment="背景故事")
     appearance = Column(Text, comment="外貌描述")
+    preferences = Column(Text, nullable=True, comment="习惯与偏好（香氛/饮食忌口/随身器物/固定习惯）")
     relationships = Column(Text, comment="人物关系(JSON)")
     
     # 组织特有字段

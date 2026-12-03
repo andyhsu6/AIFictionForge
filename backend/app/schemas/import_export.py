@@ -59,6 +59,7 @@ class CharacterExportData(BaseModel):
     personality: Optional[str] = None
     background: Optional[str] = None
     appearance: Optional[str] = None
+    preferences: Optional[str] = None
     relationships: Optional[str] = None
     traits: Optional[List[str]] = None
     organization_type: Optional[str] = None

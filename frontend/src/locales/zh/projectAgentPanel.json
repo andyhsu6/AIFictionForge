@@ -39,6 +39,7 @@
     "name": "名称",
     "narrative_perspective": "叙事视角",
     "personality": "性格",
+    "preferences": "习惯与偏好",
     "role_type": "角色类型",
     "status": "状态",
     "summary": "摘要",

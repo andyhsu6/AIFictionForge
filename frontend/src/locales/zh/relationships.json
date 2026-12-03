@@ -53,6 +53,7 @@
     "orgType": "组织类型",
     "personality": "性格特点",
     "powerLevel": "势力等级",
+    "preferences": "习惯与偏好",
     "traits": "特征标签"
   },
   "edgeModal": {
