@@ -1485,10 +1485,11 @@ class CharacterProfileSyncService:
         values = filter_org_profile_values(values, bool(getattr(character, "is_organization", False)))
 
         if PROFILE_FACTS_PROMPT_ENABLED and chapters_by_number:
+            kind = "organization" if character.is_organization else "character"
             rendered, facts_stats, facts = resolve_profile_fields(
                 entry,
                 chapters_by_number,
-                kind="organization" if character.is_organization else "character",
+                kind=kind,
             )
             if facts_stats.get("payloads_facts"):
                 bucket = stats.setdefault("profile_facts", {})
@@ -1502,15 +1503,24 @@ class CharacterProfileSyncService:
                     if facts:
                         pending_facts.setdefault(character.id, []).extend(facts)
                     return
-                values = rendered
                 if facts:
+                    merged = merge_profile_facts(character.profile_facts, facts)
+                    merged_facts = json.loads(merged) if merged else []
+                    full_rendered = filter_org_profile_values(
+                        render_profile(merged_facts, kind=kind),
+                        bool(character.is_organization),
+                    )
+                    touched_fields = {f.get("field") for f in facts if isinstance(f, dict)}
+                    values = {k: v for k, v in full_rendered.items() if k in touched_fields}
                     if dry_run:
                         # 预览不写 profile_facts，只把通过校验的事实带进计划
                         if collector is not None:
                             collector.set_facts_delta(character, facts)
                     else:
-                        character.profile_facts = merge_profile_facts(character.profile_facts, facts)
+                        character.profile_facts = merged
                         character.profile_facts_updated_at = datetime.utcnow()
+                else:
+                    values = rendered
 
         changed = _apply_profile_values(
             character,
