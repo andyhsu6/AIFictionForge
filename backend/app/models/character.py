@@ -37,6 +37,11 @@ class Character(Base):
     # 角色/组织存活状态
     status = Column(String(20), default="active", comment="状态：active/deceased/missing/retired/destroyed")
     status_changed_chapter = Column(Integer, comment="状态变更的章节号")
+    status_override_through_chapter = Column(
+        Integer,
+        nullable=True,
+        comment="人工纠偏状态锁定的截止章号；<=该章重分析不覆写status，>该章自动解锁",
+    )
     
     # 心理状态追踪（由章节分析自动更新）
     current_state = Column(Text, comment="角色当前心理状态（由分析自动更新）")

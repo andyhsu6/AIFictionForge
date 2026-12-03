@@ -104,6 +104,9 @@ class CharacterResponse(CharacterBase):
     # 角色/组织存活状态
     status: Optional[str] = Field("active", description="状态：active/deceased/missing/retired/destroyed")
     status_changed_chapter: Optional[int] = Field(None, description="状态变更的章节号")
+    status_override_through_chapter: Optional[int] = Field(
+        None, description="人工纠偏状态锁定的截止章号；<=该章重分析不覆写status，>该章自动解锁"
+    )
     
     # 心理状态追踪字段
     current_state: Optional[str] = Field(None, description="角色当前心理状态")
