@@ -953,6 +953,9 @@ class OneToManyContextBuilder:
             if c.appearance:
                 appearance_preview = c.appearance[:100] if len(c.appearance) > 100 else c.appearance
                 info_lines.append(f"  外貌: {appearance_preview}")
+            if not c.is_organization and c.preferences:
+                prefs_preview = c.preferences[:120] if len(c.preferences) > 120 else c.preferences
+                info_lines.append(f"  习惯与偏好: {prefs_preview}")
             if c.personality:
                 personality_preview = c.personality[:100] if len(c.personality) > 100 else c.personality
                 info_lines.append(f"  性格: {personality_preview}")
@@ -2048,6 +2051,9 @@ class OneToOneContextBuilder:
             if c.appearance:
                 appearance_preview = c.appearance[:100] if len(c.appearance) > 100 else c.appearance
                 info_lines.append(f"  外貌: {appearance_preview}")
+            if not c.is_organization and c.preferences:
+                prefs_preview = c.preferences[:120] if len(c.preferences) > 120 else c.preferences
+                info_lines.append(f"  习惯与偏好: {prefs_preview}")
             if c.personality:
                 personality_preview = c.personality[:100] if len(c.personality) > 100 else c.personality
                 info_lines.append(f"  性格: {personality_preview}")

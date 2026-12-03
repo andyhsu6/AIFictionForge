@@ -137,7 +137,7 @@ class ProjectAgentToolRegistry:
     OUTLINE_STRUCTURE_FIELDS = set(OUTLINE_METADATA_FIELDS)
     CHARACTER_FIELDS = {
         "name", "age", "gender", "role_type", "personality", "background",
-        "appearance", "status", "traits", "organization_type",
+        "appearance", "preferences", "status", "traits", "organization_type",
         "organization_purpose", "avatar_url", "status_changed_chapter",
         "current_state", "state_updated_chapter",
     }
@@ -281,6 +281,7 @@ class ProjectAgentToolRegistry:
                     "character_id": identifier, "character_name": {"type": "string", "pattern": r".*\S.*"},
                     "name": required_text, "age": text, "gender": text, "role_type": text,
                     "personality": text, "background": text, "appearance": text,
+                    "preferences": text,
                     "organization_type": text, "organization_purpose": text,
                     "avatar_url": text, "status_changed_chapter": integer,
                     "current_state": text, "state_updated_chapter": integer,
@@ -701,7 +702,9 @@ class ProjectAgentToolRegistry:
                 "role_type": row.role_type, "status": row.status, "personality": row.personality}
         if not compact:
             data.update({"age": row.age, "gender": row.gender, "background": row.background,
-                         "appearance": row.appearance, "traits": row.traits,
+                         "appearance": row.appearance,
+                         "preferences": None if row.is_organization else row.preferences,
+                         "traits": row.traits,
                          "current_state": row.current_state})
         return data
 

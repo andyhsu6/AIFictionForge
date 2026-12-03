@@ -347,10 +347,11 @@ class ImportExportService:
                 gender=char.gender,
                 is_organization=char.is_organization or False,
                 role_type=char.role_type,
-                # issue #210：组织不再导出 personality（导入侧同样会剥离）
+                # issue #210：组织不再导出 personality 与 preferences（导入侧同样会剥离）
                 personality=None if char.is_organization else char.personality,
                 background=char.background,
                 appearance=char.appearance,
+                preferences=None if char.is_organization else char.preferences,
                 traits=traits,
                 organization_type=char.organization_type,
                 organization_purpose=char.organization_purpose,
@@ -1209,6 +1210,7 @@ class ImportExportService:
                 personality=None if char_data.get("is_organization") else char_data.get("personality"),
                 background=char_data.get("background"),
                 appearance=char_data.get("appearance"),
+                preferences=None if char_data.get("is_organization") else char_data.get("preferences"),
                 traits=traits,
                 organization_type=char_data.get("organization_type"),
                 organization_purpose=char_data.get("organization_purpose")
@@ -1829,6 +1831,7 @@ class ImportExportService:
                 "personality": None if char.is_organization else char.personality,
                 "background": char.background,
                 "appearance": char.appearance,
+                "preferences": None if char.is_organization else char.preferences,
                 "traits": traits,
                 "organization_type": char.organization_type,
                 "organization_purpose": char.organization_purpose,
@@ -1976,6 +1979,7 @@ class ImportExportService:
                         personality=None if is_organization else char_data.get("personality"),
                         background=char_data.get("background"),
                         appearance=char_data.get("appearance"),
+                        preferences=None if is_organization else char_data.get("preferences"),
                         traits=traits,
                         organization_type=char_data.get("organization_type"),
                         organization_purpose=char_data.get("organization_purpose"),

@@ -41,7 +41,7 @@ PROPOSE_PLAN_TOOL_DESCRIPTION = (
     "（scenes/characters/key_points/key_events/emotion/goal），它们不是必填，"
     "同样必须放顶层、不要包进 data。改大纲内容或元数据用 update_outline；"
     "manage_character 的 action 只有 create/delete，改已有角色字段"
-    "（personality/background/appearance/current_state 等）用 update_character，"
+    "（personality/background/appearance/preferences/current_state 等）用 update_character，"
     "它的参数是顶层扁平字段、不要包 data，用 character_id 或 character_name 定位；"
     "manage_chapter 的 action 只有 create/delete/update_content/update_plan，"
     "update_plan 的 plot_summary 会写入章节摘要列（等同 data.summary），"
