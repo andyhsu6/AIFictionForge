@@ -625,7 +625,7 @@ export default function Characters() {
     });
   };
 
-  const getStatusLabel = (status?: string) => {
+  const getStatusLabel = (status?: string, isOrganization?: boolean) => {
     switch (status || 'active') {
       case 'deceased':
         return t('status.deceased');
@@ -635,8 +635,28 @@ export default function Characters() {
         return t('status.retired');
       case 'destroyed':
         return t('status.destroyed');
+      case 'inactive':
+        return t('status.inactive');
       default:
+        if (isOrganization === true) return t('status.orgActive');
+        if (isOrganization === false) return t('status.alive');
         return t('status.active');
+    }
+  };
+
+  const getStatusTagColor = (status?: string) => {
+    switch (status || 'active') {
+      case 'active':
+        return 'success';
+      case 'missing':
+        return 'warning';
+      case 'retired':
+        return 'default';
+      case 'deceased':
+      case 'destroyed':
+        return 'error';
+      default:
+        return 'default';
     }
   };
 
@@ -644,18 +664,17 @@ export default function Characters() {
     tab: 'all' | 'character' | 'organization',
   ): Array<{ value: string; label: string }> => {
     const allOption = { value: 'all', label: t('status.all') };
-    const activeOption = { value: 'active', label: t('status.active') };
     if (tab === 'organization') {
       return [
         allOption,
-        activeOption,
+        { value: 'active', label: t('status.orgActive') },
         { value: 'destroyed', label: t('status.destroyed') },
       ];
     }
     if (tab === 'character') {
       return [
         allOption,
-        activeOption,
+        { value: 'active', label: t('status.alive') },
         { value: 'missing', label: t('status.missing') },
         { value: 'retired', label: t('status.retired') },
         { value: 'deceased', label: t('status.deceased') },
@@ -663,7 +682,7 @@ export default function Characters() {
     }
     return [
       allOption,
-      activeOption,
+      { value: 'active', label: t('status.active') },
       { value: 'missing', label: t('status.missing') },
       { value: 'retired', label: t('status.retired') },
       { value: 'deceased', label: t('status.deceased') },
@@ -676,12 +695,12 @@ export default function Characters() {
   ): Array<{ value: string; label: string }> => {
     if (isOrganization) {
       return [
-        { value: 'active', label: t('status.active') },
+        { value: 'active', label: t('status.orgActive') },
         { value: 'destroyed', label: t('status.destroyed') },
       ];
     }
     return [
-      { value: 'active', label: t('status.active') },
+      { value: 'active', label: t('status.alive') },
       { value: 'deceased', label: t('status.deceased') },
       { value: 'missing', label: t('status.missing') },
       { value: 'retired', label: t('status.retired') },
@@ -700,11 +719,14 @@ export default function Characters() {
   const handleRecomputeStatus = async (character: Character) => {
     try {
       const result = await characterApi.recomputeCharacterStatus(character.id);
-      const statusLabel = getStatusLabel(result.status);
+      const statusLabel = getStatusLabel(result.status, character.is_organization);
       if (result.changed) {
         message.success(t('toast.recomputeStatusChanged', { name: character.name, status: statusLabel }));
       } else {
         message.success(t('toast.recomputeStatusUnchanged', { name: character.name, status: statusLabel }));
+      }
+      if (editingCharacter?.id === character.id && result.character) {
+        setEditingCharacter(result.character);
       }
       await refreshCharacters();
     } catch (error) {
@@ -739,9 +761,12 @@ export default function Characters() {
       message.success(
         t('toast.overrideStatusSuccess', {
           name: overrideTarget.name,
-          status: getStatusLabel(result.status),
+          status: getStatusLabel(result.status, overrideTarget.is_organization),
         }),
       );
+      if (editingCharacter?.id === overrideTarget.id && result.character) {
+        setEditingCharacter(result.character);
+      }
       handleCloseOverrideModal();
       await refreshCharacters();
     } catch (error) {
@@ -1076,6 +1101,68 @@ export default function Characters() {
           }
         }}
       >
+        {editingCharacter && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 8,
+              padding: '8px 12px',
+              marginBottom: 12,
+              borderRadius: 8,
+              backgroundColor: token.colorFillAlter,
+              border: `1px solid ${token.colorBorderSecondary}`,
+            }}
+          >
+            <Space size={6} wrap>
+              <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                {t('editStatusBar.label')}
+              </Typography.Text>
+              <Tag color={getStatusTagColor(editingCharacter.status)} style={{ marginInlineEnd: 0 }}>
+                {editingCharacter.status &&
+                editingCharacter.status !== 'active' &&
+                editingCharacter.status_changed_chapter !== null &&
+                editingCharacter.status_changed_chapter !== undefined
+                  ? t('editStatusBar.withChapter', {
+                      status: getStatusLabel(editingCharacter.status, editingCharacter.is_organization),
+                      chapter: editingCharacter.status_changed_chapter,
+                    })
+                  : getStatusLabel(editingCharacter.status, editingCharacter.is_organization)}
+              </Tag>
+              {editingCharacter.status_override_through_chapter !== null &&
+                editingCharacter.status_override_through_chapter !== undefined && (
+                  <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>
+                    {t('editStatusBar.overriddenBadge')}
+                  </Tag>
+                )}
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {t('editStatusBar.autoTrackedHint')}
+              </Typography.Text>
+            </Space>
+            <Space size={4}>
+              {!editingCharacter.is_organization && (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ paddingInline: 4 }}
+                  onClick={() => handleRecomputeStatus(editingCharacter)}
+                >
+                  {t('editStatusBar.recomputeShort')}
+                </Button>
+              )}
+              <Button
+                type="link"
+                size="small"
+                style={{ paddingInline: 4 }}
+                onClick={() => handleOpenOverrideModal(editingCharacter)}
+              >
+                {t('editStatusBar.overrideShort')}
+              </Button>
+            </Space>
+          </div>
+        )}
         <Form form={editForm} layout="vertical" onFinish={handleUpdateCharacter} style={{ marginTop: 8 }}>
           {!editingCharacter?.is_organization ? (
             <>
@@ -1654,7 +1741,9 @@ export default function Characters() {
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <Typography.Text type="secondary">{t('overrideModal.currentStatus')}</Typography.Text>
-                <Tag style={{ marginInlineEnd: 0 }}>{getStatusLabel(overrideTarget.status)}</Tag>
+                <Tag color={getStatusTagColor(overrideTarget.status)} style={{ marginInlineEnd: 0 }}>
+                  {getStatusLabel(overrideTarget.status, overrideTarget.is_organization)}
+                </Tag>
                 {overrideTarget.status_override_through_chapter !== null &&
                   overrideTarget.status_override_through_chapter !== undefined && (
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>

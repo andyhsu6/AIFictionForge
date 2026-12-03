@@ -29,12 +29,16 @@
   "sourceEditedWarning": "The profile was edited after its sources were generated, so the sources may be incomplete.",
   "sourceLabel": "View profile sources",
   "sourceTitle": "Profile sources",
+  "statusAlive": "Alive",
   "statusCalibration": "Status calibration",
   "statusDeceased": "💀 Deceased",
   "statusDestroyed": "💀 Destroyed",
+  "statusInactive": "Inactive",
   "statusMissing": "❓ Missing",
+  "statusOrgActive": "Active",
   "statusOverridden": "Overridden",
   "statusOverriddenTooltip": "Locked through Chapter {{chapter}}; future chapter analysis will automatically unlock",
+  "statusOverriddenTooltipNoChapter": "Manually overridden; future chapter analysis will automatically unlock",
   "statusRetired": "📤 Retired",
   "statusWithChapter": "{{status}} · Ch. {{chapter}}"
 }

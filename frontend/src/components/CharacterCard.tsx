@@ -74,11 +74,16 @@ export const CharacterCard: React.FC<CharacterCardProps> = ({
   };
 
   const getStatusTag = () => {
+    if (charStatus === 'active') {
+      const label = isOrganization ? t('statusOrgActive') : t('statusAlive');
+      return <Tag color="success" style={{ marginInlineEnd: 0, flexShrink: 0 }}>{label}</Tag>;
+    }
     const statusConfig: Record<string, { color: string; label: string }> = {
-      deceased: { color: token.colorTextBase, label: t('statusDeceased') },
-      missing: { color: token.colorWarning, label: t('statusMissing') },
-      retired: { color: token.colorTextTertiary, label: t('statusRetired') },
-      destroyed: { color: token.colorTextBase, label: t('statusDestroyed') },
+      deceased: { color: 'error', label: t('statusDeceased') },
+      missing: { color: 'warning', label: t('statusMissing') },
+      retired: { color: 'default', label: t('statusRetired') },
+      destroyed: { color: 'error', label: t('statusDestroyed') },
+      inactive: { color: 'default', label: t('statusInactive') },
     };
     const config = statusConfig[charStatus];
     if (!config) return null;
@@ -96,8 +101,12 @@ export const CharacterCard: React.FC<CharacterCardProps> = ({
     ) {
       return null;
     }
+    const tooltipText =
+      character.status_override_through_chapter > 0
+        ? t('statusOverriddenTooltip', { chapter: character.status_override_through_chapter })
+        : t('statusOverriddenTooltipNoChapter');
     return (
-      <Tooltip title={t('statusOverriddenTooltip', { chapter: character.status_override_through_chapter })}>
+      <Tooltip title={tooltipText}>
         <Tag color="geekblue" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
           {t('statusOverridden')}
         </Tag>
