@@ -299,4 +299,49 @@ describe('CharacterCard uniform height', () => {
       expect(onRecomputeStatus).not.toHaveBeenCalled();
     });
   });
+
+  it('always displays active status badge for characters and organizations and handles legacy inactive', async () => {
+    const aliveChar: Character = {
+      ...baseCharacter,
+      id: 'char-alive-1',
+      name: '测试存活角色',
+      status: 'active',
+    };
+    const activeOrg: Character = {
+      ...baseCharacter,
+      id: 'org-active-1',
+      name: '测试活跃组织',
+      is_organization: true,
+      status: 'active',
+    };
+    const inactiveOrg: Character = {
+      ...baseCharacter,
+      id: 'org-inactive-1',
+      name: '测试停用组织',
+      is_organization: true,
+      status: 'inactive',
+    };
+
+    render(<CharacterCard character={aliveChar} onDelete={vi.fn()} />);
+    expect(screen.getByText('存活')).toBeInTheDocument();
+
+    cleanup();
+    render(<CharacterCard character={activeOrg} onDelete={vi.fn()} />);
+    expect(screen.getByText('活跃')).toBeInTheDocument();
+
+    cleanup();
+    render(<CharacterCard character={inactiveOrg} onDelete={vi.fn()} />);
+    expect(screen.getByText('已停用')).toBeInTheDocument();
+
+    await i18n.changeLanguage('en');
+    cleanup();
+    render(<CharacterCard character={aliveChar} onDelete={vi.fn()} />);
+    expect(screen.getByText('Alive')).toBeInTheDocument();
+
+    cleanup();
+    render(<CharacterCard character={activeOrg} onDelete={vi.fn()} />);
+    expect(screen.getByText('Active')).toBeInTheDocument();
+
+    await i18n.changeLanguage('zh');
+  });
 });

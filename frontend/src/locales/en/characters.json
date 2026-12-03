@@ -21,6 +21,14 @@
     "characterTitle": "Edit Character",
     "organizationTitle": "Edit Organization"
   },
+  "editStatusBar": {
+    "autoTrackedHint": "Auto-tracked from plot analysis",
+    "label": "Status:",
+    "overriddenBadge": "Overridden",
+    "overrideShort": "Override",
+    "recomputeShort": "Recompute",
+    "withChapter": "{{status}} · Ch. {{chapter}}"
+  },
   "empty": {
     "noCharacters": "No characters yet",
     "noData": "No data",
@@ -139,11 +147,14 @@
     "supporting": "Supporting"
   },
   "status": {
-    "active": "Active",
+    "active": "Alive / Active",
+    "alive": "Alive",
     "all": "All Statuses",
     "deceased": "Deceased",
     "destroyed": "Destroyed",
+    "inactive": "Inactive",
     "missing": "Missing",
+    "orgActive": "Active",
     "retired": "Retired"
   },
   "statusFilter": {

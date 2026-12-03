@@ -21,6 +21,14 @@
     "characterTitle": "编辑角色",
     "organizationTitle": "编辑组织"
   },
+  "editStatusBar": {
+    "autoTrackedHint": "由剧情分析自动追踪",
+    "label": "存活状态：",
+    "overriddenBadge": "已纠偏",
+    "overrideShort": "纠偏状态",
+    "recomputeShort": "重算状态",
+    "withChapter": "{{status}} · 第 {{chapter}} 章"
+  },
   "empty": {
     "noCharacters": "暂无角色",
     "noData": "暂无数据",
@@ -139,11 +147,14 @@
     "supporting": "配角"
   },
   "status": {
-    "active": "正常",
+    "active": "存活 / 活跃",
+    "alive": "存活",
     "all": "全部状态",
     "deceased": "已死亡",
     "destroyed": "已覆灭",
+    "inactive": "已停用",
     "missing": "已失踪",
+    "orgActive": "活跃",
     "retired": "已退场"
   },
   "statusFilter": {

@@ -983,12 +983,16 @@ export default interface Resources {
     "sourceEditedWarning": "档案文本在生成依据之后被编辑过，以下依据可能不完整",
     "sourceLabel": "查看档案依据",
     "sourceTitle": "档案依据",
+    "statusAlive": "存活",
     "statusCalibration": "状态校准",
     "statusDeceased": "💀 已死亡",
     "statusDestroyed": "💀 已覆灭",
+    "statusInactive": "已停用",
     "statusMissing": "❓ 已失踪",
+    "statusOrgActive": "活跃",
     "statusOverridden": "已纠偏",
     "statusOverriddenTooltip": "已锁定至第 {{chapter}} 章，后续新章节分析将自动解锁",
+    "statusOverriddenTooltipNoChapter": "已人工纠偏锁定，后续新章节分析将自动解锁",
     "statusRetired": "📤 已退场",
     "statusWithChapter": "{{status}} · 第 {{chapter}} 章"
   },
@@ -1014,6 +1018,14 @@ export default interface Resources {
     "editModal": {
       "characterTitle": "编辑角色",
       "organizationTitle": "编辑组织"
+    },
+    "editStatusBar": {
+      "autoTrackedHint": "由剧情分析自动追踪",
+      "label": "存活状态：",
+      "overriddenBadge": "已纠偏",
+      "overrideShort": "纠偏状态",
+      "recomputeShort": "重算状态",
+      "withChapter": "{{status}} · 第 {{chapter}} 章"
     },
     "empty": {
       "noCharacters": "暂无角色",
@@ -1133,11 +1145,14 @@ export default interface Resources {
       "supporting": "配角"
     },
     "status": {
-      "active": "正常",
+      "active": "存活 / 活跃",
+      "alive": "存活",
       "all": "全部状态",
       "deceased": "已死亡",
       "destroyed": "已覆灭",
+      "inactive": "已停用",
       "missing": "已失踪",
+      "orgActive": "活跃",
       "retired": "已退场"
     },
     "statusFilter": {
