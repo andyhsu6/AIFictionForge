@@ -1289,7 +1289,11 @@ async def update_chapter(
                 except Exception as e:
                     logger.warning(f"⚠️ 清理伏笔数据失败: {str(e)}")
                 
-                await clamp_derived_state_after_delete(db, chapter.project_id)
+                await clamp_derived_state_after_delete(
+                    db,
+                    chapter.project_id,
+                    deleted_chapter_number=chapter.chapter_number,
+                )
                 logger.info(f"🗑️ 章节 {chapter_id[:8]} 内容已清空，已清理分析、记忆、伏笔及派生状态数据")
     
     await db.commit()
@@ -1397,6 +1401,8 @@ async def delete_chapter(
     # 显式清理章节子行（SQLite 未启用 PRAGMA foreign_keys，CASCADE 不生效）
     await delete_chapter_children(db, [chapter_id])
     
+    deleted_chapter_number = chapter.chapter_number
+    project_id_for_clamp = chapter.project_id
     # 删除章节
     await db.delete(chapter)
     await db.commit()
@@ -1404,7 +1410,11 @@ async def delete_chapter(
     # 派生状态按章节号推进，删章不会自动回退（issue #288）：钳到当前最大存活章，
     # 否则 profile_facts / current_state 会继续引用已经不存在的章节，并被注入提示词。
     try:
-        await clamp_derived_state_after_delete(db, chapter.project_id)
+        await clamp_derived_state_after_delete(
+            db,
+            project_id_for_clamp,
+            deleted_chapter_number=deleted_chapter_number,
+        )
         await db.commit()
     except Exception as exc:  # 清理失败不应阻断删除本身
         await db.rollback()

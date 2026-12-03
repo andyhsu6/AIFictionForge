@@ -194,3 +194,27 @@ class CharacterProfileRefreshApplyRequest(BaseModel):
         ),
     )
 
+
+class CharacterStatusOverrideRequest(BaseModel):
+    """二级受控纠偏请求（AI 顽固误判兜底）。"""
+    status: str = Field(..., description="目标状态：个人 active/deceased/missing/retired；组织 active/destroyed")
+    reason: str = Field(..., description="纠偏原因（必填，不可为空白）")
+    through_chapter: Optional[int] = Field(
+        None,
+        ge=0,
+        description="可选：显式指定纠偏锁定的截止章号；不传则自动取当前项目最大已分析/已写章号",
+    )
+
+
+class CharacterStatusCalibrationResponse(BaseModel):
+    """状态一级重算 / 二级纠偏响应。"""
+    character: CharacterResponse
+    previous_status: str
+    previous_changed_chapter: Optional[int] = None
+    status: str
+    status_changed_chapter: Optional[int] = None
+    status_override_through_chapter: Optional[int] = None
+    restored_relationships: int = 0
+    restored_members: int = 0
+    changed: bool = False
+

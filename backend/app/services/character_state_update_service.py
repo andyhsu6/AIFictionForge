@@ -1,13 +1,20 @@
 """角色状态更新服务 - 根据章节分析结果自动更新角色心理状态、关系和组织成员"""
 from typing import Dict, Any, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, or_, and_
+from sqlalchemy import select, or_, and_, func
 from app.models.character import Character
+from app.models.chapter import Chapter
+from app.models.memory import PlotAnalysis
 from app.models.relationship import CharacterRelationship, Organization, OrganizationMember
 from app.logger import get_logger
 import uuid
 
 logger = get_logger(__name__)
+
+PERSONAL_ALLOWED_STATUSES = frozenset({"active", "deceased", "missing", "retired"})
+ORG_ALLOWED_STATUSES = frozenset({"active", "destroyed"})
+ABNORMAL_PERSONAL_STATUSES = frozenset({"deceased", "missing", "retired"})
+_AUTO_STATUS_STATE_PREFIXES = ("死亡（第", "失踪（第", "退场（第", "覆灭（第")
 
 # 亲密度调整关键词映射
 INTIMACY_ADJUSTMENTS = {
@@ -50,16 +57,6 @@ class CharacterStateUpdateService:
         Returns:
             更新结果字典
         """
-        if not character_states:
-            logger.info("📋 角色状态列表为空，跳过状态和关系更新")
-            return {
-                "state_updated_count": 0,
-                "relationship_created_count": 0,
-                "relationship_updated_count": 0,
-                "org_updated_count": 0,
-                "changes": []
-            }
-
         result = {
             "state_updated_count": 0,
             "relationship_created_count": 0,
@@ -68,18 +65,49 @@ class CharacterStateUpdateService:
             "changes": []
         }
 
-        logger.info(f"🔍 开始分析第{chapter_number}章的角色状态、关系和组织变化...")
-
         # 预加载项目所有角色（含组织，按名称索引，减少重复查询）
         all_characters_result = await db.execute(
             select(Character).where(Character.project_id == project_id)
         )
         all_characters = all_characters_result.scalars().all()
-        
+
         # 非组织角色按名称索引
         characters_by_name: Dict[str, Character] = {
             c.name: c for c in all_characters if not c.is_organization
         }
+
+        if not character_states:
+            # 即使本章分析未返回任何角色状态，也要检查同章重分析是否需要回滚旧异常状态
+            rolled_back = 0
+            for c in all_characters:
+                if c.is_organization:
+                    continue
+                if c.status not in ABNORMAL_PERSONAL_STATUSES or c.status_changed_chapter != chapter_number:
+                    continue
+                override_through = c.status_override_through_chapter
+                if override_through is not None and chapter_number <= override_through:
+                    continue
+                recompute_res = await CharacterStateUpdateService.recompute_character_status(
+                    db=db,
+                    project_id=project_id,
+                    character_id=c.id,
+                    clear_override=False,
+                    commit=False,
+                    override_chapter_states={chapter_number: []},
+                )
+                if recompute_res.get("changed"):
+                    rolled_back += 1
+                    result["state_updated_count"] += 1
+                    result["changes"].append(
+                        f"🔄 {c.name} 第{chapter_number}章重分析未再判定异常，状态回滚为 {recompute_res['status']}"
+                    )
+            if rolled_back > 0:
+                await db.commit()
+            else:
+                logger.info("📋 角色状态列表为空，跳过状态和关系更新")
+            return result
+
+        logger.info(f"🔍 开始分析第{chapter_number}章的角色状态、关系和组织变化...")
         
         # 预加载组织信息（按组织角色名称索引）
         orgs_result = await db.execute(
@@ -97,6 +125,8 @@ class CharacterStateUpdateService:
             if org_char_name:
                 org_by_name[org_char_name] = org
 
+        chapter_abnormal_ids: set[str] = set()
+
         for char_state in character_states:
             char_name = char_state.get('character_name')
             if not char_name:
@@ -107,35 +137,73 @@ class CharacterStateUpdateService:
                 logger.warning(f"  ⚠️ 角色不存在: {char_name}，跳过状态更新")
                 continue
 
+            override_through = character.status_override_through_chapter
+            status_locked = override_through is not None and chapter_number <= override_through
+            can_unlock_override = override_through is not None and chapter_number > override_through
+
             # 0. 检查角色存活状态变化
             survival_status = char_state.get('survival_status')
-            if survival_status and survival_status in ('deceased', 'missing', 'retired'):
-                await CharacterStateUpdateService._update_survival_status(
-                    db=db,
-                    project_id=project_id,
-                    character=character,
-                    new_status=survival_status,
-                    chapter_number=chapter_number,
-                    key_event=char_state.get('key_event', ''),
-                    changes=result["changes"]
-                )
-                result["state_updated_count"] += 1
-                # 死亡/失踪后不再更新心理状态等，直接跳到下一个角色
-                continue
-
-            # 0.5 失踪/退场角色在后续章节重新正常出场时，自动恢复 active（死亡不自动复活）
-            if character.status in ('missing', 'retired'):
-                old_changed_ch = character.status_changed_chapter
-                if old_changed_ch is None or chapter_number > old_changed_ch:
-                    await CharacterStateUpdateService._restore_active_status(
+            if survival_status and survival_status in ABNORMAL_PERSONAL_STATUSES:
+                chapter_abnormal_ids.add(character.id)
+                if status_locked:
+                    logger.info(
+                        f"  🔒 {character.name} 状态已人工纠偏锁定至第{override_through}章，"
+                        f"跳过第{chapter_number}章的 {survival_status} 覆盖"
+                    )
+                else:
+                    if can_unlock_override:
+                        character.status_override_through_chapter = None
+                    await CharacterStateUpdateService._update_survival_status(
                         db=db,
                         project_id=project_id,
                         character=character,
-                        old_changed_chapter=old_changed_ch,
+                        new_status=survival_status,
                         chapter_number=chapter_number,
-                        changes=result["changes"],
+                        key_event=char_state.get('key_event', ''),
+                        changes=result["changes"]
                     )
                     result["state_updated_count"] += 1
+                    # 死亡/失踪后不再更新心理状态等，直接跳到下一个角色
+                    continue
+            else:
+                # 0.25 同章重分析回滚：本章先前判为异常，现在重分析不再异常
+                if (
+                    not status_locked
+                    and character.status in ABNORMAL_PERSONAL_STATUSES
+                    and character.status_changed_chapter == chapter_number
+                ):
+                    if can_unlock_override:
+                        character.status_override_through_chapter = None
+                    recompute_res = await CharacterStateUpdateService.recompute_character_status(
+                        db=db,
+                        project_id=project_id,
+                        character_id=character.id,
+                        clear_override=False,
+                        commit=False,
+                        override_chapter_states={chapter_number: character_states},
+                    )
+                    if recompute_res.get("changed"):
+                        result["state_updated_count"] += 1
+                        result["changes"].append(
+                            f"🔄 {character.name} 第{chapter_number}章重分析恢复状态: "
+                            f"{recompute_res['previous_status']} → {recompute_res['status']}"
+                        )
+
+                # 0.5 失踪/退场角色在后续章节重新正常出场时，自动恢复 active（死亡不自动复活）
+                if not status_locked and character.status in ('missing', 'retired'):
+                    old_changed_ch = character.status_changed_chapter
+                    if old_changed_ch is None or chapter_number > old_changed_ch:
+                        if can_unlock_override:
+                            character.status_override_through_chapter = None
+                        await CharacterStateUpdateService._restore_active_status(
+                            db=db,
+                            project_id=project_id,
+                            character=character,
+                            old_changed_chapter=old_changed_ch,
+                            chapter_number=chapter_number,
+                            changes=result["changes"],
+                        )
+                        result["state_updated_count"] += 1
 
             # 1. 更新心理状态
             state_updated = await CharacterStateUpdateService._update_psychological_state(
@@ -176,6 +244,35 @@ class CharacterStateUpdateService:
                     changes=result["changes"]
                 )
                 result["org_updated_count"] += org_updated
+
+        # 0.75 同章重分析兜底：改写后角色已不再出现在本章 character_states 中，
+        # 若其异常状态正好源自本章且未受人工纠偏锁保护，则自动重放回滚。
+        for character in all_characters:
+            if character.is_organization or character.id in chapter_abnormal_ids:
+                continue
+            if (
+                character.status not in ABNORMAL_PERSONAL_STATUSES
+                or character.status_changed_chapter != chapter_number
+            ):
+                continue
+            override_through = character.status_override_through_chapter
+            if override_through is not None and chapter_number <= override_through:
+                continue
+            if override_through is not None and chapter_number > override_through:
+                character.status_override_through_chapter = None
+            recompute_res = await CharacterStateUpdateService.recompute_character_status(
+                db=db,
+                project_id=project_id,
+                character_id=character.id,
+                clear_override=False,
+                commit=False,
+                override_chapter_states={chapter_number: character_states},
+            )
+            if recompute_res.get("changed"):
+                result["state_updated_count"] += 1
+                result["changes"].append(
+                    f"🔄 {character.name} 第{chapter_number}章重分析未再判定异常，状态回滚为 {recompute_res['status']}"
+                )
 
         # 提交所有更改
         total_changes = (
@@ -791,37 +888,46 @@ class CharacterStateUpdateService:
                 # 检查组织是否被覆灭
                 is_destroyed = org_state.get('is_destroyed', False)
                 if is_destroyed:
-                    # 组织覆灭：级联处理
-                    org_char.status = 'destroyed'
-                    org_char.status_changed_chapter = chapter_number
-                    org_char.current_state = f"覆灭（第{chapter_number}章）"
-                    org_char.state_updated_chapter = chapter_number
-                    organization.power_level = 0
-                    
-                    # 所有活跃成员标记为retired
-                    members_result = await db.execute(
-                        select(OrganizationMember).where(
-                            and_(
-                                OrganizationMember.organization_id == organization.id,
-                                OrganizationMember.status == 'active'
+                    org_override = org_char.status_override_through_chapter
+                    if org_override is not None and chapter_number <= org_override:
+                        logger.info(
+                            f"  🔒 组织 {org_name} 状态已人工纠偏锁定至第{org_override}章，"
+                            f"跳过第{chapter_number}章的 destroyed 覆盖"
+                        )
+                    else:
+                        if org_override is not None and chapter_number > org_override:
+                            org_char.status_override_through_chapter = None
+                        # 组织覆灭：级联处理
+                        org_char.status = 'destroyed'
+                        org_char.status_changed_chapter = chapter_number
+                        org_char.current_state = f"覆灭（第{chapter_number}章）"
+                        org_char.state_updated_chapter = chapter_number
+                        organization.power_level = 0
+                        
+                        # 所有活跃成员标记为retired
+                        members_result = await db.execute(
+                            select(OrganizationMember).where(
+                                and_(
+                                    OrganizationMember.organization_id == organization.id,
+                                    OrganizationMember.status == 'active'
+                                )
                             )
                         )
-                    )
-                    active_members = members_result.scalars().all()
-                    for member in active_members:
-                        member.status = 'retired'
-                        member.left_at = f"第{chapter_number}章"
-                        member.notes = (
-                            f"{member.notes or ''}\n[第{chapter_number}章] 组织覆灭"
-                        ).strip()
-                    
-                    key_event = org_state.get('key_event', '')
-                    event_desc = f"：{key_event[:40]}" if key_event else ""
-                    result["updated_count"] += 1
-                    change_summary = f"💀 {org_name} 覆灭{event_desc}，{len(active_members)}名成员受影响"
-                    result["changes"].append(change_summary)
-                    logger.info(f"  💀 {change_summary}")
-                    continue  # 覆灭后不再更新其他属性
+                        active_members = members_result.scalars().all()
+                        for member in active_members:
+                            member.status = 'retired'
+                            member.left_at = f"第{chapter_number}章"
+                            member.notes = (
+                                f"{member.notes or ''}\n[第{chapter_number}章] 组织覆灭"
+                            ).strip()
+                        
+                        key_event = org_state.get('key_event', '')
+                        event_desc = f"：{key_event[:40]}" if key_event else ""
+                        result["updated_count"] += 1
+                        change_summary = f"💀 {org_name} 覆灭{event_desc}，{len(active_members)}名成员受影响"
+                        result["changes"].append(change_summary)
+                        logger.info(f"  💀 {change_summary}")
+                        continue  # 覆灭后不再更新其他属性
                 
                 # 势力等级变化
                 power_change = org_state.get('power_change', 0)
@@ -902,3 +1008,414 @@ class CharacterStateUpdateService:
             delta = max(-30, min(30, delta))
 
         return delta
+
+    @staticmethod
+    async def _restore_cascades_for_chapter(
+        db: AsyncSession,
+        project_id: str,
+        character: Character,
+        chapter_number: Optional[int],
+    ) -> tuple[list[str], int]:
+        """恢复因指定章号状态变更而级联关闭的关系与组织成员记录。"""
+        if chapter_number is None:
+            return [], 0
+        ended_marker = f"第{chapter_number}章"
+        restored_rel_ids: list[str] = []
+        restored_members = 0
+
+        if not character.is_organization:
+            rels_result = await db.execute(
+                select(CharacterRelationship).where(
+                    and_(
+                        CharacterRelationship.project_id == project_id,
+                        CharacterRelationship.status == "past",
+                        CharacterRelationship.ended_at == ended_marker,
+                        or_(
+                            CharacterRelationship.character_from_id == character.id,
+                            CharacterRelationship.character_to_id == character.id,
+                        ),
+                    )
+                )
+            )
+            for rel in rels_result.scalars().all():
+                rel.status = "active"
+                rel.ended_at = None
+                restored_rel_ids.append(rel.id)
+
+            members_result = await db.execute(
+                select(OrganizationMember).where(
+                    and_(
+                        OrganizationMember.character_id == character.id,
+                        OrganizationMember.status.in_(("deceased", "retired")),
+                        OrganizationMember.left_at == ended_marker,
+                    )
+                )
+            )
+            for member in members_result.scalars().all():
+                member.status = "active"
+                member.left_at = None
+                restored_members += 1
+        else:
+            org_row = (
+                await db.execute(
+                    select(Organization).where(Organization.character_id == character.id)
+                )
+            ).scalar_one_or_none()
+            if org_row is not None:
+                members_result = await db.execute(
+                    select(OrganizationMember).where(
+                        and_(
+                            OrganizationMember.organization_id == org_row.id,
+                            OrganizationMember.status == "retired",
+                            OrganizationMember.left_at == ended_marker,
+                        )
+                    )
+                )
+                for member in members_result.scalars().all():
+                    member.status = "active"
+                    member.left_at = None
+                    restored_members += 1
+
+        return restored_rel_ids, restored_members
+
+    @staticmethod
+    async def _apply_cascades_for_abnormal_status(
+        db: AsyncSession,
+        project_id: str,
+        character: Character,
+        new_status: str,
+        chapter_number: Optional[int],
+    ) -> None:
+        """为异常状态施加关系与组织成员级联关闭。"""
+        marker = f"第{chapter_number}章" if chapter_number and chapter_number > 0 else "人工纠偏"
+        if not character.is_organization:
+            rels_result = await db.execute(
+                select(CharacterRelationship).where(
+                    and_(
+                        CharacterRelationship.project_id == project_id,
+                        CharacterRelationship.status == "active",
+                        or_(
+                            CharacterRelationship.character_from_id == character.id,
+                            CharacterRelationship.character_to_id == character.id,
+                        ),
+                    )
+                )
+            )
+            for rel in rels_result.scalars().all():
+                rel.status = "past"
+                rel.ended_at = marker
+
+            member_status = "deceased" if new_status == "deceased" else "retired"
+            members_result = await db.execute(
+                select(OrganizationMember).where(
+                    and_(
+                        OrganizationMember.character_id == character.id,
+                        OrganizationMember.status == "active",
+                    )
+                )
+            )
+            for member in members_result.scalars().all():
+                member.status = member_status
+                member.left_at = marker
+        elif new_status == "destroyed":
+            org_row = (
+                await db.execute(
+                    select(Organization).where(Organization.character_id == character.id)
+                )
+            ).scalar_one_or_none()
+            if org_row is not None:
+                members_result = await db.execute(
+                    select(OrganizationMember).where(
+                        and_(
+                            OrganizationMember.organization_id == org_row.id,
+                            OrganizationMember.status == "active",
+                        )
+                    )
+                )
+                for member in members_result.scalars().all():
+                    member.status = "retired"
+                    member.left_at = marker
+
+    @staticmethod
+    async def _resolve_default_override_chapter(db: AsyncSession, project_id: str) -> int:
+        """取项目已分析最大章号与已写最大章号的较大值；无章节时返回 0。"""
+        max_analyzed = (
+            await db.execute(
+                select(func.max(Chapter.chapter_number))
+                .join(PlotAnalysis, PlotAnalysis.chapter_id == Chapter.id)
+                .where(Chapter.project_id == project_id)
+            )
+        ).scalar_one_or_none()
+        max_written = (
+            await db.execute(
+                select(func.max(Chapter.chapter_number)).where(
+                    Chapter.project_id == project_id,
+                    func.length(func.trim(func.coalesce(Chapter.content, ""))) > 0,
+                )
+            )
+        ).scalar_one_or_none()
+        return int(max(max_analyzed or 0, max_written or 0))
+
+    @staticmethod
+    async def recompute_character_status(
+        db: AsyncSession,
+        project_id: str,
+        character_id: str,
+        *,
+        clear_override: bool = False,
+        commit: bool = False,
+        override_chapter_states: Optional[Dict[int, List[Dict[str, Any]]]] = None,
+    ) -> Dict[str, Any]:
+        """一级校准：按有效章节的 PlotAnalysis.character_states 纯确定性重放个人角色存活状态。
+
+        仅适用于个人角色（is_organization=False）；PlotAnalysis 未持久化 organization_states，
+        组织实体严禁走重放，否则会把 destroyed 误清回 active。
+        """
+        character = (
+            await db.execute(
+                select(Character).where(
+                    Character.id == character_id,
+                    Character.project_id == project_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if character is None:
+            raise ValueError(f"Character not found in project: {character_id}")
+        if character.is_organization:
+            raise ValueError("组织实体不支持按剧情分析记录重算状态")
+
+        previous_status = character.status or "active"
+        previous_changed_chapter = character.status_changed_chapter
+        previous_override = character.status_override_through_chapter
+
+        rows = (
+            await db.execute(
+                select(Chapter.chapter_number, PlotAnalysis.character_states)
+                .join(PlotAnalysis, PlotAnalysis.chapter_id == Chapter.id)
+                .where(
+                    Chapter.project_id == project_id,
+                    func.length(func.trim(func.coalesce(Chapter.content, ""))) > 0,
+                )
+                .order_by(Chapter.chapter_number.asc())
+            )
+        ).all()
+
+        states_by_chapter: Dict[int, List[Dict[str, Any]]] = {}
+        for ch_num, raw_states in rows:
+            states_by_chapter[int(ch_num)] = raw_states if isinstance(raw_states, list) else []
+        if override_chapter_states:
+            for ch_num, raw_states in override_chapter_states.items():
+                states_by_chapter[int(ch_num)] = raw_states if isinstance(raw_states, list) else []
+
+        replayed_status = "active"
+        replayed_changed_chapter: Optional[int] = None
+        last_normal_state: Optional[str] = None
+        last_normal_chapter: Optional[int] = None
+
+        for ch_num in sorted(states_by_chapter.keys()):
+            states = states_by_chapter[ch_num]
+            matched_entries = [
+                entry
+                for entry in states
+                if isinstance(entry, dict) and entry.get("character_name") == character.name
+            ]
+            if not matched_entries:
+                continue
+            for entry in matched_entries:
+                survival_status = entry.get("survival_status")
+                if survival_status in ABNORMAL_PERSONAL_STATUSES:
+                    replayed_status = survival_status
+                    replayed_changed_chapter = ch_num
+                else:
+                    if replayed_status in ("missing", "retired") and (
+                        replayed_changed_chapter is None or ch_num > replayed_changed_chapter
+                    ):
+                        replayed_status = "active"
+                        replayed_changed_chapter = None
+                    state_after = entry.get("state_after")
+                    if isinstance(state_after, str) and state_after.strip():
+                        last_normal_state = state_after.strip()
+                        last_normal_chapter = ch_num
+
+        restored_rel_ids: list[str] = []
+        restored_members = 0
+        status_or_chapter_changed = (
+            replayed_status != previous_status
+            or replayed_changed_chapter != previous_changed_chapter
+        )
+
+        if status_or_chapter_changed and previous_changed_chapter is not None:
+            restored_rel_ids, restored_members = await CharacterStateUpdateService._restore_cascades_for_chapter(
+                db=db,
+                project_id=project_id,
+                character=character,
+                chapter_number=previous_changed_chapter,
+            )
+        restored_rels = len(restored_rel_ids)
+
+        character.status = replayed_status
+        character.status_changed_chapter = replayed_changed_chapter
+
+        if status_or_chapter_changed and replayed_status in ABNORMAL_PERSONAL_STATUSES:
+            await CharacterStateUpdateService._apply_cascades_for_abnormal_status(
+                db=db,
+                project_id=project_id,
+                character=character,
+                new_status=replayed_status,
+                chapter_number=replayed_changed_chapter,
+            )
+
+        # 状态恢复为 active 时，清理旧状态写入的自动占位心理状态并按重放结果回填
+        if replayed_status == "active" and (
+            (character.current_state and character.current_state.startswith(_AUTO_STATUS_STATE_PREFIXES))
+            or (
+                previous_changed_chapter is not None
+                and character.state_updated_chapter == previous_changed_chapter
+                and previous_status in ABNORMAL_PERSONAL_STATUSES
+            )
+            or character.current_state is None
+        ):
+            if last_normal_state is not None:
+                character.current_state = last_normal_state
+                character.state_updated_chapter = last_normal_chapter
+            elif character.current_state and character.current_state.startswith(_AUTO_STATUS_STATE_PREFIXES):
+                character.current_state = None
+                character.state_updated_chapter = None
+
+        if clear_override:
+            character.status_override_through_chapter = None
+
+        changed = status_or_chapter_changed or (
+            clear_override and previous_override is not None
+        )
+        if commit:
+            await db.commit()
+            await db.refresh(character)
+
+        logger.info(
+            "🔄 角色状态重算完成: character_id=%s %s(%s) -> %s(%s), clear_override=%s, restored=(rels=%s, members=%s)",
+            character.id,
+            previous_status,
+            previous_changed_chapter,
+            replayed_status,
+            replayed_changed_chapter,
+            clear_override,
+            restored_rels,
+            restored_members,
+        )
+        return {
+            "character": character,
+            "previous_status": previous_status,
+            "previous_changed_chapter": previous_changed_chapter,
+            "status": character.status or "active",
+            "status_changed_chapter": character.status_changed_chapter,
+            "status_override_through_chapter": character.status_override_through_chapter,
+            "restored_relationships": restored_rels,
+            "restored_relationship_ids": restored_rel_ids,
+            "restored_members": restored_members,
+            "changed": changed,
+        }
+
+    @staticmethod
+    async def override_character_status(
+        db: AsyncSession,
+        project_id: str,
+        character_id: str,
+        *,
+        new_status: str,
+        reason: str,
+        through_chapter: Optional[int] = None,
+        commit: bool = True,
+    ) -> Dict[str, Any]:
+        """二级校准：人工受控纠偏角色/组织状态并写入防复发水位锁。"""
+        character = (
+            await db.execute(
+                select(Character).where(
+                    Character.id == character_id,
+                    Character.project_id == project_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if character is None:
+            raise ValueError(f"Character not found in project: {character_id}")
+
+        allowed = ORG_ALLOWED_STATUSES if character.is_organization else PERSONAL_ALLOWED_STATUSES
+        if new_status not in allowed:
+            raise ValueError(f"Invalid status: {new_status}")
+        cleaned_reason = (reason or "").strip()
+        if not cleaned_reason:
+            raise ValueError("Reason is required")
+
+        previous_status = character.status or "active"
+        previous_changed_chapter = character.status_changed_chapter
+
+        lock_chapter = (
+            int(through_chapter)
+            if through_chapter is not None
+            else await CharacterStateUpdateService._resolve_default_override_chapter(db, project_id)
+        )
+
+        restored_rel_ids: list[str] = []
+        restored_members = 0
+
+        if new_status == "active":
+            if previous_status != "active" and previous_changed_chapter is not None:
+                restored_rel_ids, restored_members = await CharacterStateUpdateService._restore_cascades_for_chapter(
+                    db=db,
+                    project_id=project_id,
+                    character=character,
+                    chapter_number=previous_changed_chapter,
+                )
+            character.status = "active"
+            character.status_changed_chapter = None
+            if character.current_state and character.current_state.startswith(_AUTO_STATUS_STATE_PREFIXES):
+                character.current_state = None
+                character.state_updated_chapter = None
+        else:
+            if previous_status != new_status and previous_changed_chapter is not None and previous_status != "active":
+                restored_rel_ids, restored_members = await CharacterStateUpdateService._restore_cascades_for_chapter(
+                    db=db,
+                    project_id=project_id,
+                    character=character,
+                    chapter_number=previous_changed_chapter,
+                )
+            effective_chapter = lock_chapter if lock_chapter > 0 else previous_changed_chapter
+            character.status = new_status
+            character.status_changed_chapter = effective_chapter
+            if previous_status != new_status:
+                await CharacterStateUpdateService._apply_cascades_for_abnormal_status(
+                    db=db,
+                    project_id=project_id,
+                    character=character,
+                    new_status=new_status,
+                    chapter_number=effective_chapter,
+                )
+
+        restored_rels = len(restored_rel_ids)
+
+        character.status_override_through_chapter = lock_chapter
+
+        if commit:
+            await db.commit()
+            await db.refresh(character)
+
+        logger.info(
+            "🛡️ 人工状态纠偏完成: character_id=%s is_org=%s %s -> %s, through_chapter=%s, reason_len=%s",
+            character.id,
+            bool(character.is_organization),
+            previous_status,
+            new_status,
+            lock_chapter,
+            len(cleaned_reason),
+        )
+        return {
+            "character": character,
+            "previous_status": previous_status,
+            "previous_changed_chapter": previous_changed_chapter,
+            "status": character.status or "active",
+            "status_changed_chapter": character.status_changed_chapter,
+            "status_override_through_chapter": character.status_override_through_chapter,
+            "restored_relationships": restored_rels,
+            "restored_members": restored_members,
+            "changed": True,
+        }

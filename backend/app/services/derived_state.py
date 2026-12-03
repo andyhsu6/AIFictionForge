@@ -174,22 +174,30 @@ def _rerender_character_fields_from_facts(character: Character, kept_facts: list
         character.ai_profile_snapshot = json.dumps(snapshot, ensure_ascii=False)
 
 
-async def clamp_derived_state_after_delete(db: AsyncSession, project_id: str) -> dict[str, int]:
-    """把派生状态钳到当前最大存活章；返回本次修正的计数（供日志/测试）。
+async def clamp_derived_state_after_delete(
+    db: AsyncSession,
+    project_id: str,
+    *,
+    deleted_chapter_number: Optional[int] = None,
+) -> dict[str, int]:
+    """把派生状态钳到当前最大存活章并处理中间章删除回滚；返回本次修正的计数（供日志/测试）。
 
     处理范围：
     - `characters.profile_facts[].chapter_number`（裁剪后同步重渲染未手改的文本列）
-    - `characters.state_updated_chapter` / `profile_synced_through_chapter` / `status_changed_chapter`
+    - `characters.state_updated_chapter` / `profile_synced_through_chapter` / `status_changed_chapter` / `status_override_through_chapter`
     - `characters.current_state`（来源章被删时清空）
+    - `characters.status` 含中间章删除精确重放与 `CharacterRelationship` / `OrganizationMember` 级联恢复
     - `character_relationships` 中 `[第N章]` 超前行、已删章新建的关系及 `ended_at`
     - `foreshadows` 中在已删章节被标记为 `resolved` 的伏笔及分析自动埋入的超前伏笔
     - `projects.world_facts` 与 `projects.world_profile_synced_through_chapter`
     """
     from app.models.foreshadow import Foreshadow
-    from app.models.relationship import CharacterRelationship
+    from app.models.relationship import CharacterRelationship, Organization, OrganizationMember
     from app.services.cascade_cleanup import delete_relationship_links
+    from app.services.character_state_update_service import CharacterStateUpdateService
 
     cutoff = await _max_written_chapter(db, project_id)
+    deleted_ch = int(deleted_chapter_number) if deleted_chapter_number is not None else None
     stats = {
         "cutoff": cutoff,
         "dropped_facts": 0,
@@ -197,8 +205,11 @@ async def clamp_derived_state_after_delete(db: AsyncSession, project_id: str) ->
         "cleared_state": 0,
         "clamped_markers": 0,
         "cleaned_relationships": 0,
+        "restored_members": 0,
         "rolled_back_foreshadows": 0,
     }
+
+    cleaned_rel_ids: set[str] = set()
 
     characters = (
         await db.execute(select(Character).where(Character.project_id == project_id))
@@ -208,36 +219,86 @@ async def clamp_derived_state_after_delete(db: AsyncSession, project_id: str) ->
         stats["dropped_facts"] += dropped
 
         state_changed = False
-        current_state = character.current_state
         state_chapter = character.state_updated_chapter
-        if state_chapter is not None and int(state_chapter) > cutoff:
+        if state_chapter is not None and (
+            int(state_chapter) > cutoff
+            or (deleted_ch is not None and int(state_chapter) == deleted_ch)
+        ):
             # 置 None 而不是 cutoff：状态更新服务会用「新章号更小就跳过」防回退，
             # 置成 cutoff 会让之后对更早章节的重跑分析永远被跳过，状态无法重建。
-            current_state = None
-            state_chapter = None
+            character.current_state = None
+            character.state_updated_chapter = None
             stats["cleared_state"] += 1
             state_changed = True
 
         status_changed = False
         status_chapter = character.status_changed_chapter
-        if status_chapter is not None and int(status_chapter) > cutoff:
-            character.status = "active"
-            character.status_changed_chapter = None
+        status_affected = status_chapter is not None and (
+            int(status_chapter) > cutoff
+            or (deleted_ch is not None and int(status_chapter) == deleted_ch)
+        )
+        if status_affected:
+            if not character.is_organization:
+                recompute_res = await CharacterStateUpdateService.recompute_character_status(
+                    db=db,
+                    project_id=project_id,
+                    character_id=character.id,
+                    clear_override=False,
+                    commit=False,
+                )
+                stats["clamped_markers"] += 1
+                cleaned_rel_ids.update(recompute_res.get("restored_relationship_ids", []))
+                stats["restored_members"] += recompute_res.get("restored_members", 0)
+                status_changed = True
+            else:
+                old_org_chapter = int(status_chapter)
+                character.status = "active"
+                character.status_changed_chapter = None
+                stats["clamped_markers"] += 1
+                status_changed = True
+                org_row = (
+                    await db.execute(
+                        select(Organization).where(Organization.character_id == character.id)
+                    )
+                ).scalar_one_or_none()
+                if org_row is not None:
+                    ended_marker = f"第{old_org_chapter}章"
+                    org_members = (
+                        await db.execute(
+                            select(OrganizationMember).where(
+                                OrganizationMember.organization_id == org_row.id,
+                                OrganizationMember.status == "retired",
+                                OrganizationMember.left_at == ended_marker,
+                            )
+                        )
+                    ).scalars().all()
+                    for member in org_members:
+                        member.status = "active"
+                        member.left_at = None
+                        stats["restored_members"] += 1
+
+        override_clamped = False
+        override_through = character.status_override_through_chapter
+        if override_through is not None and int(override_through) > cutoff:
+            character.status_override_through_chapter = cutoff if cutoff > 0 else None
             stats["clamped_markers"] += 1
-            status_changed = True
+            override_clamped = True
 
         synced = character.profile_synced_through_chapter
         if synced is not None and int(synced) > cutoff:
             synced = cutoff
             stats["clamped_markers"] += 1
 
-        if dropped or state_changed or status_changed or synced != character.profile_synced_through_chapter:
+        if (
+            dropped
+            or state_changed
+            or status_changed
+            or override_clamped
+            or synced != character.profile_synced_through_chapter
+        ):
             if dropped:
                 character.profile_facts = json.dumps(kept, ensure_ascii=False)
                 _rerender_character_fields_from_facts(character, kept)
-            if state_changed:
-                character.current_state = current_state
-                character.state_updated_chapter = state_chapter
             character.profile_synced_through_chapter = synced
 
     # 清理关系表中的超前章节行与已删章节标记
@@ -254,7 +315,7 @@ async def clamp_derived_state_after_delete(db: AsyncSession, project_id: str) ->
         if removed_lines and not new_desc.strip() and (rel.source or "") == "analysis":
             rels_to_delete.append(rel.id)
             await db.delete(rel)
-            stats["cleaned_relationships"] += 1
+            cleaned_rel_ids.add(rel.id)
             continue
         if removed_lines or ended_future:
             if removed_lines:
@@ -262,9 +323,10 @@ async def clamp_derived_state_after_delete(db: AsyncSession, project_id: str) ->
             if ended_future:
                 rel.status = "active"
                 rel.ended_at = None
-            stats["cleaned_relationships"] += 1
+            cleaned_rel_ids.add(rel.id)
     if rels_to_delete:
         await delete_relationship_links(db, rels_to_delete)
+    stats["cleaned_relationships"] = len(cleaned_rel_ids)
 
     # 回滚在已删章节被回收的伏笔，并删除分析来源的超前伏笔
     foreshadows = (
@@ -326,6 +388,8 @@ async def find_stale_derived_state(db: AsyncSession, project_id: str) -> dict[st
     offending: list[dict[str, Any]] = []
     facts_beyond = 0
     unparseable_characters = 0
+
+    cleaned_rel_ids: set[str] = set()
 
     characters = (
         await db.execute(select(Character).where(Character.project_id == project_id))

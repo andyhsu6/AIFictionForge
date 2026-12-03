@@ -18,7 +18,14 @@ from app.schemas.character import (
     CharacterUpdate,
     CharacterResponse,
     CharacterListResponse,
-    CharacterGenerateRequest
+    CharacterGenerateRequest,
+    CharacterStatusOverrideRequest,
+    CharacterStatusCalibrationResponse,
+)
+from app.services.character_state_update_service import (
+    CharacterStateUpdateService,
+    ORG_ALLOWED_STATUSES,
+    PERSONAL_ALLOWED_STATUSES,
 )
 from app.services.ai_service import AIService
 from app.services.json_helper import loads_json
@@ -190,7 +197,12 @@ async def get_characters(
             "color": None,
             "main_career_id": char.main_career_id,
             "main_career_stage": char.main_career_stage,
-            "sub_careers": json.loads(char.sub_careers) if char.sub_careers else None
+            "sub_careers": json.loads(char.sub_careers) if char.sub_careers else None,
+            "status": char.status or "active",
+            "status_changed_chapter": char.status_changed_chapter,
+            "status_override_through_chapter": char.status_override_through_chapter,
+            "current_state": char.current_state,
+            "state_updated_chapter": char.state_updated_chapter,
         }
         
         if char.is_organization:
@@ -271,7 +283,12 @@ async def get_project_characters(
             "color": None,
             "main_career_id": char.main_career_id,
             "main_career_stage": char.main_career_stage,
-            "sub_careers": json.loads(char.sub_careers) if char.sub_careers else None
+            "sub_careers": json.loads(char.sub_careers) if char.sub_careers else None,
+            "status": char.status or "active",
+            "status_changed_chapter": char.status_changed_chapter,
+            "status_override_through_chapter": char.status_override_through_chapter,
+            "current_state": char.current_state,
+            "state_updated_chapter": char.state_updated_chapter,
         }
         
         if char.is_organization:
@@ -340,7 +357,12 @@ async def get_character(
         "color": None,
         "main_career_id": character.main_career_id,
         "main_career_stage": character.main_career_stage,
-        "sub_careers": json.loads(character.sub_careers) if character.sub_careers else None
+        "sub_careers": json.loads(character.sub_careers) if character.sub_careers else None,
+        "status": character.status or "active",
+        "status_changed_chapter": character.status_changed_chapter,
+        "status_override_through_chapter": character.status_override_through_chapter,
+        "current_state": character.current_state,
+        "state_updated_chapter": character.state_updated_chapter,
     }
     
     if character.is_organization:
@@ -601,6 +623,11 @@ async def update_character(
         "main_career_id": character.main_career_id,
         "main_career_stage": character.main_career_stage,
         "sub_careers": json.loads(character.sub_careers) if character.sub_careers else None,
+        "status": character.status or "active",
+        "status_changed_chapter": character.status_changed_chapter,
+        "status_override_through_chapter": character.status_override_through_chapter,
+        "current_state": character.current_state,
+        "state_updated_chapter": character.state_updated_chapter,
         "power_level": None,
         "location": None,
         "motto": None,
@@ -845,7 +872,12 @@ async def create_character(
             "color": None,
             "main_career_id": character.main_career_id,
             "main_career_stage": character.main_career_stage,
-            "sub_careers": json.loads(character.sub_careers) if character.sub_careers else None
+            "sub_careers": json.loads(character.sub_careers) if character.sub_careers else None,
+            "status": character.status or "active",
+            "status_changed_chapter": character.status_changed_chapter,
+            "status_override_through_chapter": character.status_override_through_chapter,
+            "current_state": character.current_state,
+            "state_updated_chapter": character.state_updated_chapter,
         }
         
         if character.is_organization:
@@ -1604,3 +1636,153 @@ async def validate_import(
         logger.error(f"验证导入文件失败: {str(e)}")
         detail = f"验证失败: {str(e)}"
         raise ApiError(code=DYNAMIC_DETAIL_CODE, detail=detail, status=500, raw=detail)
+
+
+async def _serialize_character_response(character: Character, db: AsyncSession) -> dict:
+    """将 Character 行组装为 CharacterResponse 兼容字典。"""
+    rel_summary = await _build_relationships_summary(character.id, character.project_id, db)
+    data = {
+        "id": character.id,
+        "project_id": character.project_id,
+        "name": character.name,
+        "age": character.age,
+        "gender": character.gender,
+        "is_organization": character.is_organization,
+        "role_type": character.role_type,
+        "personality": character.personality,
+        "background": character.background,
+        "appearance": character.appearance,
+        "preferences": None if character.is_organization else character.preferences,
+        "profile_facts": character.profile_facts,
+        "profile_facts_updated_at": character.profile_facts_updated_at,
+        "relationships": rel_summary,
+        "organization_type": character.organization_type,
+        "organization_purpose": character.organization_purpose,
+        "organization_members": await _build_org_members_summary(character.id, db) if character.is_organization else "",
+        "traits": character.traits,
+        "avatar_url": character.avatar_url,
+        "created_at": character.created_at,
+        "updated_at": character.updated_at,
+        "power_level": None,
+        "location": None,
+        "motto": None,
+        "color": None,
+        "main_career_id": character.main_career_id,
+        "main_career_stage": character.main_career_stage,
+        "sub_careers": json.loads(character.sub_careers) if character.sub_careers else None,
+        "status": character.status or "active",
+        "status_changed_chapter": character.status_changed_chapter,
+        "status_override_through_chapter": character.status_override_through_chapter,
+        "current_state": character.current_state,
+        "state_updated_chapter": character.state_updated_chapter,
+    }
+    if character.is_organization:
+        org_result = await db.execute(
+            select(Organization).where(Organization.character_id == character.id)
+        )
+        org = org_result.scalar_one_or_none()
+        if org:
+            data.update({
+                "power_level": org.power_level,
+                "location": org.location,
+                "motto": org.motto,
+                "color": org.color,
+            })
+    return data
+
+
+@router.post(
+    "/{character_id}/status/recompute",
+    response_model=CharacterStatusCalibrationResponse,
+    summary="一级校准：按剧情分析记录重算个人角色存活状态",
+)
+async def recompute_character_status(
+    character_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """按有效章节的剧情分析记录纯确定性重放个人角色状态，并清除人工纠偏水位锁。"""
+    character = (
+        await db.execute(select(Character).where(Character.id == character_id))
+    ).scalar_one_or_none()
+    if not character:
+        raise ApiError(code="not_found.character")
+
+    user_id = getattr(request.state, "user_id", None)
+    await verify_project_access(character.project_id, user_id, db)
+
+    if character.is_organization:
+        raise ApiError(code="validation.org_status_recompute_unsupported")
+
+    result = await CharacterStateUpdateService.recompute_character_status(
+        db=db,
+        project_id=character.project_id,
+        character_id=character.id,
+        clear_override=True,
+        commit=True,
+    )
+    serialized = await _serialize_character_response(result["character"], db)
+    return {
+        "character": serialized,
+        "previous_status": result["previous_status"],
+        "previous_changed_chapter": result["previous_changed_chapter"],
+        "status": result["status"],
+        "status_changed_chapter": result["status_changed_chapter"],
+        "status_override_through_chapter": result["status_override_through_chapter"],
+        "restored_relationships": result["restored_relationships"],
+        "restored_members": result["restored_members"],
+        "changed": result["changed"],
+    }
+
+
+@router.post(
+    "/{character_id}/status/override",
+    response_model=CharacterStatusCalibrationResponse,
+    summary="二级校准：人工受控纠偏角色/组织存活状态",
+)
+async def override_character_status(
+    character_id: str,
+    payload: CharacterStatusOverrideRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """面对 AI 顽固误判时的受控兜底：写入目标状态与防复发水位锁。"""
+    character = (
+        await db.execute(select(Character).where(Character.id == character_id))
+    ).scalar_one_or_none()
+    if not character:
+        raise ApiError(code="not_found.character")
+
+    user_id = getattr(request.state, "user_id", None)
+    await verify_project_access(character.project_id, user_id, db)
+
+    allowed = ORG_ALLOWED_STATUSES if character.is_organization else PERSONAL_ALLOWED_STATUSES
+    if payload.status not in allowed:
+        raise ApiError(
+            code="validation.character_status_invalid",
+            params={"status": payload.status},
+        )
+    if not (payload.reason or "").strip():
+        raise ApiError(code="validation.character_status_reason_required")
+
+    result = await CharacterStateUpdateService.override_character_status(
+        db=db,
+        project_id=character.project_id,
+        character_id=character.id,
+        new_status=payload.status,
+        reason=payload.reason,
+        through_chapter=payload.through_chapter,
+        commit=True,
+    )
+    serialized = await _serialize_character_response(result["character"], db)
+    return {
+        "character": serialized,
+        "previous_status": result["previous_status"],
+        "previous_changed_chapter": result["previous_changed_chapter"],
+        "status": result["status"],
+        "status_changed_chapter": result["status_changed_chapter"],
+        "status_override_through_chapter": result["status_override_through_chapter"],
+        "restored_relationships": result["restored_relationships"],
+        "restored_members": result["restored_members"],
+        "changed": result["changed"],
+    }
