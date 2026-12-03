@@ -40,6 +40,9 @@ MAX_FACTS_PER_FIELD = 6
 # 按字段的渲染条数上限：background 承载身份/师承/经历，信息密度最高；
 # appearance 靠 2-4 条覆盖体态/容貌/衣着，再多就是同义堆叠。
 FACT_FIELD_LIMITS = {"personality": 6, "background": 8, "appearance": 4}
+# background 首尾双锚配额：最早确立的 3 条核心身世永久锁定不被挤出，后 5 条按最新里程碑滚动
+BACKGROUND_ANCHOR_SLOTS = 3
+BACKGROUND_ROLLING_SLOTS = 5
 
 # claim 里出现这些字符说明模型还在写句子/多句叙述，不是原子事实
 _BANNED_CLAIM_CHARS = "。！？；!?;\n\r"
@@ -642,12 +645,70 @@ def resolve_profile_fields(
     return render_profile(result.facts, kind=kind), stats, result.facts
 
 
+def _fact_chapter_sort_key(fact: dict, fallback_idx: int) -> tuple[int, int]:
+    ch = fact.get("chapter_number")
+    if isinstance(ch, int) and not isinstance(ch, bool) and ch > 0:
+        return (ch, fallback_idx)
+    return (10**9, fallback_idx)
+
+
+def _merge_background_with_anchors(items: list[dict], limit: int) -> list[dict]:
+    """background 首尾双锚合并：先做精确/嵌套去重，再锁前 3 条早期身世 + 后 5 条最新履历。"""
+    if not items:
+        return []
+
+    groups: list[dict] = []
+    by_form: dict[str, dict] = {}
+    for idx, fact in enumerate(items):
+        claim = str(fact.get("claim") or "").strip().rstrip(_TRAILING_PUNCT).strip()
+        form = normalize_claim_form(claim)
+        if not form:
+            continue
+        group = by_form.get(form)
+        if group is None:
+            group = {"form": form, "idx": idx, "fact": dict(fact), "text": claim}
+            by_form[form] = group
+            groups.append(group)
+            continue
+        old_ch = _fact_chapter_sort_key(group["fact"], group["idx"])[0]
+        new_ch = _fact_chapter_sort_key(fact, idx)[0]
+        if _preferred_text(group["text"], claim) == claim:
+            group["fact"] = dict(fact)
+            group["text"] = claim
+        if min(old_ch, new_ch) < 10**9:
+            group["fact"]["chapter_number"] = min(old_ch, new_ch)
+        group["idx"] = min(group["idx"], idx)
+
+    forms = [g["form"] for g in groups]
+    survivors = [
+        i
+        for i, form in enumerate(forms)
+        if not any(j != i and _folded_contains(forms[j], form) for j in range(len(forms)))
+    ]
+    deduped = [(groups[i]["idx"], groups[i]["fact"]) for i in survivors]
+    deduped.sort(key=lambda pair: _fact_chapter_sort_key(pair[1], pair[0]))
+
+    if len(deduped) <= limit:
+        return [fact for _, fact in deduped]
+
+    anchor_count = min(BACKGROUND_ANCHOR_SLOTS, limit)
+    rolling_count = max(0, limit - anchor_count)
+    anchors = deduped[:anchor_count]
+    rest = deduped[anchor_count:]
+    rolling = rest[-rolling_count:] if rolling_count else []
+    combined = anchors + rolling
+    combined.sort(key=lambda pair: _fact_chapter_sort_key(pair[1], pair[0]))
+    return [fact for _, fact in combined]
+
+
 def merge_profile_facts(existing: Any, new_facts: list[dict]) -> str | None:
     """把新事实并入已有溯源 JSON，返回新的 JSON 串（无事实时返回 None）。
 
-    合并规则：按 ``(field, normalize(claim))`` 去重，新事实覆盖旧值；
-    每个字段只保留**最近** ``FACT_FIELD_LIMITS[field]`` 条——档案是演进中的
-    快照，旧属性被新章节推翻时应当让位，而不是无限堆积。
+    合并规则：
+    - 按 ``(field, normalize(claim))`` 去重，新事实覆盖旧值；
+    - 对 ``background``：同 key 覆盖时保留最早确立的 ``chapter_number``，先做嵌套去重，
+      再采用「前 3 条早期身世锚定 + 后 5 条动态履历滚动」首尾双锚，按章号升序输出；
+    - 其余字段：保留**最近** ``FACT_FIELD_LIMITS[field]`` 条。
     """
     merged: dict[str, list[dict]] = {field: [] for field in FACT_FIELDS}
     seen: dict[str, dict[str, dict]] = {field: {} for field in FACT_FIELDS}
@@ -665,7 +726,16 @@ def merge_profile_facts(existing: Any, new_facts: list[dict]) -> str | None:
             key = normalize_quote(claim)
             if not key:
                 continue
-            seen[field][key] = fact
+            prev = seen[field].get(key)
+            item_copy = dict(fact)
+            if field == "background" and prev is not None:
+                old_ch = prev.get("chapter_number")
+                new_ch = item_copy.get("chapter_number")
+                if _is_positive_int(old_ch) and _is_positive_int(new_ch):
+                    item_copy["chapter_number"] = min(old_ch, new_ch)
+                elif _is_positive_int(old_ch):
+                    item_copy["chapter_number"] = old_ch
+            seen[field][key] = item_copy
 
     if isinstance(existing, str) and existing.strip():
         try:
@@ -677,8 +747,12 @@ def merge_profile_facts(existing: Any, new_facts: list[dict]) -> str | None:
 
     for field in FACT_FIELDS:
         limit = FACT_FIELD_LIMITS.get(field, MAX_FACTS_PER_FIELD)
-        # dict 保持插入顺序：旧事实在前，新事实在前者被覆盖时原位更新 → 取尾部 limit 条即"最近"
-        merged[field] = list(seen[field].values())[-limit:]
+        values = list(seen[field].values())
+        if field == "background":
+            merged[field] = _merge_background_with_anchors(values, limit)
+        else:
+            # dict 保持插入顺序：旧事实在前，新事实在前者被覆盖时原位更新 → 取尾部 limit 条即"最近"
+            merged[field] = values[-limit:]
 
     facts = [fact for field in FACT_FIELDS for fact in merged[field]]
     if not facts:

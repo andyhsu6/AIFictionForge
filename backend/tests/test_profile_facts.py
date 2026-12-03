@@ -669,3 +669,106 @@ def test_filter_org_profile_values_only_touches_organizations():
     values = {"personality": "性情沉稳", "background": "山门"}
     assert filter_org_profile_values(values, True) == {"background": "山门"}
     assert filter_org_profile_values(values, False) == values
+
+
+def test_merge_background_preserves_earliest_three_anchors():
+    from app.services.profile_facts import (
+        BACKGROUND_ANCHOR_SLOTS,
+        FACT_FIELD_LIMITS,
+        merge_profile_facts,
+    )
+
+    assert BACKGROUND_ANCHOR_SLOTS == 3
+    existing = [
+        {
+            "field": "background",
+            "claim": f"第{i}号身世",
+            "quote": f"第{i}章原文引文片段",
+            "chapter_number": i,
+            "inferred": False,
+        }
+        for i in range(1, 9)
+    ]
+    new_facts = [
+        {
+            "field": "background",
+            "claim": f"第{i}号身世",
+            "quote": f"第{i}章原文引文片段",
+            "chapter_number": i,
+            "inferred": False,
+        }
+        for i in range(9, 13)
+    ]
+
+    merged = json.loads(
+        merge_profile_facts(json.dumps(existing, ensure_ascii=False), new_facts)
+    )
+    claims = [f["claim"] for f in merged]
+    chapters = [f["chapter_number"] for f in merged]
+
+    assert len(merged) == FACT_FIELD_LIMITS["background"] == 8
+    assert chapters == [1, 2, 3, 8, 9, 10, 11, 12]
+    assert claims[:3] == ["第1号身世", "第2号身世", "第3号身世"]
+    assert claims[3:] == ["第8号身世", "第9号身世", "第10号身世", "第11号身世", "第12号身世"]
+
+
+def test_merge_background_same_key_keeps_earliest_chapter():
+    from app.services.profile_facts import merge_profile_facts
+
+    existing = [
+        {
+            "field": "background",
+            "claim": "名门嫡传弟子",
+            "quote": "第一章确立出身的原文引文",
+            "chapter_number": 1,
+            "inferred": False,
+        },
+        *[
+            {
+                "field": "background",
+                "claim": f"阶段经历{i}",
+                "quote": f"第{i}章经历原文引文",
+                "chapter_number": i,
+                "inferred": False,
+            }
+            for i in range(2, 11)
+        ],
+    ]
+    new_facts = [
+        {
+            "field": "background",
+            "claim": "名门嫡传弟子",
+            "quote": "第二十章再次提及出身的原文",
+            "chapter_number": 20,
+            "inferred": False,
+        }
+    ]
+    merged = json.loads(
+        merge_profile_facts(json.dumps(existing, ensure_ascii=False), new_facts)
+    )
+    by_claim = {f["claim"]: f for f in merged}
+    assert "名门嫡传弟子" in by_claim
+    assert by_claim["名门嫡传弟子"]["chapter_number"] == 1
+    assert by_claim["名门嫡传弟子"]["quote"] == "第二十章再次提及出身的原文"
+
+
+def test_merge_background_dedupes_nested_before_anchoring():
+    from app.services.profile_facts import merge_profile_facts
+
+    existing = [
+        {"field": "background", "claim": "边城守将", "quote": "第一章原文片段甲", "chapter_number": 1, "inferred": False},
+        {"field": "background", "claim": "北境边城守将", "quote": "第二章更完整原文片段", "chapter_number": 2, "inferred": False},
+        {"field": "background", "claim": "寒门出身", "quote": "第三章原文片段乙", "chapter_number": 3, "inferred": False},
+        {"field": "background", "claim": "师承玄铁门", "quote": "第四章原文片段丙", "chapter_number": 4, "inferred": False},
+    ]
+    new_facts = [
+        {"field": "background", "claim": f"后期经历{i}", "quote": f"第{i}章经历引文", "chapter_number": i, "inferred": False}
+        for i in range(5, 13)
+    ]
+    merged = json.loads(
+        merge_profile_facts(json.dumps(existing, ensure_ascii=False), new_facts)
+    )
+    claims = [f["claim"] for f in merged]
+    assert "边城守将" not in claims
+    assert claims[:3] == ["北境边城守将", "寒门出身", "师承玄铁门"]
+    assert len(claims) == 8
