@@ -2291,43 +2291,42 @@ async def _analyze_chapter_background_impl(
         else:
             logger.debug("📋 分析结果中无角色状态信息，跳过职业更新")
         
-        # 👤 更新角色心理状态和关系（根据分析结果）
-        if analysis_result.get('character_states'):
-            try:
-                from app.services.character_state_update_service import CharacterStateUpdateService
-                
-                logger.info(f"👤 开始根据分析结果更新角色状态、关系和组织成员...")
-                async with write_lock:
-                    state_update_result = await CharacterStateUpdateService.update_from_analysis(
-                        db=db_session,
-                        project_id=project_id,
-                        character_states=analysis_result.get('character_states', []),
-                        chapter_id=chapter_id,
-                        chapter_number=chapter.chapter_number
-                    )
-                
-                total_state_changes = (
-                    state_update_result['state_updated_count'] +
-                    state_update_result['relationship_created_count'] +
-                    state_update_result['relationship_updated_count'] +
-                    state_update_result.get('org_updated_count', 0)
+        # 👤 更新角色心理状态和关系（空列表也必须调用，以支持同章重分析的存活状态回滚）
+        try:
+            from app.services.character_state_update_service import CharacterStateUpdateService
+            
+            logger.info(f"👤 开始根据分析结果更新角色状态、关系和组织成员...")
+            async with write_lock:
+                state_update_result = await CharacterStateUpdateService.update_from_analysis(
+                    db=db_session,
+                    project_id=project_id,
+                    character_states=analysis_result.get('character_states') or [],
+                    chapter_id=chapter_id,
+                    chapter_number=chapter.chapter_number
                 )
-                if total_state_changes > 0:
-                    logger.info(
-                        f"✅ 角色状态更新: 心理状态{state_update_result['state_updated_count']}个, "
-                        f"新建关系{state_update_result['relationship_created_count']}个, "
-                        f"更新关系{state_update_result['relationship_updated_count']}个, "
-                        f"组织变动{state_update_result.get('org_updated_count', 0)}个"
-                    )
-                    if state_update_result['changes']:
-                        for change in state_update_result['changes'][:8]:
-                            logger.info(f"  - {change}")
-                else:
-                    logger.info("ℹ️ 本章节无角色状态、关系或组织变化")
-                    
-            except Exception as state_error:
-                # 角色状态更新失败不应影响整个分析流程
-                logger.error(f"⚠️ 更新角色状态、关系和组织失败: {str(state_error)}", exc_info=True)
+            
+            total_state_changes = (
+                state_update_result['state_updated_count'] +
+                state_update_result['relationship_created_count'] +
+                state_update_result['relationship_updated_count'] +
+                state_update_result.get('org_updated_count', 0)
+            )
+            if total_state_changes > 0:
+                logger.info(
+                    f"✅ 角色状态更新: 心理状态{state_update_result['state_updated_count']}个, "
+                    f"新建关系{state_update_result['relationship_created_count']}个, "
+                    f"更新关系{state_update_result['relationship_updated_count']}个, "
+                    f"组织变动{state_update_result.get('org_updated_count', 0)}个"
+                )
+                if state_update_result['changes']:
+                    for change in state_update_result['changes'][:8]:
+                        logger.info(f"  - {change}")
+            else:
+                logger.info("ℹ️ 本章节无角色状态、关系或组织变化")
+                
+        except Exception as state_error:
+            # 角色状态更新失败不应影响整个分析流程
+            logger.error(f"⚠️ 更新角色状态、关系和组织失败: {str(state_error)}", exc_info=True)
         
         # 🏛️ 更新组织自身状态（根据分析结果）
         if analysis_result.get('organization_states'):

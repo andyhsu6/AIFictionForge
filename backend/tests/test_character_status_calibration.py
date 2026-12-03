@@ -467,3 +467,67 @@ async def test_recompute_and_override_api_validation_and_org_guard(db_session):
     # 确认 CharacterUpdate 不含 status 字段
     assert "status" not in CharacterUpdate.model_fields
     assert "status_override_through_chapter" not in CharacterUpdate.model_fields
+
+
+@pytest.mark.anyio
+async def test_override_same_abnormal_status_and_zero_chapter_roundtrip_restore_cascades(db_session):
+    """回归：同异常状态延锁保留原 status_changed_chapter，0 章节项目纠偏回 active 完整恢复级联。"""
+    project, hero, _, _, _, rel, member = await _seed_world(db_session)
+
+    # 1. 0 章节项目纠偏为 deceased -> 写入「人工纠偏」标记 -> 再纠偏回 active 必须完整恢复关系与成员
+    await override_character_status(
+        hero.id,
+        CharacterStatusOverrideRequest(status="deceased", reason="开篇前设定已故"),
+        _make_request(),
+        db_session,
+    )
+    await db_session.refresh(rel)
+    await db_session.refresh(member)
+    assert rel.status == "past" and rel.ended_at == "人工纠偏"
+    assert member.status == "deceased" and member.left_at == "人工纠偏"
+
+    restored = await override_character_status(
+        hero.id,
+        CharacterStatusOverrideRequest(status="active", reason="撤回开篇前设定"),
+        _make_request(),
+        db_session,
+    )
+    await db_session.refresh(rel)
+    await db_session.refresh(member)
+    assert restored["restored_relationships"] == 1
+    assert restored["restored_members"] == 1
+    assert rel.status == "active" and rel.ended_at is None
+    assert member.status == "active" and member.left_at is None
+
+    # 2. 第 5 章死亡后，在第 10 章对同状态 deceased 再次纠偏延锁，不漂移 status_changed_chapter，后续恢复仍能命中第 5 章级联
+    ch5, analysis5 = await _add_chapter_with_analysis(
+        db_session, project.id, 5, [{"character_name": hero.name, "survival_status": "deceased"}]
+    )
+    await CharacterStateUpdateService.update_from_analysis(
+        db=db_session,
+        project_id=project.id,
+        character_states=analysis5.character_states,
+        chapter_id=ch5.id,
+        chapter_number=5,
+    )
+    re_lock = await override_character_status(
+        hero.id,
+        CharacterStatusOverrideRequest(status="deceased", reason="延锁至第10章", through_chapter=10),
+        _make_request(),
+        db_session,
+    )
+    assert re_lock["status_changed_chapter"] == 5
+    assert re_lock["status_override_through_chapter"] == 10
+
+    undo_res = await override_character_status(
+        hero.id,
+        CharacterStatusOverrideRequest(status="active", reason="改为存活", through_chapter=10),
+        _make_request(),
+        db_session,
+    )
+    await db_session.refresh(rel)
+    await db_session.refresh(member)
+    assert undo_res["restored_relationships"] == 1
+    assert undo_res["restored_members"] == 1
+    assert rel.status == "active"
+    assert member.status == "active"

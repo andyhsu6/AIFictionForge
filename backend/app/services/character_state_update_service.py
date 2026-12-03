@@ -87,6 +87,8 @@ class CharacterStateUpdateService:
                 override_through = c.status_override_through_chapter
                 if override_through is not None and chapter_number <= override_through:
                     continue
+                if override_through is not None and chapter_number > override_through:
+                    c.status_override_through_chapter = None
                 recompute_res = await CharacterStateUpdateService.recompute_character_status(
                     db=db,
                     project_id=project_id,
@@ -357,25 +359,34 @@ class CharacterStateUpdateService:
         if active_rels:
             logger.info(f"  📋 {character.name} {status_desc}，{len(active_rels)}条关系标记为past")
         
-        # 级联更新：所有组织成员身份
+        # 级联更新：所有组织成员身份（兼容同章从 deceased 改判为 missing/retired）
         member_status = 'deceased' if new_status == 'deceased' else 'retired'
+        chapter_marker = f"第{chapter_number}章"
         members_result = await db.execute(
             select(OrganizationMember).where(
                 and_(
                     OrganizationMember.character_id == character.id,
-                    OrganizationMember.status == 'active'
+                    or_(
+                        OrganizationMember.status == 'active',
+                        and_(
+                            OrganizationMember.status.in_(('deceased', 'retired')),
+                            OrganizationMember.left_at == chapter_marker,
+                        ),
+                    ),
                 )
             )
         )
-        active_members = members_result.scalars().all()
-        for member in active_members:
+        affected_members = members_result.scalars().all()
+        for member in affected_members:
+            if member.status == member_status and member.left_at == chapter_marker:
+                continue
             member.status = member_status
-            member.left_at = f"第{chapter_number}章"
+            member.left_at = chapter_marker
             member.notes = (
-                f"{member.notes or ''}\n[第{chapter_number}章] 角色{status_desc}"
+                f"{member.notes or ''}\n[{chapter_marker}] 角色{status_desc}"
             ).strip()
-        if active_members:
-            logger.info(f"  📋 {character.name} {status_desc}，{len(active_members)}个组织身份标记为{member_status}")
+        if affected_members:
+            logger.info(f"  📋 {character.name} {status_desc}，{len(affected_members)}个组织身份标记为{member_status}")
 
     @staticmethod
     async def _restore_active_status(
@@ -1016,10 +1027,8 @@ class CharacterStateUpdateService:
         character: Character,
         chapter_number: Optional[int],
     ) -> tuple[list[str], int]:
-        """恢复因指定章号状态变更而级联关闭的关系与组织成员记录。"""
-        if chapter_number is None:
-            return [], 0
-        ended_marker = f"第{chapter_number}章"
+        """恢复因指定章号（或 0 章节项目「人工纠偏」）级联关闭的关系与组织成员记录。"""
+        ended_marker = f"第{chapter_number}章" if chapter_number is not None else "人工纠偏"
         restored_rel_ids: list[str] = []
         restored_members = 0
 
@@ -1244,7 +1253,7 @@ class CharacterStateUpdateService:
             or replayed_changed_chapter != previous_changed_chapter
         )
 
-        if status_or_chapter_changed and previous_changed_chapter is not None:
+        if status_or_chapter_changed and previous_status != "active":
             restored_rel_ids, restored_members = await CharacterStateUpdateService._restore_cascades_for_chapter(
                 db=db,
                 project_id=project_id,
@@ -1359,7 +1368,7 @@ class CharacterStateUpdateService:
         restored_members = 0
 
         if new_status == "active":
-            if previous_status != "active" and previous_changed_chapter is not None:
+            if previous_status != "active":
                 restored_rel_ids, restored_members = await CharacterStateUpdateService._restore_cascades_for_chapter(
                     db=db,
                     project_id=project_id,
@@ -1372,17 +1381,20 @@ class CharacterStateUpdateService:
                 character.current_state = None
                 character.state_updated_chapter = None
         else:
-            if previous_status != new_status and previous_changed_chapter is not None and previous_status != "active":
-                restored_rel_ids, restored_members = await CharacterStateUpdateService._restore_cascades_for_chapter(
-                    db=db,
-                    project_id=project_id,
-                    character=character,
-                    chapter_number=previous_changed_chapter,
-                )
-            effective_chapter = lock_chapter if lock_chapter > 0 else previous_changed_chapter
-            character.status = new_status
-            character.status_changed_chapter = effective_chapter
-            if previous_status != new_status:
+            if previous_status == new_status:
+                # 同异常状态再次纠偏（如延锁）：保持原 status_changed_chapter 与级联标记一致
+                character.status = new_status
+            else:
+                if previous_status != "active":
+                    restored_rel_ids, restored_members = await CharacterStateUpdateService._restore_cascades_for_chapter(
+                        db=db,
+                        project_id=project_id,
+                        character=character,
+                        chapter_number=previous_changed_chapter,
+                    )
+                effective_chapter = lock_chapter if lock_chapter > 0 else previous_changed_chapter
+                character.status = new_status
+                character.status_changed_chapter = effective_chapter
                 await CharacterStateUpdateService._apply_cascades_for_abnormal_status(
                     db=db,
                     project_id=project_id,

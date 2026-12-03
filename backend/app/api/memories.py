@@ -232,18 +232,19 @@ async def analyze_chapter(
             except Exception as career_error:
                 logger.error(f"⚠️ 更新角色职业失败（不影响分析结果）: {str(career_error)}", exc_info=True)
 
-            try:
-                from app.services.character_state_update_service import CharacterStateUpdateService
-                state_update_result = await CharacterStateUpdateService.update_from_analysis(
-                    db=db,
-                    project_id=project_id,
-                    character_states=analysis_result.get('character_states', []),
-                    chapter_id=chapter_id,
-                    chapter_number=chapter.chapter_number
-                )
-                entity_changes["character_states"] = state_update_result
-            except Exception as state_error:
-                logger.error(f"⚠️ 更新角色状态、关系和组织成员失败（不影响分析结果）: {str(state_error)}", exc_info=True)
+        # 空列表也必须调用 update_from_analysis，以支持同章重分析的存活状态回滚
+        try:
+            from app.services.character_state_update_service import CharacterStateUpdateService
+            state_update_result = await CharacterStateUpdateService.update_from_analysis(
+                db=db,
+                project_id=project_id,
+                character_states=analysis_result.get('character_states') or [],
+                chapter_id=chapter_id,
+                chapter_number=chapter.chapter_number
+            )
+            entity_changes["character_states"] = state_update_result
+        except Exception as state_error:
+            logger.error(f"⚠️ 更新角色状态、关系和组织成员失败（不影响分析结果）: {str(state_error)}", exc_info=True)
 
         if analysis_result.get('organization_states'):
             try:

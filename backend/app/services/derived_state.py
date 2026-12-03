@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+from typing import Any, Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -388,8 +388,6 @@ async def find_stale_derived_state(db: AsyncSession, project_id: str) -> dict[st
     offending: list[dict[str, Any]] = []
     facts_beyond = 0
     unparseable_characters = 0
-
-    cleaned_rel_ids: set[str] = set()
 
     characters = (
         await db.execute(select(Character).where(Character.project_id == project_id))
