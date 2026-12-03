@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CharacterCard } from './CharacterCard';
 import { CHARACTER_CARD_HEIGHT } from './CardStyles';
@@ -120,5 +120,65 @@ describe('CharacterCard uniform height', () => {
     const card2 = c2.querySelector('.ant-card') as HTMLElement;
     expect(card2.style.height).toBe(`${CHARACTER_CARD_HEIGHT}px`);
     expect(screen.getByText('["成员A","成员B"]')).toBeInTheDocument();
+  });
+
+  it('renders preferences for personal characters and hides them for organizations', () => {
+    const personalCharacter: Character = {
+      ...baseCharacter,
+      id: 'char-pref',
+      name: '测试角色偏好',
+      preferences: '喜饮清茶，习惯清晨散步，偏爱安静环境',
+      profile_facts: [
+        {
+          field: 'preferences',
+          claim: '习惯清晨散步',
+          quote: '天刚亮他便沿着小径慢行。',
+          chapter_number: 2,
+          inferred: false,
+        },
+      ],
+    };
+
+    const orgWithPreferences: Character = {
+      ...baseCharacter,
+      id: 'org-pref',
+      name: '测试组织偏好隐藏',
+      is_organization: true,
+      organization_type: '协会',
+      preferences: '不应显示的组织偏好文案',
+      profile_facts: [
+        {
+          field: 'background',
+          claim: '成立于沿海港城',
+          quote: '该协会最初设立于港口街区。',
+          chapter_number: 1,
+          inferred: false,
+        },
+        {
+          field: 'preferences',
+          claim: '不应显示的偏好依据',
+          quote: '测试引文',
+          chapter_number: 3,
+          inferred: false,
+        },
+      ],
+    };
+
+    render(<CharacterCard character={personalCharacter} onDelete={vi.fn()} />);
+    expect(screen.getByText('习惯与偏好：')).toBeInTheDocument();
+    expect(screen.getByText('喜饮清茶，习惯清晨散步，偏爱安静环境')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '查看档案依据' }));
+    expect(screen.getByText('习惯清晨散步')).toBeInTheDocument();
+
+    cleanup();
+
+    render(<CharacterCard character={orgWithPreferences} onDelete={vi.fn()} />);
+    expect(screen.queryByText('习惯与偏好：')).toBeNull();
+    expect(screen.queryByText('不应显示的组织偏好文案')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '查看档案依据' }));
+    expect(screen.getByText('成立于沿海港城')).toBeInTheDocument();
+    expect(screen.queryByText('不应显示的偏好依据')).toBeNull();
   });
 });

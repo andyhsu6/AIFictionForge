@@ -584,6 +584,7 @@ export default function Organizations() {
                   facts={selectedOrg.profile_facts ?? []}
                   updatedAt={selectedOrg.updated_at}
                   factsUpdatedAt={selectedOrg.profile_facts_updated_at}
+                  isOrganization
                 />
 
                 <Card

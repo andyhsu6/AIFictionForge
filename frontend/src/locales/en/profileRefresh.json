@@ -39,6 +39,7 @@
     "organization_type": "Organization type",
     "personality": "Personality",
     "power_level": "Power level",
+    "preferences": "Preferences & Habits",
     "role_type": "Role"
   },
   "fieldsWritten": "{{count}} fields written",

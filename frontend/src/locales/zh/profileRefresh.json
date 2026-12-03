@@ -35,6 +35,7 @@
     "organization_type": "组织类型",
     "personality": "性格",
     "power_level": "势力等级",
+    "preferences": "习惯与偏好",
     "role_type": "角色定位"
   },
   "fieldsWritten": "写入 {{count}} 个字段",

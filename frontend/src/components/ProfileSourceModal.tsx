@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 import type { CharacterProfileFact } from '../types';
 
 const { Text } = Typography;
-type ProfileField = 'personality' | 'background' | 'appearance';
-const PROFILE_FIELDS: ProfileField[] = ['personality', 'background', 'appearance'];
+type ProfileField = 'personality' | 'background' | 'appearance' | 'preferences';
+const PROFILE_FIELDS: ProfileField[] = ['personality', 'background', 'appearance', 'preferences'];
 
 interface ProfileSourceModalProps {
   open: boolean;
@@ -13,6 +13,7 @@ interface ProfileSourceModalProps {
   facts: CharacterProfileFact[];
   updatedAt?: string | null;
   factsUpdatedAt?: string | null;
+  isOrganization?: boolean;
 }
 
 export default function ProfileSourceModal({
@@ -22,6 +23,7 @@ export default function ProfileSourceModal({
   facts,
   updatedAt,
   factsUpdatedAt,
+  isOrganization = false,
 }: ProfileSourceModalProps) {
   const { t } = useTranslation('characterCard');
   const updatedTime = updatedAt ? Date.parse(updatedAt) : NaN;
@@ -41,7 +43,7 @@ export default function ProfileSourceModal({
     >
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
         {hasEditedProfile && <Text type="secondary">{t('sourceEditedWarning')}</Text>}
-        {PROFILE_FIELDS.map(field => {
+        {PROFILE_FIELDS.filter(field => !isOrganization || field !== 'preferences').map(field => {
           const fieldFacts = facts.filter(fact => fact.field === field);
           if (fieldFacts.length === 0) return null;
           return (

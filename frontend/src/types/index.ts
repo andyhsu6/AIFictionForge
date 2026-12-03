@@ -479,7 +479,7 @@ export interface OutlineImportResult {
 
 // 角色类型定义
 export interface CharacterProfileFact {
-  field: 'personality' | 'background' | 'appearance';
+  field: 'personality' | 'background' | 'appearance' | 'preferences';
   claim: string;
   quote: string | null;
   chapter_number: number | null;
@@ -497,6 +497,7 @@ export interface Character {
   personality?: string;
   background?: string;
   appearance?: string;
+  preferences?: string;
   profile_facts?: CharacterProfileFact[];
   profile_facts_updated_at?: string | null;
   relationships?: string;
@@ -535,6 +536,7 @@ export interface CharacterUpdate {
   personality?: string;
   background?: string;
   appearance?: string;
+  preferences?: string;
   organization_type?: string;
   organization_purpose?: string;
   organization_members?: string;
