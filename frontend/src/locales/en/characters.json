@@ -25,7 +25,8 @@
     "noCharacters": "No characters yet",
     "noData": "No data",
     "none": "No characters or organizations yet. Start creating!",
-    "noOrganizations": "No organizations yet"
+    "noOrganizations": "No organizations yet",
+    "noStatusMatch": "No entries match the current status filter"
   },
   "form": {
     "age": "Age",
@@ -95,6 +96,17 @@
     "selectFile": "Choose File",
     "title": "Import Characters / Organizations"
   },
+  "overrideModal": {
+    "confirm": "Confirm Override",
+    "currentStatus": "Current Status: ",
+    "hint": "Manual override locks the status within the currently analyzed chapter range to prevent repeated misjudgments. Future chapter analysis will automatically unlock and advance it.",
+    "lockedThrough": " (locked through Ch. {{chapter}})",
+    "reasonLabel": "Override Reason",
+    "reasonPlaceholder": "Briefly explain why you are overriding this status, e.g. the chapter only mentioned a rumor or fake death...",
+    "targetEntity": "Target: ",
+    "targetStatusLabel": "Target Status",
+    "title": "Override Status (AI Fallback)"
+  },
   "placeholder": {
     "age": "e.g. 25",
     "appearance": "Describe the character's appearance...",
@@ -126,6 +138,17 @@
     "protagonist": "Protagonist",
     "supporting": "Supporting"
   },
+  "status": {
+    "active": "Active",
+    "all": "All Statuses",
+    "deceased": "Deceased",
+    "destroyed": "Destroyed",
+    "missing": "Missing",
+    "retired": "Retired"
+  },
+  "statusFilter": {
+    "label": "Status"
+  },
   "tabs": {
     "all": "All ({{n}})",
     "characters": "Characters ({{n}})",
@@ -146,9 +169,12 @@
     "generateFailed": "Generation failed: {{error}}",
     "importFailed": "Import failed",
     "organizationCreated": "Organization created",
+    "overrideStatusSuccess": "Overrode status of \"{{name}}\" to \"{{status}}\"",
     "progressComplete": "Generation complete!",
     "progressPrepareCharacter": "Preparing to generate character...",
     "progressPrepareOrganization": "Preparing to generate organization...",
+    "recomputeStatusChanged": "Recomputed status for \"{{name}}\": now \"{{status}}\"",
+    "recomputeStatusUnchanged": "Recomputed status for \"{{name}}\": unchanged ({{status}})",
     "selectForExport": "Select at least one character or organization",
     "updateFailed": "Update failed",
     "updateSuccess": "Updated successfully"
@@ -163,6 +189,8 @@
     "nameOrganizationRequired": "Please enter the organization name",
     "organizationPurposeRequired": "Please enter the organization's purpose",
     "organizationTypeRequired": "Please enter the organization type",
+    "overrideReasonRequired": "Please provide a reason for the status override",
+    "overrideStatusRequired": "Please select a target status",
     "roleTypeRequired": "Please select a role type",
     "stageRequired": "Stage",
     "subCareerRequired": "Please select a sub-career"

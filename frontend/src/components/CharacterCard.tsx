@@ -1,7 +1,8 @@
-import { Button, Card, Tag, Typography, Popconfirm, theme } from 'antd';
+import { Button, Card, Dropdown, Tag, Tooltip, Typography, Popconfirm, theme } from 'antd';
+import type { MenuProps } from 'antd';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EditOutlined, DeleteOutlined, UserOutlined, BankOutlined, ExportOutlined, ReadOutlined } from '@ant-design/icons';
+import { EditOutlined, DeleteOutlined, UserOutlined, BankOutlined, ExportOutlined, ReadOutlined, MoreOutlined } from '@ant-design/icons';
 import { characterCardStyles } from './CardStyles';
 import ProfileSourceModal from './ProfileSourceModal';
 import type { Character } from '../types';
@@ -13,9 +14,18 @@ interface CharacterCardProps {
   onEdit?: (character: Character) => void;
   onDelete: (id: string) => void;
   onExport?: () => void;
+  onRecomputeStatus?: (character: Character) => void;
+  onOverrideStatus?: (character: Character) => void;
 }
 
-export const CharacterCard: React.FC<CharacterCardProps> = ({ character, onEdit, onDelete, onExport }) => {
+export const CharacterCard: React.FC<CharacterCardProps> = ({
+  character,
+  onEdit,
+  onDelete,
+  onExport,
+  onRecomputeStatus,
+  onOverrideStatus,
+}) => {
   const { token } = theme.useToken();
   const { t } = useTranslation('characterCard');
   const [sourcesOpen, setSourcesOpen] = useState(false);
@@ -72,7 +82,58 @@ export const CharacterCard: React.FC<CharacterCardProps> = ({ character, onEdit,
     };
     const config = statusConfig[charStatus];
     if (!config) return null;
-    return <Tag color={config.color} style={{ marginInlineEnd: 0, flexShrink: 0 }}>{config.label}</Tag>;
+    const label =
+      character.status_changed_chapter !== null && character.status_changed_chapter !== undefined
+        ? t('statusWithChapter', { status: config.label, chapter: character.status_changed_chapter })
+        : config.label;
+    return <Tag color={config.color} style={{ marginInlineEnd: 0, flexShrink: 0 }}>{label}</Tag>;
+  };
+
+  const getOverrideTag = () => {
+    if (
+      character.status_override_through_chapter === null ||
+      character.status_override_through_chapter === undefined
+    ) {
+      return null;
+    }
+    return (
+      <Tooltip title={t('statusOverriddenTooltip', { chapter: character.status_override_through_chapter })}>
+        <Tag color="geekblue" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
+          {t('statusOverridden')}
+        </Tag>
+      </Tooltip>
+    );
+  };
+
+  const calibrationMenuItems: NonNullable<MenuProps['items']> = [];
+  if (!isOrganization && onRecomputeStatus) {
+    calibrationMenuItems.push({
+      key: 'recompute',
+      label: t('recomputeStatus'),
+      onClick: () => onRecomputeStatus(character),
+    });
+  }
+  if (onOverrideStatus) {
+    calibrationMenuItems.push({
+      key: 'override',
+      label: t('overrideStatus'),
+      onClick: () => onOverrideStatus(character),
+    });
+  }
+
+  const renderCalibrationMenu = () => {
+    if (calibrationMenuItems.length === 0) return null;
+    return (
+      <Dropdown menu={{ items: calibrationMenuItems }} trigger={['click']}>
+        <Button
+          type="text"
+          size="small"
+          aria-label={t('statusCalibration')}
+          icon={<MoreOutlined />}
+          style={{ height: 22, lineHeight: 1, padding: 0 }}
+        />
+      </Dropdown>
+    );
   };
 
   return (
@@ -100,6 +161,7 @@ export const CharacterCard: React.FC<CharacterCardProps> = ({ character, onEdit,
         ...(onEdit ? [<EditOutlined key="edit" onClick={() => onEdit(character)} />] : []),
         ...(onExport ? [<ExportOutlined key="export" onClick={onExport} />] : []),
         ...(profileFacts.length > 0 ? [<span key="source">{renderSourceButton()}</span>] : []),
+        ...(calibrationMenuItems.length > 0 ? [<span key="calibration">{renderCalibrationMenu()}</span>] : []),
         <Popconfirm
           key="delete"
           title={t('deleteConfirm', { type: isOrganization ? t('organization') : t('character') })}
@@ -143,6 +205,7 @@ export const CharacterCard: React.FC<CharacterCardProps> = ({ character, onEdit,
               )
             )}
             {getStatusTag()}
+            {getOverrideTag()}
           </div>
         </div>
       </div>

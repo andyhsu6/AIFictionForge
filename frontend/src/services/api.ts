@@ -31,6 +31,8 @@ import type {
   BatchOutlineExpansionResponse,
   Character,
   CharacterUpdate,
+  CharacterStatusOverrideRequest,
+  CharacterStatusCalibrationResponse,
   Chapter,
   ChapterCreate,
   ChapterUpdate,
@@ -787,6 +789,12 @@ export const characterApi = {
 
   generateCharacter: (data: GenerateCharacterRequest) =>
     api.post<unknown, Character>('/characters/generate', data),
+
+  recomputeCharacterStatus: (characterId: string) =>
+    api.post<unknown, CharacterStatusCalibrationResponse>(`/characters/${characterId}/status/recompute`),
+
+  overrideCharacterStatus: (characterId: string, data: CharacterStatusOverrideRequest) =>
+    api.post<unknown, CharacterStatusCalibrationResponse>(`/characters/${characterId}/status/override`, data),
 
   // 导出角色/组织
   exportCharacters: async (characterIds: string[]) => {

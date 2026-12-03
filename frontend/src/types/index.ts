@@ -513,9 +513,10 @@ export interface Character {
   color?: string;
   // 角色/组织状态
   status?: string;
-  status_changed_chapter?: number;
+  status_changed_chapter?: number | null;
+  status_override_through_chapter?: number | null;
   current_state?: string;
-  state_updated_chapter?: number;
+  state_updated_chapter?: number | null;
   // 职业相关字段
   main_career_id?: string;
   main_career_stage?: number;
@@ -546,6 +547,24 @@ export interface CharacterUpdate {
   location?: string;
   motto?: string;
   color?: string;
+}
+
+export interface CharacterStatusOverrideRequest {
+  status: string;
+  reason: string;
+  through_chapter?: number;
+}
+
+export interface CharacterStatusCalibrationResponse {
+  character: Character;
+  previous_status: string;
+  previous_changed_chapter?: number | null;
+  status: string;
+  status_changed_chapter?: number | null;
+  status_override_through_chapter?: number | null;
+  restored_relationships: number;
+  restored_members: number;
+  changed: boolean;
 }
 
 // 展开规划数据结构
