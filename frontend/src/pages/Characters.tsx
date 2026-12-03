@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Button, Modal, Form, Input, Select, App, Row, Col, Empty, Tabs, Divider, Typography, Space, InputNumber, Checkbox, theme } from 'antd';
+import { Button, Modal, Form, Input, Select, App, Row, Col, Empty, Tabs, Divider, Typography, Space, InputNumber, Checkbox, Alert, Tag, theme } from 'antd';
 import { ThunderboltOutlined, UserOutlined, TeamOutlined, PlusOutlined, ExportOutlined, ImportOutlined, DownloadOutlined, SyncOutlined } from '@ant-design/icons';
 import { useStore } from '../store';
 import { useCharacterSync } from '../store/hooks';
@@ -107,14 +107,19 @@ export default function Characters() {
   const [progress, setProgress] = useState(0);
   const [progressMessage, setProgressMessage] = useState('');
   const [activeTab, setActiveTab] = useState<'all' | 'character' | 'organization'>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
   const [generateForm] = Form.useForm();
   const [generateOrgForm] = Form.useForm();
   const [createForm] = Form.useForm();
   const [editForm] = Form.useForm();
+  const [overrideForm] = Form.useForm<{ status: string; reason: string }>();
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [createType, setCreateType] = useState<'character' | 'organization'>('character');
   const [editingCharacter, setEditingCharacter] = useState<Character | null>(null);
+  const [overrideTarget, setOverrideTarget] = useState<Character | null>(null);
+  const [isOverrideModalOpen, setIsOverrideModalOpen] = useState(false);
+  const [isSubmittingOverride, setIsSubmittingOverride] = useState(false);
   const [mainCareers, setMainCareers] = useState<Career[]>([]);
   const [subCareers, setSubCareers] = useState<Career[]>([]);
   const [selectedCharacters, setSelectedCharacters] = useState<string[]>([]);
@@ -620,16 +625,151 @@ export default function Characters() {
     });
   };
 
-  const characterList = characters.filter(c => !c.is_organization);
-  const organizationList = characters.filter(c => c.is_organization);
+  const getStatusLabel = (status?: string) => {
+    switch (status || 'active') {
+      case 'deceased':
+        return t('status.deceased');
+      case 'missing':
+        return t('status.missing');
+      case 'retired':
+        return t('status.retired');
+      case 'destroyed':
+        return t('status.destroyed');
+      default:
+        return t('status.active');
+    }
+  };
+
+  const getStatusFilterOptions = (
+    tab: 'all' | 'character' | 'organization',
+  ): Array<{ value: string; label: string }> => {
+    const allOption = { value: 'all', label: t('status.all') };
+    const activeOption = { value: 'active', label: t('status.active') };
+    if (tab === 'organization') {
+      return [
+        allOption,
+        activeOption,
+        { value: 'destroyed', label: t('status.destroyed') },
+      ];
+    }
+    if (tab === 'character') {
+      return [
+        allOption,
+        activeOption,
+        { value: 'missing', label: t('status.missing') },
+        { value: 'retired', label: t('status.retired') },
+        { value: 'deceased', label: t('status.deceased') },
+      ];
+    }
+    return [
+      allOption,
+      activeOption,
+      { value: 'missing', label: t('status.missing') },
+      { value: 'retired', label: t('status.retired') },
+      { value: 'deceased', label: t('status.deceased') },
+      { value: 'destroyed', label: t('status.destroyed') },
+    ];
+  };
+
+  const getOverrideStatusOptions = (
+    isOrganization: boolean,
+  ): Array<{ value: string; label: string }> => {
+    if (isOrganization) {
+      return [
+        { value: 'active', label: t('status.active') },
+        { value: 'destroyed', label: t('status.destroyed') },
+      ];
+    }
+    return [
+      { value: 'active', label: t('status.active') },
+      { value: 'deceased', label: t('status.deceased') },
+      { value: 'missing', label: t('status.missing') },
+      { value: 'retired', label: t('status.retired') },
+    ];
+  };
+
+  const handleTabChange = (key: string) => {
+    const nextTab = key as 'all' | 'character' | 'organization';
+    setActiveTab(nextTab);
+    const allowedValues = getStatusFilterOptions(nextTab).map(option => option.value);
+    if (!allowedValues.includes(statusFilter)) {
+      setStatusFilter('all');
+    }
+  };
+
+  const handleRecomputeStatus = async (character: Character) => {
+    try {
+      const result = await characterApi.recomputeCharacterStatus(character.id);
+      const statusLabel = getStatusLabel(result.status);
+      if (result.changed) {
+        message.success(t('toast.recomputeStatusChanged', { name: character.name, status: statusLabel }));
+      } else {
+        message.success(t('toast.recomputeStatusUnchanged', { name: character.name, status: statusLabel }));
+      }
+      await refreshCharacters();
+    } catch (error) {
+      console.error('recompute character status failed:', error);
+    }
+  };
+
+  const handleOpenOverrideModal = (character: Character) => {
+    setOverrideTarget(character);
+    overrideForm.setFieldsValue({
+      status: character.status || 'active',
+      reason: '',
+    });
+    setIsOverrideModalOpen(true);
+  };
+
+  const handleCloseOverrideModal = () => {
+    setIsOverrideModalOpen(false);
+    overrideForm.resetFields();
+    setOverrideTarget(null);
+  };
+
+  const handleSubmitOverrideStatus = async () => {
+    if (!overrideTarget) return;
+    try {
+      const values = await overrideForm.validateFields();
+      setIsSubmittingOverride(true);
+      const result = await characterApi.overrideCharacterStatus(overrideTarget.id, {
+        status: values.status,
+        reason: values.reason.trim(),
+      });
+      message.success(
+        t('toast.overrideStatusSuccess', {
+          name: overrideTarget.name,
+          status: getStatusLabel(result.status),
+        }),
+      );
+      handleCloseOverrideModal();
+      await refreshCharacters();
+    } catch (error) {
+      console.error('override character status failed:', error);
+    } finally {
+      setIsSubmittingOverride(false);
+    }
+  };
+
+  const allCharacterList = characters.filter(c => !c.is_organization);
+  const allOrganizationList = characters.filter(c => c.is_organization);
+
+  const matchesStatusFilter = (item: Character) => {
+    if (statusFilter === 'all') return true;
+    return (item.status || 'active') === statusFilter;
+  };
+
+  const characterList = allCharacterList.filter(matchesStatusFilter);
+  const organizationList = allOrganizationList.filter(matchesStatusFilter);
 
   const getDisplayList = () => {
     if (activeTab === 'character') return characterList;
     if (activeTab === 'organization') return organizationList;
-    return characters;
+    return [...characterList, ...organizationList];
   };
 
   const displayList = getDisplayList();
+  const statusFilterOptions = getStatusFilterOptions(activeTab);
 
   const isMobile = window.innerWidth <= 768;
 
@@ -654,6 +794,8 @@ export default function Characters() {
           onEdit={handleEditCharacter}
           onDelete={handleDeleteCharacterWrapper}
           onExport={() => handleExportSingle(item.id)}
+          onRecomputeStatus={handleRecomputeStatus}
+          onOverrideStatus={handleOpenOverrideModal}
         />
       </div>
     </Col>
@@ -763,7 +905,7 @@ export default function Characters() {
         }}>
           <Tabs
             activeKey={activeTab}
-            onChange={(key) => setActiveTab(key as 'all' | 'character' | 'organization')}
+            onChange={handleTabChange}
             items={[
               {
                 key: 'all',
@@ -773,7 +915,7 @@ export default function Characters() {
                 key: 'character',
                 label: (
                   <span>
-                    <UserOutlined /> {t('tabs.characters', { n: characterList.length })}
+                    <UserOutlined /> {t('tabs.characters', { n: allCharacterList.length })}
                   </span>
                 ),
               },
@@ -781,7 +923,7 @@ export default function Characters() {
                 key: 'organization',
                 label: (
                   <span>
-                    <TeamOutlined /> {t('tabs.organizations', { n: organizationList.length })}
+                    <TeamOutlined /> {t('tabs.organizations', { n: allOrganizationList.length })}
                   </span>
                 ),
               },
@@ -790,7 +932,7 @@ export default function Characters() {
         </div>
       )}
 
-      {/* 批量选择工具栏 */}
+      {/* 批量选择与状态筛选工具栏 */}
       {characters.length > 0 && (
         <div style={{
           position: 'sticky',
@@ -801,6 +943,11 @@ export default function Characters() {
           paddingTop: 8,
           marginTop: 8,
           borderBottom: selectedCharacters.length > 0 ? '1px solid var(--color-border-secondary)' : 'none',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 8,
         }}>
           <Space>
             <Checkbox
@@ -819,6 +966,19 @@ export default function Characters() {
                 {t('toolbar.clearSelection')}
               </Button>
             )}
+          </Space>
+          <Space size={8}>
+            <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+              {t('statusFilter.label')}
+            </Typography.Text>
+            <Select
+              size="small"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={statusFilterOptions}
+              style={{ width: 136 }}
+              aria-label={t('statusFilter.label')}
+            />
           </Space>
         </div>
       )}
@@ -869,11 +1029,13 @@ export default function Characters() {
             {displayList.length === 0 && (
               <Empty
                 description={
-                  activeTab === 'character'
-                    ? t('empty.noCharacters')
-                    : activeTab === 'organization'
-                      ? t('empty.noOrganizations')
-                      : t('empty.noData')
+                  statusFilter !== 'all'
+                    ? t('empty.noStatusMatch')
+                    : activeTab === 'character'
+                      ? t('empty.noCharacters')
+                      : activeTab === 'organization'
+                        ? t('empty.noOrganizations')
+                        : t('empty.noData')
                 }
               />
             )}
@@ -1469,6 +1631,72 @@ export default function Characters() {
             </Space>
           </Form.Item>
         </Form>
+      </Modal>
+
+      {/* 纠偏状态（AI 误判兜底）二次确认模态框 */}
+      <Modal
+        title={t('overrideModal.title')}
+        open={isOverrideModalOpen}
+        onCancel={handleCloseOverrideModal}
+        onOk={handleSubmitOverrideStatus}
+        okText={t('overrideModal.confirm')}
+        cancelText={t('buttons.cancel')}
+        confirmLoading={isSubmittingOverride}
+        centered
+        width={isMobile ? '100%' : 520}
+      >
+        {overrideTarget && (
+          <div style={{ marginTop: 8 }}>
+            <div style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div>
+                <Typography.Text type="secondary">{t('overrideModal.targetEntity')}</Typography.Text>
+                <Typography.Text strong>{overrideTarget.name}</Typography.Text>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <Typography.Text type="secondary">{t('overrideModal.currentStatus')}</Typography.Text>
+                <Tag style={{ marginInlineEnd: 0 }}>{getStatusLabel(overrideTarget.status)}</Tag>
+                {overrideTarget.status_override_through_chapter !== null &&
+                  overrideTarget.status_override_through_chapter !== undefined && (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {t('overrideModal.lockedThrough', { chapter: overrideTarget.status_override_through_chapter })}
+                    </Typography.Text>
+                  )}
+              </div>
+            </div>
+            <Alert
+              type="info"
+              showIcon
+              message={t('overrideModal.hint')}
+              style={{ marginBottom: 16 }}
+            />
+            <Form form={overrideForm} layout="vertical">
+              <Form.Item
+                label={t('overrideModal.targetStatusLabel')}
+                name="status"
+                rules={[{ required: true, message: t('validation.overrideStatusRequired') }]}
+              >
+                <Select options={getOverrideStatusOptions(overrideTarget.is_organization)} />
+              </Form.Item>
+              <Form.Item
+                label={t('overrideModal.reasonLabel')}
+                name="reason"
+                rules={[
+                  {
+                    required: true,
+                    whitespace: true,
+                    message: t('validation.overrideReasonRequired'),
+                  },
+                ]}
+                style={{ marginBottom: 0 }}
+              >
+                <TextArea
+                  rows={3}
+                  placeholder={t('overrideModal.reasonPlaceholder')}
+                />
+              </Form.Item>
+            </Form>
+          </div>
+        )}
       </Modal>
 
       {/* 导入对话框 */}

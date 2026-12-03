@@ -104,6 +104,9 @@ class CharacterResponse(CharacterBase):
     # 角色/组织存活状态
     status: Optional[str] = Field("active", description="状态：active/deceased/missing/retired/destroyed")
     status_changed_chapter: Optional[int] = Field(None, description="状态变更的章节号")
+    status_override_through_chapter: Optional[int] = Field(
+        None, description="人工纠偏状态锁定的截止章号；<=该章重分析不覆写status，>该章自动解锁"
+    )
     
     # 心理状态追踪字段
     current_state: Optional[str] = Field(None, description="角色当前心理状态")
@@ -190,4 +193,28 @@ class CharacterProfileRefreshApplyRequest(BaseModel):
             "不传/null 时保持整单回放（实体级 fingerprint 校验）"
         ),
     )
+
+
+class CharacterStatusOverrideRequest(BaseModel):
+    """二级受控纠偏请求（AI 顽固误判兜底）。"""
+    status: str = Field(..., description="目标状态：个人 active/deceased/missing/retired；组织 active/destroyed")
+    reason: str = Field(..., description="纠偏原因（必填，不可为空白）")
+    through_chapter: Optional[int] = Field(
+        None,
+        ge=0,
+        description="可选：显式指定纠偏锁定的截止章号；不传则自动取当前项目最大已分析/已写章号",
+    )
+
+
+class CharacterStatusCalibrationResponse(BaseModel):
+    """状态一级重算 / 二级纠偏响应。"""
+    character: CharacterResponse
+    previous_status: str
+    previous_changed_chapter: Optional[int] = None
+    status: str
+    status_changed_chapter: Optional[int] = None
+    status_override_through_chapter: Optional[int] = None
+    restored_relationships: int = 0
+    restored_members: int = 0
+    changed: bool = False
 

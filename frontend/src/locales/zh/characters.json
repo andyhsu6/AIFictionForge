@@ -25,7 +25,8 @@
     "noCharacters": "暂无角色",
     "noData": "暂无数据",
     "none": "还没有角色或组织，开始创建吧！",
-    "noOrganizations": "暂无组织"
+    "noOrganizations": "暂无组织",
+    "noStatusMatch": "当前状态筛选下暂无匹配条目"
   },
   "form": {
     "age": "年龄",
@@ -95,6 +96,17 @@
     "selectFile": "选择文件",
     "title": "导入角色/组织"
   },
+  "overrideModal": {
+    "confirm": "确认纠偏",
+    "currentStatus": "当前状态：",
+    "hint": "人工纠偏将在当前已分析章节范围内锁定状态，防止重复误判；后续新章节分析将自动解锁推进。",
+    "lockedThrough": "（已纠偏锁定至第 {{chapter}} 章）",
+    "reasonLabel": "纠偏原因",
+    "reasonPlaceholder": "请简要说明纠偏原因，例如：该章节仅为传闻或假死，角色实际存活...",
+    "targetEntity": "目标对象：",
+    "targetStatusLabel": "目标状态",
+    "title": "纠偏状态（AI 误判兜底）"
+  },
   "placeholder": {
     "age": "如：25岁",
     "appearance": "描述角色的外貌特征...",
@@ -126,6 +138,17 @@
     "protagonist": "主角",
     "supporting": "配角"
   },
+  "status": {
+    "active": "正常",
+    "all": "全部状态",
+    "deceased": "已死亡",
+    "destroyed": "已覆灭",
+    "missing": "已失踪",
+    "retired": "已退场"
+  },
+  "statusFilter": {
+    "label": "存活状态"
+  },
   "tabs": {
     "all": "全部 ({{n}})",
     "characters": "角色 ({{n}})",
@@ -146,9 +169,12 @@
     "generateFailed": "生成失败: {{error}}",
     "importFailed": "导入失败",
     "organizationCreated": "组织创建成功",
+    "overrideStatusSuccess": "已将「{{name}}」的状态纠偏为「{{status}}」",
     "progressComplete": "生成完成！",
     "progressPrepareCharacter": "准备生成角色...",
     "progressPrepareOrganization": "准备生成组织...",
+    "recomputeStatusChanged": "已重算「{{name}}」的状态，当前为「{{status}}」",
+    "recomputeStatusUnchanged": "已重算「{{name}}」的状态，结果未变化（当前：{{status}}）",
     "selectForExport": "请至少选择一个角色或组织",
     "updateFailed": "更新失败",
     "updateSuccess": "更新成功"
@@ -163,6 +189,8 @@
     "nameOrganizationRequired": "请输入组织名称",
     "organizationPurposeRequired": "请输入组织目的",
     "organizationTypeRequired": "请输入组织类型",
+    "overrideReasonRequired": "请填写状态纠偏原因",
+    "overrideStatusRequired": "请选择目标状态",
     "roleTypeRequired": "请选择角色定位",
     "stageRequired": "阶段",
     "subCareerRequired": "请选择副职业"

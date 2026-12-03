@@ -13,11 +13,13 @@
   "motto": "格言：",
   "organization": "组织",
   "organizationType": "类型：",
+  "overrideStatus": "纠偏状态（AI 误判兜底）",
   "personality": "性格：",
   "powerLevel": "势力等级：",
   "preferences": "偏好：",
   "purpose": "目的：",
   "quoteLabel": "原文",
+  "recomputeStatus": "按分析记录重算状态",
   "relationships": "关系：",
   "representativeColor": "代表颜色：",
   "roleAntagonist": "反派",
@@ -27,8 +29,12 @@
   "sourceEditedWarning": "档案文本在生成依据之后被编辑过，以下依据可能不完整",
   "sourceLabel": "查看档案依据",
   "sourceTitle": "档案依据",
+  "statusCalibration": "状态校准",
   "statusDeceased": "💀 已死亡",
   "statusDestroyed": "💀 已覆灭",
   "statusMissing": "❓ 已失踪",
-  "statusRetired": "📤 已退场"
+  "statusOverridden": "已纠偏",
+  "statusOverriddenTooltip": "已锁定至第 {{chapter}} 章，后续新章节分析将自动解锁",
+  "statusRetired": "📤 已退场",
+  "statusWithChapter": "{{status}} · 第 {{chapter}} 章"
 }

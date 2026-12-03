@@ -366,7 +366,10 @@ ERROR_REGISTRY: Dict[str, Tuple[str, int]] = {
     "validation.character_in_organization": ("该角色已在组织中", 400),
     # issue #136 part B：跨项目引用在创建时拒绝（此前被静默接受）。
     "validation.character_not_in_project": ("角色不属于当前项目", 400),
+    "validation.character_status_invalid": ("无效的状态值：{{status}}", 400),
+    "validation.character_status_reason_required": ("请填写状态纠偏原因", 400),
     "validation.characters_selected_min_one": ("请至少选择一个角色/组织", 400),
+    "validation.org_status_recompute_unsupported": ("组织实体不支持按剧情分析记录重算状态，请使用状态纠偏功能", 400),
     "validation.config": ("配置数据格式错误", 500),
     "validation.content_hash_mismatch": ("章节内容已变化，请重新生成后再应用", 409),
     "validation.continue_segment_index_invalid": ("续写分段序号超出范围", 400),

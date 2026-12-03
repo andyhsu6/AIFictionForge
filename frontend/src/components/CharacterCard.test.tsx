@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CharacterCard } from './CharacterCard';
 import { CHARACTER_CARD_HEIGHT } from './CardStyles';
@@ -180,5 +180,123 @@ describe('CharacterCard uniform height', () => {
     fireEvent.click(screen.getByRole('button', { name: '查看档案依据' }));
     expect(screen.getByText('成立于沿海港城')).toBeInTheDocument();
     expect(screen.queryByText('不应显示的偏好依据')).toBeNull();
+  });
+
+  it('renders status badge with source chapter and override badge when present', async () => {
+    const deceasedWithChapter: Character = {
+      ...baseCharacter,
+      id: 'char-dead-40',
+      name: '测试角色状态甲',
+      status: 'deceased',
+      status_changed_chapter: 40,
+      status_override_through_chapter: 45,
+    };
+
+    render(<CharacterCard character={deceasedWithChapter} onDelete={vi.fn()} />);
+    expect(screen.getByText('💀 已死亡 · 第 40 章')).toBeInTheDocument();
+    expect(screen.getByText('已纠偏')).toBeInTheDocument();
+
+    await i18n.changeLanguage('en');
+    cleanup();
+
+    render(<CharacterCard character={deceasedWithChapter} onDelete={vi.fn()} />);
+    expect(screen.getByText('💀 Deceased · Ch. 40')).toBeInTheDocument();
+    expect(screen.getByText('Overridden')).toBeInTheDocument();
+
+    await i18n.changeLanguage('zh');
+    cleanup();
+
+    const deceasedWithoutChapter: Character = {
+      ...baseCharacter,
+      id: 'char-dead-no-ch',
+      name: '测试角色状态乙',
+      status: 'deceased',
+      status_changed_chapter: null,
+      status_override_through_chapter: null,
+    };
+
+    render(<CharacterCard character={deceasedWithoutChapter} onDelete={vi.fn()} />);
+    expect(screen.getByText('💀 已死亡')).toBeInTheDocument();
+    expect(screen.queryByText('已纠偏')).toBeNull();
+  });
+
+  it('shows recompute and override actions for personal characters and triggers callbacks', async () => {
+    const onRecomputeStatus = vi.fn();
+    const onOverrideStatus = vi.fn();
+    const personalChar: Character = {
+      ...baseCharacter,
+      id: 'char-calib-1',
+      name: '测试校准角色',
+      status: 'deceased',
+      status_changed_chapter: 12,
+    };
+
+    render(
+      <CharacterCard
+        character={personalChar}
+        onDelete={vi.fn()}
+        onRecomputeStatus={onRecomputeStatus}
+        onOverrideStatus={onOverrideStatus}
+      />
+    );
+
+    const calibrationBtn = screen.getByRole('button', { name: '状态校准' });
+    fireEvent.click(calibrationBtn);
+
+    const recomputeItem = await screen.findByText('按分析记录重算状态');
+    expect(recomputeItem).toBeInTheDocument();
+    expect(screen.getByText('纠偏状态（AI 误判兜底）')).toBeInTheDocument();
+
+    fireEvent.click(recomputeItem);
+    await waitFor(() => {
+      expect(onRecomputeStatus).toHaveBeenCalledTimes(1);
+      expect(onRecomputeStatus).toHaveBeenCalledWith(personalChar);
+    });
+
+    fireEvent.click(calibrationBtn);
+    const overrideItem = await screen.findByText('纠偏状态（AI 误判兜底）');
+    fireEvent.click(overrideItem);
+    await waitFor(() => {
+      expect(onOverrideStatus).toHaveBeenCalledTimes(1);
+      expect(onOverrideStatus).toHaveBeenCalledWith(personalChar);
+    });
+  });
+
+  it('hides recompute action for organizations and only shows override action', async () => {
+    const onRecomputeStatus = vi.fn();
+    const onOverrideStatus = vi.fn();
+    const orgChar: Character = {
+      ...baseCharacter,
+      id: 'org-calib-1',
+      name: '测试校准组织',
+      is_organization: true,
+      status: 'destroyed',
+      status_changed_chapter: 28,
+    };
+
+    render(
+      <CharacterCard
+        character={orgChar}
+        onDelete={vi.fn()}
+        onRecomputeStatus={onRecomputeStatus}
+        onOverrideStatus={onOverrideStatus}
+      />
+    );
+
+    expect(screen.getByText('💀 已覆灭 · 第 28 章')).toBeInTheDocument();
+
+    const calibrationBtn = screen.getByRole('button', { name: '状态校准' });
+    fireEvent.click(calibrationBtn);
+
+    const overrideItem = await screen.findByText('纠偏状态（AI 误判兜底）');
+    expect(overrideItem).toBeInTheDocument();
+    expect(screen.queryByText('按分析记录重算状态')).toBeNull();
+
+    fireEvent.click(overrideItem);
+    await waitFor(() => {
+      expect(onOverrideStatus).toHaveBeenCalledTimes(1);
+      expect(onOverrideStatus).toHaveBeenCalledWith(orgChar);
+      expect(onRecomputeStatus).not.toHaveBeenCalled();
+    });
   });
 });

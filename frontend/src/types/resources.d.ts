@@ -967,11 +967,13 @@ export default interface Resources {
     "motto": "格言：",
     "organization": "组织",
     "organizationType": "类型：",
+    "overrideStatus": "纠偏状态（AI 误判兜底）",
     "personality": "性格：",
     "powerLevel": "势力等级：",
     "preferences": "偏好：",
     "purpose": "目的：",
     "quoteLabel": "原文",
+    "recomputeStatus": "按分析记录重算状态",
     "relationships": "关系：",
     "representativeColor": "代表颜色：",
     "roleAntagonist": "反派",
@@ -981,10 +983,14 @@ export default interface Resources {
     "sourceEditedWarning": "档案文本在生成依据之后被编辑过，以下依据可能不完整",
     "sourceLabel": "查看档案依据",
     "sourceTitle": "档案依据",
+    "statusCalibration": "状态校准",
     "statusDeceased": "💀 已死亡",
     "statusDestroyed": "💀 已覆灭",
     "statusMissing": "❓ 已失踪",
-    "statusRetired": "📤 已退场"
+    "statusOverridden": "已纠偏",
+    "statusOverriddenTooltip": "已锁定至第 {{chapter}} 章，后续新章节分析将自动解锁",
+    "statusRetired": "📤 已退场",
+    "statusWithChapter": "{{status}} · 第 {{chapter}} 章"
   },
   "characters": {
     "buttons": {
@@ -1013,6 +1019,7 @@ export default interface Resources {
       "noCharacters": "暂无角色",
       "noData": "暂无数据",
       "noOrganizations": "暂无组织",
+      "noStatusMatch": "当前状态筛选下暂无匹配条目",
       "none": "还没有角色或组织，开始创建吧！"
     },
     "form": {
@@ -1083,6 +1090,17 @@ export default interface Resources {
       "selectFile": "选择文件",
       "title": "导入角色/组织"
     },
+    "overrideModal": {
+      "confirm": "确认纠偏",
+      "currentStatus": "当前状态：",
+      "hint": "人工纠偏将在当前已分析章节范围内锁定状态，防止重复误判；后续新章节分析将自动解锁推进。",
+      "lockedThrough": "（已纠偏锁定至第 {{chapter}} 章）",
+      "reasonLabel": "纠偏原因",
+      "reasonPlaceholder": "请简要说明纠偏原因，例如：该章节仅为传闻或假死，角色实际存活...",
+      "targetEntity": "目标对象：",
+      "targetStatusLabel": "目标状态",
+      "title": "纠偏状态（AI 误判兜底）"
+    },
     "placeholder": {
       "age": "如：25岁",
       "appearance": "描述角色的外貌特征...",
@@ -1114,6 +1132,17 @@ export default interface Resources {
       "protagonist": "主角",
       "supporting": "配角"
     },
+    "status": {
+      "active": "正常",
+      "all": "全部状态",
+      "deceased": "已死亡",
+      "destroyed": "已覆灭",
+      "missing": "已失踪",
+      "retired": "已退场"
+    },
+    "statusFilter": {
+      "label": "存活状态"
+    },
     "tabs": {
       "all": "全部 ({{n}})",
       "characters": "角色 ({{n}})",
@@ -1134,9 +1163,12 @@ export default interface Resources {
       "generateFailed": "生成失败: {{error}}",
       "importFailed": "导入失败",
       "organizationCreated": "组织创建成功",
+      "overrideStatusSuccess": "已将「{{name}}」的状态纠偏为「{{status}}」",
       "progressComplete": "生成完成！",
       "progressPrepareCharacter": "准备生成角色...",
       "progressPrepareOrganization": "准备生成组织...",
+      "recomputeStatusChanged": "已重算「{{name}}」的状态，当前为「{{status}}」",
+      "recomputeStatusUnchanged": "已重算「{{name}}」的状态，结果未变化（当前：{{status}}）",
       "selectForExport": "请至少选择一个角色或组织",
       "updateFailed": "更新失败",
       "updateSuccess": "更新成功"
@@ -1151,6 +1183,8 @@ export default interface Resources {
       "nameOrganizationRequired": "请输入组织名称",
       "organizationPurposeRequired": "请输入组织目的",
       "organizationTypeRequired": "请输入组织类型",
+      "overrideReasonRequired": "请填写状态纠偏原因",
+      "overrideStatusRequired": "请选择目标状态",
       "roleTypeRequired": "请选择角色定位",
       "stageRequired": "阶段",
       "subCareerRequired": "请选择副职业"
@@ -1598,6 +1632,8 @@ export default interface Resources {
       "character_career_duplicate": "该角色已拥有此副职业",
       "character_in_organization": "该角色已在组织中",
       "character_not_in_project": "角色不属于当前项目",
+      "character_status_invalid": "无效的状态值：{{status}}",
+      "character_status_reason_required": "请填写状态纠偏原因",
       "characters_selected_min_one": "请至少选择一个角色/组织",
       "characters_selected_min_other": "请至少选择一个角色/组织",
       "config": "配置数据格式错误",
@@ -1626,6 +1662,7 @@ export default interface Resources {
       "model_list_endpoint_unsupported": "该 API 提供商不支持模型列表查询接口 (/models 返回 404)，请手动输入模型名称。当前请求地址: {{api_base_url}}/models",
       "model_list_http_error": "无法从 API 获取模型列表 (HTTP {{status}})",
       "model_provider_unsupported": "不支持的提供商: {{provider}}",
+      "org_status_recompute_unsupported": "组织实体不支持按剧情分析记录重算状态，请使用状态纠偏功能",
       "organization_detail_exists": "该角色已有组织详情记录",
       "organization_not_in_project": "父组织不属于当前项目",
       "organization_type_required": "关联的角色不是组织类型",
