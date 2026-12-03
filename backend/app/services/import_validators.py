@@ -40,7 +40,7 @@ def _is_nonempty_str(value: Any) -> bool:
 PASTED_NARRATION_ELLIPSIS = ("……", "…")
 PASTED_NARRATION_QUOTES = ("「", "」", "『", "』")
 PASTED_NARRATION_FIRST_PERSON_MIN_LEN = 60
-CHARACTER_FIELD_QUALITY_KEYS = ("personality", "background", "appearance")
+CHARACTER_FIELD_QUALITY_KEYS = ("personality", "background", "appearance", "preferences")
 
 
 def _looks_like_pasted_narration(text: str) -> bool:

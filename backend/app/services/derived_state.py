@@ -155,7 +155,7 @@ def _rerender_character_fields_from_facts(character: Character, kept_facts: list
         snapshot = {}
 
     snapshot_changed = False
-    for field in ("personality", "background", "appearance"):
+    for field in ("personality", "background", "appearance", "preferences"):
         current = getattr(character, field, None)
         if not current:
             continue

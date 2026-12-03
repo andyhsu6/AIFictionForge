@@ -42,7 +42,7 @@ ORG_APPEARANCE_RULE = (
 # 是作为/资源/结构/立场/现状评语。三次调词都只是换一批近义词绕过，因此提示词层直接取消
 # 该字段；代码层在 validate_profile_facts 里按 kind 硬丢弃，提示词只负责让模型少产出。
 ORG_TRAIT_RULE = (
-    "**组织不生成 personality**：组织档案只有 background 与 appearance 两个字段。"
+    "**组织不生成 personality** 与 preferences：组织档案只有 background 与 appearance 两个字段。"
     "组织的宗旨与立场、门规与层级划分、做过的事与遭遇、掌握的资源与人手、惯常手法，"
     "全部写进 background；看得见的标识、制服、器物写进 appearance。"
     "若原文只给了作风类形容词（如「隐秘不露」「唯利是图」），把它并进 background 的叙述里，"
@@ -52,7 +52,7 @@ ORG_TRAIT_RULE = (
 # 事实格式（profile_facts）的字段边界
 FACTS_FIELD_BOUNDARIES = (
     "【档案字段定义 - 判断依据只有这一份】\n"
-    "档案内容一律写成 profile_facts 原子事实，每条事实归入以下三个字段之一。字段边界是硬约束：\n\n"
+    "档案内容一律写成 profile_facts 原子事实，每条事实归入以下四个字段之一。字段边界是硬约束：\n\n"
     "**personality（性格）**——只收「这个人是什么样的」：性情、脾气、态度、处事风格、价值取向、对他人的惯常反应。\n"
     + TRAIT_FORM_RULE
     + "\n"
@@ -71,11 +71,17 @@ FACTS_FIELD_BOUNDARIES = (
     "某章临时受伤、淋雨、换装、妆容改变等一次性状态不写。\n"
     + ORG_APPEARANCE_RULE
     + "\n\n"
+    "**preferences（习惯与偏好）**——只收**跨章节稳定复现**的个体特征：专属熏香或妆粉、"
+    "饮食茶酒嗜好与忌口/禁忌、固定随身器物、口癖与固定习惯动作。\n"
+    "仅在正文出现「常年」「素来」「惯用」「从不」「忌口」「专属」等明确长期稳定标志时才提取；"
+    "严禁收录单次偶发行为（如某章临时喝了一次茶、临时换了一身衣裳）。\n"
+    "**无明确依据时留空**：0 条是正常结果，宁缺毋滥；inferred 必须为 false。组织跳过，不生成该字段。\n\n"
     + ORG_TRAIT_RULE
     + "\n\n"
     "判断口诀：描述「性情」进 personality；描述「是谁/会什么/经历过什么」进 background；"
-    "描述「长什么样」进 appearance。组织只写 background 与 appearance 两个字段"
-    "（不设 personality）：做过什么、有什么配置、什么层级与制度、什么对外立场都进 background；"
+    "描述「长什么样」进 appearance；描述「长期稳定的习惯与偏好」进 preferences。"
+    "组织只写 background 与 appearance 两个字段（不设 personality 与 preferences）："
+    "做过什么、有什么配置、什么层级与制度、什么对外立场都进 background；"
     "现状评语与具体事件不写。拿不准时不要写，宁可少写。"
 )
 
@@ -87,8 +93,10 @@ PROSE_FIELD_BOUNDARIES = (
     "2. background 收出身、师承、身份与归属（门派/职务/排行/亲属关系）、经历与遭遇、能力与实力。\n"
     "3. appearance 只收外形（体型、容貌、衣着、气质外观），不写行为与事件；"
     "组织则写门面与建筑外观、组织标识、制服，不写地理位置与内部陈设。\n"
-    "4. " + ORG_TRAIT_RULE + "\n"
-    "5. 正文没有明确依据时宁可留空，不要用情节凑数。"
+    "4. preferences 只收跨章节稳定复现的个人习惯与偏好（专属熏香/妆粉、饮食茶酒嗜好与忌口、"
+    "固定随身器物、固定习惯动作），严禁收录单次偶发行为，无明确依据时留空；组织跳过不生成。\n"
+    "5. " + ORG_TRAIT_RULE + "\n"
+    "6. 正文没有明确依据时宁可留空，不要用情节凑数。"
 )
 
 # 薄字段补全（旧路径）用的单行提示：同一套形态要求，避免第 7 处再手写一份
