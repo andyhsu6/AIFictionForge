@@ -208,6 +208,11 @@ class Settings(BaseSettings):
     WORKSHOP_MODE: str = "disabled"  # disabled: 本地部署不启用云端工坊
     WORKSHOP_CLOUD_URL: str = ""  # 云端服务地址（默认空，不指向上游）
     WORKSHOP_API_TIMEOUT: int = 30  # 云端API请求超时时间（秒）
+
+    # 词库上游热更新配置（运行时覆盖目录与拉取超时）
+    lexicon_upstream_base_url: str = "https://raw.githubusercontent.com/andyhsu6/chinese-fiction-lexicons/main"
+    lexicon_upstream_dir: str = str(DATA_DIR / "lexicons_upstream")
+    lexicon_upstream_timeout: float = 15.0
     
     @field_validator("app_version")
     @classmethod

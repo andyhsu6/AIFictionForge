@@ -20,6 +20,7 @@ import {
   MoonOutlined,
   ThunderboltOutlined,
   SettingOutlined,
+  SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { useStore } from '../store';
 import { useCharacterSync, useOutlineSync, useChapterSync, useVolumeSync } from '../store/hooks';
@@ -220,6 +221,11 @@ export default function ProjectDetail() {
           label: <Link to={`/project/${projectId}/writing-styles`}>{t('menu.writingStyles')}</Link>,
         },
         {
+          key: 'lexicon-config',
+          icon: <SafetyCertificateOutlined />,
+          label: <Link to={`/project/${projectId}/lexicon-config`}>{t('menu.lexiconConfig')}</Link>,
+        },
+        {
           key: 'skill-chat',
           icon: <ThunderboltOutlined />,
           label: <Link to={`/project/${projectId}/skill-chat`}>{t('menu.skillChat')}</Link>,
@@ -285,6 +291,11 @@ export default function ProjectDetail() {
       label: <Link to={`/project/${projectId}/writing-styles`}>{t('menu.writingStyles')}</Link>,
     },
     {
+      key: 'lexicon-config',
+      icon: <SafetyCertificateOutlined />,
+      label: <Link to={`/project/${projectId}/lexicon-config`}>{t('menu.lexiconConfig')}</Link>,
+    },
+    {
       key: 'skill-chat',
       icon: <ThunderboltOutlined />,
       label: <Link to={`/project/${projectId}/skill-chat`}>{t('menu.skillChat')}</Link>,
@@ -309,6 +320,7 @@ export default function ProjectDetail() {
     if (path.includes('/foreshadows')) return 'foreshadows';
     if (path.includes('/chapters')) return 'chapters';
     if (path.includes('/writing-styles')) return 'writing-styles';
+    if (path.includes('/lexicon-config')) return 'lexicon-config';
     if (path.includes('/skill-chat')) return 'skill-chat';
     if (path.includes('/skill-manage')) return 'skill-manage';
     // if (path.includes('/polish')) return 'polish';

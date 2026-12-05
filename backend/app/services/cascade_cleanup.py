@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.analysis_task import AnalysisTask
 from app.models.chapter import Chapter
 from app.models.generation_history import GenerationHistory
+from app.models.lexicon import ProjectLexiconConfig
 from app.models.outline import Outline
 from app.models.memory import PlotAnalysis, StoryMemory
 from app.models.project_default_style import ProjectDefaultStyle
@@ -256,6 +257,7 @@ async def delete_project_children(
     counts = {
         "project_default_styles": 0,
         "style_profiles": 0,
+        "project_lexicon_configs": 0,
         "volumes": 0,
         "plot_analysis": 0,
         "story_memories": 0,
@@ -280,6 +282,15 @@ async def delete_project_children(
                 delete(WritingStyle).where(
                     # 全书画像 + 分卷画像（profile:<pid>:v<index>）一并清理
                     WritingStyle.preset_id.like(f"{profile_preset_id(project_id)}%")
+                )
+            )
+        ).rowcount or 0
+        # 项目词库配置属于项目：项目删除时清理；覆盖导入走 False 分支，
+        # 保留配置供导入流程复用/更新
+        counts["project_lexicon_configs"] = (
+            await db.execute(
+                delete(ProjectLexiconConfig).where(
+                    ProjectLexiconConfig.project_id == project_id
                 )
             )
         ).rowcount or 0

@@ -50,6 +50,7 @@ i18n
       'projectAgentPanel',
       'profileRefresh',
       'volumes',
+      'lexicons',
     ],
     defaultNS: 'common',
     resources,
