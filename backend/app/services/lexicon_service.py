@@ -25,13 +25,22 @@ import hashlib
 import json
 import logging
 import re
+import time
 from collections import OrderedDict
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from cfl.ac_automaton import normalize_text_1to1
-from cfl.models import BanRef, BanRule, LexiconEntry, LexiconPack, ScalePattern
+from cfl.models import (
+    BanRef,
+    BanRule,
+    LexiconEntry,
+    LexiconPack,
+    MatchHit,
+    ScalePattern,
+    ScanReport,
+)
 from cfl.resolver import (
     LexiconRegistry,
     load_lexicon_file,
@@ -45,6 +54,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.logger import get_logger
+from app.models.chapter import Chapter
 from app.models.lexicon import (
     Lexicon,
     LexiconBanRule,
@@ -69,6 +79,9 @@ __all__ = [
     "invalidate_lexicon_caches",
     "build_user_registry",
     "resolve_project_scanner",
+    "serialize_scan_report",
+    "scan_single_chapter",
+    "scan_project_chapters",
     "ensure_user_lexicon_cow",
     "reset_user_lexicon",
     "ensure_user_rule_cow",
@@ -1083,6 +1096,231 @@ async def resolve_project_scanner(
         _SCANNER_CACHE.popitem(last=False)
 
     return scanner, script_mode, copy.deepcopy(resolved_meta)
+
+
+# ---------------------------------------------------------------------------
+# 单章 / 全书零 token 扫描聚合（只读，供只读试测与人工复核复用）
+# ---------------------------------------------------------------------------
+
+
+def _extract_snippet(text: str, start: int, end: int, radius: int) -> str:
+    """截取命中位置前后 ``radius`` 字的上下文片段。"""
+
+    if not text:
+        return ""
+    length = len(text)
+    start = max(0, min(int(start), length))
+    end = max(start, min(int(end), length))
+    radius = max(0, int(radius))
+    left = max(0, start - radius)
+    right = min(length, end + radius)
+    snippet = text[left:right].replace("\n", " ").replace("\r", " ").strip()
+    if left > 0:
+        snippet = "…" + snippet
+    if right < length:
+        snippet = snippet + "…"
+    return snippet
+
+
+def _serialize_hit(text: str, hit: MatchHit, snippet_radius: int) -> dict[str, Any]:
+    """序列化单条 ``MatchHit``；``sources`` 还原为对外词库键。"""
+
+    return {
+        "term": hit.term,
+        "matched_text": hit.matched_text,
+        "start": hit.start,
+        "end": hit.end,
+        "channel": hit.channel,
+        "category": hit.category,
+        "note": hit.note,
+        "sources": [from_cfl_lexicon_key(s) for s in hit.sources],
+        "match_mode": hit.match_mode,
+        "occurrences": hit.occurrences,
+        "snippet": _extract_snippet(text, hit.start, hit.end, snippet_radius),
+    }
+
+
+def serialize_scan_report(
+    text: str, report: ScanReport, *, snippet_radius: int = 20
+) -> dict[str, Any]:
+    """把单篇 ``ScanReport`` 序列化为可 JSON 化的字典。
+
+    红线：``summary.hard_hit_count`` 只统计 ``len(report.hits)``（每条命中即一处），
+    绝不对 ``MatchHit.occurrences`` 求和。
+    """
+
+    radius = max(0, int(snippet_radius))
+    return {
+        "genre": report.genre,
+        "script_mode": report.script_mode,
+        "applied_rules": list(report.applied_rules),
+        "hard_hits": [
+            _serialize_hit(text, hit, radius) for hit in report.hits
+        ],
+        "script_hits": [sh.to_dict() for sh in report.script_hits],
+        "warnings": [
+            _serialize_hit(text, hit, radius) for hit in report.warnings
+        ],
+        "summary": {
+            "hard_hit_count": len(report.hits),
+            "script_hit_count": len(report.script_hits),
+            "warning_count": len(report.warnings),
+            "has_hard_issues": bool(report.hits or report.script_hits),
+        },
+    }
+
+
+async def scan_single_chapter(
+    user_id: str,
+    project: Project,
+    chapter: Chapter,
+    db: AsyncSession,
+    *,
+    base_dir: Optional[Path] = None,
+    override_dir: Optional[Path] = None,
+) -> dict[str, Any]:
+    """对单章正文执行项目级零 token 扫描并序列化。"""
+
+    t0 = time.perf_counter()
+    scanner, script_mode, resolved_meta = await resolve_project_scanner(
+        user_id, project, db, base_dir=base_dir, override_dir=override_dir
+    )
+    text = getattr(chapter, "content", None) or ""
+    chapter_number = getattr(chapter, "chapter_number", 0)
+    title = getattr(chapter, "title", None) or ""
+    report = scanner.scan_text(
+        text, label=f"第{chapter_number}章 {title}"
+    )
+    payload = serialize_scan_report(text, report)
+    payload.update(
+        {
+            "chapter_id": getattr(chapter, "id", None),
+            "chapter_number": chapter_number,
+            "title": title,
+            "word_count": getattr(chapter, "word_count", None) or len(text),
+            "effective_ban_refs": resolved_meta["effective_ban_refs"],
+            "allowed_lexicon_keys": resolved_meta["allowed_lexicon_keys"],
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+        }
+    )
+    return payload
+
+
+async def scan_project_chapters(
+    user_id: str,
+    project: Project,
+    chapters: Sequence[Chapter],
+    db: AsyncSession,
+    *,
+    top_n: int = 20,
+    base_dir: Optional[Path] = None,
+    override_dir: Optional[Path] = None,
+) -> dict[str, Any]:
+    """对全书章节执行一次项目级扫描并聚合统计。
+
+    红线：全书硬禁词命中数 = 各章 ``len(report.hits)`` 之和；``top_terms``
+    词频按 ``MatchHit`` 条目 ``+1`` 统计，绝不累加 ``hit.occurrences``。
+    """
+
+    t0 = time.perf_counter()
+    scanner, script_mode, resolved_meta = await resolve_project_scanner(
+        user_id, project, db, base_dir=base_dir, override_dir=override_dir
+    )
+
+    ordered = sorted(
+        list(chapters), key=lambda item: getattr(item, "chapter_number", 0)
+    )
+
+    total_hard_hits = 0
+    total_script_hits = 0
+    total_warnings = 0
+    flagged_chapters = 0
+    warning_chapters = 0
+    term_stats: dict[str, dict[str, Any]] = {}
+    chapter_summaries: list[dict[str, Any]] = []
+
+    for chapter in ordered:
+        text = getattr(chapter, "content", None) or ""
+        chapter_number = getattr(chapter, "chapter_number", 0)
+        title = getattr(chapter, "title", None) or ""
+        report = scanner.scan_text(
+            text, label=f"第{chapter_number}章 {title}"
+        )
+
+        hard_count = len(report.hits)
+        script_count = len(report.script_hits)
+        warning_count = len(report.warnings)
+        total_hard_hits += hard_count
+        total_script_hits += script_count
+        total_warnings += warning_count
+        if report.has_hard_issues:
+            flagged_chapters += 1
+        if report.warnings:
+            warning_chapters += 1
+
+        for hit in report.hits:
+            bucket = term_stats.get(hit.term)
+            if bucket is None:
+                bucket = {
+                    "term": hit.term,
+                    "count": 0,
+                    "category": hit.category,
+                    "note": hit.note,
+                    "sources": [],
+                    "chapters": [],
+                }
+                term_stats[hit.term] = bucket
+            bucket["count"] += 1
+            if not bucket["category"] and hit.category:
+                bucket["category"] = hit.category
+            if not bucket["note"] and hit.note:
+                bucket["note"] = hit.note
+            for source in hit.sources:
+                restored = from_cfl_lexicon_key(source)
+                if restored not in bucket["sources"]:
+                    bucket["sources"].append(restored)
+            if chapter_number not in bucket["chapters"]:
+                bucket["chapters"].append(chapter_number)
+
+        serialized = serialize_scan_report(text, report)
+        chapter_summaries.append(
+            {
+                "chapter_id": getattr(chapter, "id", None),
+                "chapter_number": chapter_number,
+                "title": title,
+                "hard_hit_count": hard_count,
+                "script_hit_count": script_count,
+                "warning_count": warning_count,
+                "has_hard_issues": report.has_hard_issues,
+                "sample_hits": serialized["hard_hits"][:5],
+            }
+        )
+
+    top_terms = sorted(
+        term_stats.values(),
+        key=lambda item: (-item["count"], item["term"]),
+    )[: max(0, int(top_n))]
+
+    genre = getattr(scanner, "genre", "") or (
+        (getattr(project, "genre", "") or "").strip()
+    )
+
+    return {
+        "project_id": getattr(project, "id", None),
+        "genre": genre,
+        "script_mode": script_mode,
+        "applied_rules": list(resolved_meta["applied_rules"]),
+        "effective_ban_refs": resolved_meta["effective_ban_refs"],
+        "total_chapters": len(ordered),
+        "flagged_chapters": flagged_chapters,
+        "warning_chapters": warning_chapters,
+        "total_hard_hits": total_hard_hits,
+        "total_script_hits": total_script_hits,
+        "total_warnings": total_warnings,
+        "top_terms": top_terms,
+        "chapters": chapter_summaries,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+    }
 
 
 # ---------------------------------------------------------------------------

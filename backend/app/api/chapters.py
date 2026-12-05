@@ -2081,6 +2081,21 @@ async def _analyze_chapter_background_impl(
                 logger.warning(f"⚠️ 更新重试状态失败: {callback_error}")
         
         # 3. 使用PlotAnalyzer分析章节（传入已有伏笔列表、角色信息和重试回调）
+        # 项目级词库扫描器：仅用于零 token 本地静态校验，绝不注入任何 prompt。
+        static_scanner = None
+        script_mode = "zh-Hans"
+        if project is not None:
+            try:
+                from app.services.lexicon_service import resolve_project_scanner
+
+                static_scanner, script_mode, _ = await resolve_project_scanner(
+                    user_id, project, db_session
+                )
+            except Exception as lex_err:
+                logger.warning(
+                    f"⚠️ 构建项目级词库扫描器失败，降级为按题材默认扫描: {lex_err}"
+                )
+
         analyzer = PlotAnalyzer(ai_service)
         analysis_result = await analyzer.analyze_chapter(
             chapter_number=chapter.chapter_number,
@@ -2095,6 +2110,8 @@ async def _analyze_chapter_background_impl(
             world_context=world_context,
             previous_context=previous_context,
             genre=genre,
+            script_mode=script_mode,
+            static_scanner=static_scanner,
         )
         
         if not analysis_result:
