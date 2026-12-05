@@ -654,30 +654,39 @@ async def enrich_missing_notes(
     batch_size = max(1, int(batch_size or 40))
     max_terms = max(1, int(max_terms or 200))
 
-    lexicon = await _resolve_target_lexicon(
-        user_id, lexicon_key, db, base_dir, override_dir
-    )
-
-    terms = (
-        await db.execute(
-            select(LexiconTerm)
-            .where(
-                LexiconTerm.lexicon_id == lexicon.id,
-                LexiconTerm.enabled.is_(True),
-                LexiconTerm.note == "",
-            )
-            .order_by(LexiconTerm.term_norm, LexiconTerm.id)
-            .limit(max_terms)
+    async with db_write_lock(user_id):
+        # 解析目标词库（必要时 CoW 物化）与待补全清单都放在写锁内完成，
+        # 随后立即 commit 落盘并释放锁，避免后续 AI 批次持锁等网络。
+        lexicon = await _resolve_target_lexicon(
+            user_id, lexicon_key, db, base_dir, override_dir
         )
-    ).scalars().all()
 
-    processed_count = len(terms)
+        term_rows = (
+            await db.execute(
+                select(LexiconTerm)
+                .where(
+                    LexiconTerm.lexicon_id == lexicon.id,
+                    LexiconTerm.enabled.is_(True),
+                    LexiconTerm.note == "",
+                )
+                .order_by(LexiconTerm.term_norm, LexiconTerm.id)
+                .limit(max_terms)
+            )
+        ).scalars().all()
+
+        # 物化为普通元组，避免跨锁/网络期间继续持有 ORM 实例。
+        pending_terms: list[tuple[str, str]] = [
+            (row.term, row.term_norm) for row in term_rows
+        ]
+        await db.commit()
+
+    processed_count = len(pending_terms)
     updates: dict[str, str] = {}
     failed_batches = 0
 
-    for offset in range(0, len(terms), batch_size):
-        batch = terms[offset : offset + batch_size]
-        raw_terms = [term.term for term in batch]
+    for offset in range(0, len(pending_terms), batch_size):
+        batch = pending_terms[offset : offset + batch_size]
+        raw_terms = [term for term, _norm in batch]
         if not raw_terms:
             continue
         try:
@@ -704,10 +713,10 @@ async def enrich_missing_notes(
             failed_batches += 1
             continue
 
-        for term in batch:
-            note = mapping.get(normalize_text_1to1(term.term))
+        for _term, norm in batch:
+            note = mapping.get(norm)
             if note:
-                updates[term.term_norm] = note[:_NOTE_MAX_LEN]
+                updates[norm] = note[:_NOTE_MAX_LEN]
 
     updated_count = 0
     async with db_write_lock(user_id):
@@ -735,7 +744,7 @@ async def enrich_missing_notes(
                 is_active=bool(lexicon.is_active),
             )
 
-        # 无论是否有更新都在锁内提交：确保未物化内置词库的 CoW 物化落盘。
+        # 写回阶段重新进入写锁落库（CoW 物化已在首段提交）。
         await db.commit()
         invalidate_lexicon_caches()
 

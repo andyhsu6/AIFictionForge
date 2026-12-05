@@ -182,12 +182,24 @@ async def update_lexicon_config(
                 if body.enabled_rule_keys is not None
                 else None
             )
-        config.disabled_ban_refs = list(body.disabled_ban_refs or [])
-        config.extra_ban_refs = list(body.extra_ban_refs or [])
-        config.extra_forbidden_terms = list(body.extra_forbidden_terms or [])
-        config.exempt_terms = list(body.exempt_terms or [])
-        config.script_mode = body.script_mode
-        config.enable_style_warnings = bool(body.enable_style_warnings)
+        # 逐字段按「是否显式传入」覆写：未传字段保持原配置，避免部分 PUT 静默清空。
+        if "disabled_ban_refs" in body.model_fields_set:
+            config.disabled_ban_refs = list(body.disabled_ban_refs or [])
+        if "extra_ban_refs" in body.model_fields_set:
+            config.extra_ban_refs = [
+                {"lexicon_key": _ref_key(item), "mode": _ref_mode(item)}
+                for item in (body.extra_ban_refs or [])
+            ]
+        if "extra_forbidden_terms" in body.model_fields_set:
+            config.extra_forbidden_terms = list(
+                body.extra_forbidden_terms or []
+            )
+        if "exempt_terms" in body.model_fields_set:
+            config.exempt_terms = list(body.exempt_terms or [])
+        if "script_mode" in body.model_fields_set:
+            config.script_mode = body.script_mode
+        if "enable_style_warnings" in body.model_fields_set:
+            config.enable_style_warnings = bool(body.enable_style_warnings)
 
         await db.commit()
         invalidate_lexicon_caches()

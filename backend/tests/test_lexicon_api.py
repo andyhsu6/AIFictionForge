@@ -6,7 +6,8 @@
 3. 规则 DAG 校验（未知词库 / ``rule:*`` 引用）与本地零 token 试测；
 4. 导入预览 → 分页查询 → 提交入库；
 5. 项目配置读写、「本书豁免」闭环与单章/全书扫描（不求和 occurrences）；
-6. ``app.main.app`` 已挂载全部词库相关路由。
+6. 上游同步管理员门禁与项目配置部分 PUT 不清空未传字段；
+7. ``app.main.app`` 已挂载全部词库相关路由。
 
 测试数据全部为中性占位（AGENTS.md 脱敏硬约束）。
 """
@@ -76,6 +77,9 @@ async def harness(tmp_path):
     @app.middleware("http")
     async def fake_auth(request: Request, call_next):
         request.state.user_id = request.headers.get("x-test-user", USER_ID)
+        request.state.is_admin = (
+            request.headers.get("x-test-admin", "0") == "1"
+        )
         return await call_next(request)
 
     invalidate_lexicon_caches()
@@ -398,7 +402,67 @@ async def test_project_config_exempt_and_chapter_and_whole_book_scan(harness):
 
 
 # ---------------------------------------------------------------------------
-# 6. 主应用挂载
+# 6. 回归：上游同步管理员门禁 / 项目配置部分 PUT 不清空
+# ---------------------------------------------------------------------------
+
+
+async def test_upstream_sync_requires_admin(harness):
+    """非管理员调用上游同步应返回 403，且不得触发实际同步。"""
+
+    async with harness.client() as client:
+        resp = await client.post(
+            "/api/lexicons/upstream/sync", json={"targets": "all"}
+        )
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["code"] == "auth.admin_required"
+
+
+async def test_project_config_partial_put_preserves_other_fields(harness):
+    """extra_ban_refs 缺失 mode 应归一化；仅改 script_mode 不得清空其余字段。"""
+
+    await _seed_project(harness.session_factory)
+
+    async with harness.client() as client:
+        resp = await client.put(
+            f"/api/projects/{PROJECT_ID}/lexicon-config",
+            json={
+                "extra_ban_refs": [{"lexicon_key": "lexicon:xianxia"}],
+                "exempt_terms": ["占位豁免"],
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        config = resp.json()
+        assert config["extra_ban_refs"] == [
+            {"lexicon_key": "lexicon:xianxia", "mode": "hard_ban"}
+        ]
+        assert config["exempt_terms"] == ["占位豁免"]
+
+        # 仅更新 script_mode：未传字段应保持原值而非被静默清空。
+        resp = await client.put(
+            f"/api/projects/{PROJECT_ID}/lexicon-config",
+            json={"script_mode": "zh-Hant"},
+        )
+        assert resp.status_code == 200, resp.text
+        config = resp.json()
+        assert config["script_mode"] == "zh-Hant"
+        assert config["extra_ban_refs"] == [
+            {"lexicon_key": "lexicon:xianxia", "mode": "hard_ban"}
+        ]
+        assert config["exempt_terms"] == ["占位豁免"]
+
+        # 重新 GET 复核已持久化，而非仅响应体回显。
+        resp = await client.get(f"/api/projects/{PROJECT_ID}/lexicon-config")
+        assert resp.status_code == 200, resp.text
+        config = resp.json()
+        assert config["script_mode"] == "zh-Hant"
+        assert config["extra_ban_refs"] == [
+            {"lexicon_key": "lexicon:xianxia", "mode": "hard_ban"}
+        ]
+        assert config["exempt_terms"] == ["占位豁免"]
+
+
+# ---------------------------------------------------------------------------
+# 7. 主应用挂载
 # ---------------------------------------------------------------------------
 
 

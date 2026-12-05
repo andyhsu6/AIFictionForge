@@ -59,6 +59,11 @@ from app.services.lexicon_upstream_service import (
 router = APIRouter(prefix="/lexicons", tags=["词库管理"])
 logger = get_logger(__name__)
 
+# 上传词库大小上限（与 lexicon_import_service._MAX_FILE_BYTES 保持一致），
+# 用于在读取阶段即拦截超大文件，避免先全量读入内存再校验。
+_MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+
 
 # ---------------------------------------------------------------------------
 # 基础工具
@@ -395,41 +400,42 @@ async def create_lexicon(
             params={"lexicon_key": body.lexicon_key},
         )
 
-    if _base_pack(body.lexicon_key) is not None or await _get_db_lexicon(
-        user_id, body.lexicon_key, db
-    ) is not None:
-        raise ApiError(
-            code="conflict.lexicon_already_exists",
-            params={"lexicon_key": body.lexicon_key},
-        )
+    async with db_write_lock(user_id):
+        if _base_pack(body.lexicon_key) is not None or await _get_db_lexicon(
+            user_id, body.lexicon_key, db
+        ) is not None:
+            raise ApiError(
+                code="conflict.lexicon_already_exists",
+                params={"lexicon_key": body.lexicon_key},
+            )
 
-    lexicon = Lexicon(
-        user_id=user_id,
-        lexicon_key=body.lexicon_key,
-        lexicon_type=body.lexicon_type,
-        name=body.name,
-        description=body.description or "",
-        exemptions=list(body.exemptions or []),
-        term_count=0,
-        content_hash=compute_lexicon_content_hash(
-            (),
-            exemptions=body.exemptions or (),
-            name=body.name,
+        lexicon = Lexicon(
+            user_id=user_id,
+            lexicon_key=body.lexicon_key,
             lexicon_type=body.lexicon_type,
+            name=body.name,
+            description=body.description or "",
+            exemptions=list(body.exemptions or []),
+            term_count=0,
+            content_hash=compute_lexicon_content_hash(
+                (),
+                exemptions=body.exemptions or (),
+                name=body.name,
+                lexicon_type=body.lexicon_type,
+                is_active=True,
+            ),
             is_active=True,
-        ),
-        is_active=True,
-    )
-    db.add(lexicon)
-    try:
-        await db.commit()
-    except IntegrityError:
-        await db.rollback()
-        raise ApiError(
-            code="conflict.lexicon_already_exists",
-            params={"lexicon_key": body.lexicon_key},
         )
-    invalidate_lexicon_caches()
+        db.add(lexicon)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            raise ApiError(
+                code="conflict.lexicon_already_exists",
+                params={"lexicon_key": body.lexicon_key},
+            )
+        invalidate_lexicon_caches()
 
     return await _single_item(user_id, body.lexicon_key, db)
 
@@ -444,7 +450,30 @@ async def import_preview(
 ):
     """解析上传文件并登记 TTL 预览缓存。"""
     user_id = _require_user(request)
-    raw_bytes = await file.read()
+
+    if file.size is not None and file.size > _MAX_UPLOAD_BYTES:
+        raise ApiError(
+            code="validation.file_too_large",
+            status=413,
+            params={"max_mb": 20},
+        )
+
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(_UPLOAD_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > _MAX_UPLOAD_BYTES:
+            raise ApiError(
+                code="validation.file_too_large",
+                status=413,
+                params={"max_mb": 20},
+            )
+        chunks.append(chunk)
+    raw_bytes = b"".join(chunks)
+
     result = await create_import_preview(
         user_id,
         file.filename or "upload.txt",
@@ -492,6 +521,8 @@ async def upstream_sync(
 ):
     """增量同步上游资产到运行时覆盖目录。"""
     user_id = _require_user(request)
+    if not getattr(request.state, "is_admin", False):
+        raise ApiError(code="auth.admin_required")
     return await sync_upstream_updates(user_id, db, targets=body.targets)
 
 
@@ -565,24 +596,25 @@ async def delete_lexicon(
     if await _get_db_lexicon(user_id, lexicon_key, db) is None:
         raise ApiError(code="not_found.lexicon")
 
-    refs_map = await _merged_rule_refs(user_id, db)
-    references = sorted(
-        rule_key
-        for rule_key, (ban, allow) in refs_map.items()
-        if lexicon_key in ban or lexicon_key in allow
-    )
-    if references and not force:
-        raise ApiError(
-            code="conflict.lexicon_referenced",
-            detail=f"词库仍被规则引用: {', '.join(references)}",
-            status=409,
-            params={"referenced_by": references},
-        )
-
     async with db_write_lock(user_id):
         lexicon = await _get_db_lexicon(user_id, lexicon_key, db)
         if lexicon is None:
             raise ApiError(code="not_found.lexicon")
+
+        # 引用检查必须在写锁临界区内完成，避免「检查时无引用 → 删除前被规则引用」的 TOCTOU。
+        refs_map = await _merged_rule_refs(user_id, db)
+        references = sorted(
+            rule_key
+            for rule_key, (ban, allow) in refs_map.items()
+            if lexicon_key in ban or lexicon_key in allow
+        )
+        if references and not force:
+            raise ApiError(
+                code="conflict.lexicon_referenced",
+                detail=f"词库仍被规则引用: {', '.join(references)}",
+                status=409,
+                params={"referenced_by": references},
+            )
 
         stripped_rules: list[str] = []
         rule_rows = (
@@ -604,6 +636,7 @@ async def delete_lexicon(
                 rule_row.allow_refs = new_allow
                 stripped_rules.append(rule_row.rule_key)
 
+        # 显式先删词条再删词库，避免依赖隐式级联顺序。
         await db.execute(
             delete(LexiconTerm).where(LexiconTerm.lexicon_id == lexicon.id)
         )
