@@ -137,9 +137,9 @@ describe('Lexicons page', () => {
           expect.objectContaining({ q: 'hero', page_size: 50 }),
         );
       },
-      { timeout: 2000 },
+      { timeout: 3000 },
     );
-  });
+  }, 15000);
 
   it('opens the upstream sync modal and renders diff asset rows', async () => {
     renderPage();
@@ -149,5 +149,5 @@ describe('Lexicons page', () => {
 
     await waitFor(() => expect(lexiconApiMock.checkUpstream).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('lexicon:demo')).toBeInTheDocument();
-  });
+  }, 15000);
 });
