@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "package_version": "1.0.0",
-  "generated_at": "2026-12-05T04:15:13Z",
+  "generated_at": "2026-12-05T09:28:52Z",
   "lexicons": {
     "lexicon:gamelit": {
       "path": "lexicons/gamelit.json",
@@ -118,9 +118,9 @@
     },
     "common_words_zh": {
       "path": "common/common_words_zh.txt",
-      "version": "1.0.0",
-      "word_count": 500,
-      "sha256": "14daa23dbfd565cdf77dfd5f7e15e579e1ee91cbef671f85a1f8eb7f7b94b6d1"
+      "version": "1.1.0",
+      "word_count": 4270,
+      "sha256": "43e2234068843bee63077e72a47d7edacbbe488151f2ad24d898dc7af1a27ef0"
     }
   }
 }
