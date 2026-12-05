@@ -370,7 +370,7 @@ from app.api import (
     mcp_plugins, admin, inspiration, prompt_templates,
     changelog, careers, foreshadows, book_import,
     project_covers, project_agent, tasks, skills, style_consistency,
-    volumes,
+    volumes, lexicons, lexicon_rules, project_lexicons,
 )
 
 app.include_router(auth.router, prefix="/api")
@@ -401,6 +401,9 @@ app.include_router(changelog.router, prefix="/api")  # 更新日志API
 app.include_router(skills.router)  # Skill API（已包含/api前缀）
 app.include_router(book_import.router, prefix="/api")  # 拆书导入API
 app.include_router(tasks.router, prefix="/api")  # 后台任务API
+app.include_router(lexicons.router, prefix="/api")  # 词库管理API
+app.include_router(lexicon_rules.router, prefix="/api")  # 禁词规则管理API
+app.include_router(project_lexicons.router, prefix="/api")  # 项目词库配置与体检API
 
 if getattr(sys, "frozen", False):
     static_dir = Path(sys._MEIPASS) / "backend" / "static"
