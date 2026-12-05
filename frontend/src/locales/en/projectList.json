@@ -47,6 +47,7 @@
     "mcpPlugins": "MCP Plugins",
     "platformSettings": "Platform Settings",
     "promptManage": "Prompt Management",
+    "lexicons": "Lexicon Management",
     "settings": "Settings",
     "systemSettings": "System Settings"
   },
@@ -119,6 +120,7 @@
     "bookshelf": "My Bookshelf",
     "mcp": "MCP Plugins",
     "promptTemplates": "Prompt Templates",
+    "lexicons": "Lexicon Management",
     "settings": "Settings",
     "systemSettings": "System Settings"
   }

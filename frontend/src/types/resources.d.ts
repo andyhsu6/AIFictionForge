@@ -3437,6 +3437,7 @@ export default interface Resources {
       "bookImport": "拆书导入",
       "bookshelf": "我的书架",
       "createTools": "创作工具",
+      "lexicons": "词库管理",
       "mcpPlugins": "MCP 插件",
       "platformSettings": "平台设置",
       "promptManage": "提示词管理",
@@ -3508,6 +3509,7 @@ export default interface Resources {
     "viewTitle": {
       "bookImport": "拆书导入",
       "bookshelf": "我的书架",
+      "lexicons": "词库管理",
       "mcp": "MCP 插件",
       "promptTemplates": "提示词模板",
       "settings": "设置",

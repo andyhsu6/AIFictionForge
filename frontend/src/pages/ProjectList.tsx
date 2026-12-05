@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Card, Button, Modal, App, Spin, Space, Tag, Typography, Upload, Checkbox, Tooltip, Drawer, Menu, theme } from 'antd';
-import { EditOutlined, BookOutlined, CalendarOutlined, FileTextOutlined, TrophyOutlined, SettingOutlined, UploadOutlined, ApiOutlined, FileSearchOutlined, MenuUnfoldOutlined, MenuFoldOutlined, BulbOutlined, MoonOutlined, DesktopOutlined, MailOutlined } from '@ant-design/icons';
+import { EditOutlined, BookOutlined, CalendarOutlined, FileTextOutlined, TrophyOutlined, SettingOutlined, UploadOutlined, ApiOutlined, FileSearchOutlined, MenuUnfoldOutlined, MenuFoldOutlined, BulbOutlined, MoonOutlined, DesktopOutlined, MailOutlined, ReadOutlined } from '@ant-design/icons';
 import { authApi, changelogApi, projectApi } from '../services/api';
 import { hasSeenChangelogInSession, markChangelogSeenInSession } from '../services/changelogService';
 import { useStore } from '../store';
@@ -17,6 +17,7 @@ import SettingsPage from './Settings';
 import SystemSettingsPage from './SystemSettings';
 import MCPPluginsPage from './MCPPlugins';
 import PromptTemplates from './PromptTemplates';
+import Lexicons from './Lexicons';
 import BookImport from './BookImport';
 import BookshelfPage from './BookshelfPage';
 import { getStoredSidebarCollapsed, setStoredSidebarCollapsed } from '../utils/sidebarState';
@@ -44,11 +45,11 @@ const formatWordCount = (count: number): string => {
   }
 };
 
-type ProjectListView = 'projects' | 'settings' | 'system-settings' | 'mcp' | 'prompts' | 'book-import';
+type ProjectListView = 'projects' | 'settings' | 'system-settings' | 'mcp' | 'prompts' | 'lexicons' | 'book-import';
 
 const parseViewFromSearch = (search: string): ProjectListView => {
   const view = new URLSearchParams(search).get('view');
-  if (view === 'settings' || view === 'system-settings' || view === 'mcp' || view === 'prompts' || view === 'book-import' || view === 'projects') {
+  if (view === 'settings' || view === 'system-settings' || view === 'mcp' || view === 'prompts' || view === 'lexicons' || view === 'book-import' || view === 'projects') {
     return view;
   }
   return 'projects';
@@ -425,7 +426,9 @@ export default function ProjectList() {
     ? t('viewTitle.bookshelf')
     : activeView === 'prompts'
       ? t('viewTitle.promptTemplates')
-      : activeView === 'book-import'
+      : activeView === 'lexicons'
+        ? t('viewTitle.lexicons')
+        : activeView === 'book-import'
         ? t('viewTitle.bookImport')
         : activeView === 'mcp'
           ? t('viewTitle.mcp')
@@ -459,6 +462,11 @@ export default function ProjectList() {
           key: 'prompts',
           icon: <FileSearchOutlined />,
           label: t('sidebar.promptManage'),
+        },
+        {
+          key: 'lexicons',
+          icon: <ReadOutlined />,
+          label: t('sidebar.lexicons'),
         },
       ],
     },
@@ -500,6 +508,11 @@ export default function ProjectList() {
       key: 'prompts',
       icon: <FileSearchOutlined />,
       label: t('sidebar.promptManage'),
+    },
+    {
+      key: 'lexicons',
+      icon: <ReadOutlined />,
+      label: t('sidebar.lexicons'),
     },
     {
       key: 'settings',
@@ -868,6 +881,7 @@ export default function ProjectList() {
           {activeView === 'system-settings' && <SystemSettingsPage embedded />}
           {activeView === 'mcp' && <MCPPluginsPage />}
           {activeView === 'prompts' && <PromptTemplates />}
+          {activeView === 'lexicons' && <Lexicons />}
           
           {activeView === 'book-import' && <BookImport />}
           
