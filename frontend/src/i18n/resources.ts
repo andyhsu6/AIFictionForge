@@ -40,6 +40,7 @@ import zhPartialRegenerateModal from '../locales/zh/partialRegenerateModal.json'
 import zhProjectAgentPanel from '../locales/zh/projectAgentPanel.json';
 import zhProfileRefresh from '../locales/zh/profileRefresh.json';
 import zhVolumes from '../locales/zh/volumes.json';
+import zhLexicons from '../locales/zh/lexicons.json';
 import enCommon from '../locales/en/common.json';
 import enErrors from '../locales/en/errors.json';
 import enChapters from '../locales/en/chapters.json';
@@ -78,6 +79,7 @@ import enPartialRegenerateModal from '../locales/en/partialRegenerateModal.json'
 import enProjectAgentPanel from '../locales/en/projectAgentPanel.json';
 import enProfileRefresh from '../locales/en/profileRefresh.json';
 import enVolumes from '../locales/en/volumes.json';
+import enLexicons from '../locales/en/lexicons.json';
 
 export const resources = {
   zh: {
@@ -119,6 +121,7 @@ export const resources = {
     projectAgentPanel: zhProjectAgentPanel,
     profileRefresh: zhProfileRefresh,
     volumes: zhVolumes,
+    lexicons: zhLexicons,
   },
   en: {
     common: enCommon,
@@ -159,5 +162,6 @@ export const resources = {
     projectAgentPanel: enProjectAgentPanel,
     profileRefresh: enProfileRefresh,
     volumes: enVolumes,
+    lexicons: enLexicons,
   },
 } as const;
