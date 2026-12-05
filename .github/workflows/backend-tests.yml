@@ -44,6 +44,7 @@ jobs:
       # 只能本地跑：
       #   - backend/tests/test_chapter_continuity_and_length.py
       #   - backend/tests/test_world_rules_hard_limits.py
+      #   - backend/tests/test_chapter_audit_entrypoints.py
       # 想覆盖它们的唯一低成本路径是把 memory_service 的全局实例改成惰性初始化，
       # 属独立重构，不在此处顺手改。
       - name: Run curated backend test subset
@@ -74,4 +75,5 @@ jobs:
             backend/tests/test_app_version_source.py \
             backend/tests/test_chapter_output_budget.py \
             backend/tests/test_constraint_checker.py \
+            backend/tests/test_chapter_quality_audit_upgrade.py \
             -q

@@ -1,0 +1,1091 @@
+{
+  "schema_version": "1.0",
+  "version": "1.0.0",
+  "lexicon_key": "lexicon:historical",
+  "lexicon_type": "domain",
+  "name": "历史古风词库",
+  "description": "历史古风题材高辨识度特征词语（官制朝堂、礼法称谓、古代器物货币与历法军制）",
+  "exemptions": [
+    "快递驿站",
+    "菜鸟驿站",
+    "高考状元",
+    "行行出状元",
+    "社区书院"
+  ],
+  "entries": [
+    {
+      "term": "尚书省",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代中枢官署，可改为“政务中枢”“行政总署”等通用机构名",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "中书省",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代中枢决策官署，可改为“决策中枢”“机要处”等虚构称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "门下省",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代审议封驳官署，可改为“审议机构”“核议部门”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "御史台",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代监察机构，可改为“监察司”“督察院”等通用机构名",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "翰林院",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代文翰机构，可改为“文学院”“秘书处”等中性表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "枢密院",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代军事机要机构，可改为“军机总署”“参谋部”等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "军机处",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "清代中枢机要机构，可改为“机密议事厅”“核心幕府”等虚构称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "大理寺",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代司法审判机构，可改为“最高法院”“审判司”等现代机构名",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "太常寺",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代礼仪祭祀机构，可改为“礼制司”“典礼署”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "鸿胪寺",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代外交礼宾机构，可改为“礼宾司”“外务署”等现代称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "内阁大学士",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代宰辅衔称，可改为“首席顾问”“内阁要员”等虚构职位",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "六部尚书",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代六部长官合称，可改为“各部长官”“政务大臣”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "丞相",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代百官之首，可改为“首席大臣”“执政官”等通用称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "宰相",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代辅政重臣，可改为“首相”“首席辅政”等现代说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "御史大夫",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代监察长官，可改为“监察长”“督察大臣”等虚构职位",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "侍郎",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代部门副长官，可改为“副部长”“次官”等现代职位",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "大司马",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代最高武职之一，可改为“兵马大元帅”“最高统帅”等虚构称号",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "刺史",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代州级长官，可改为“州长”“地方长官”等现代称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "知府",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代府级长官，可改为“市长”“郡府长官”等通用说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "县令",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代县级长官，可改为“县长”“地方主官”等现代称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "巡抚",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代省级军政长官，可改为“省长”“巡阅使”等虚构职位",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "总督",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代跨省军政长官，可改为“大区总督”“总揽大臣”等称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "节度使",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代藩镇军政长官，可改为“藩镇统领”“军区长官”等虚构职位",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "太守",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代郡级长官，可改为“郡守长”“地方主官”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "郡守",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代郡级长官，可改为“郡长”“地方长官”等现代称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "京兆尹",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代京畿行政长官，可改为“首都市长”“京畿主官”等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "钦差大臣",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "皇帝特派的专使，可改为“特派专员”“全权代表”等现代称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "锦衣卫",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "明代特务亲军机构，可改为“密探卫队”“皇家侍卫”等虚构组织",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "东厂",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "明代宦官特务机构，可改为“内廷密探”“特务衙门”等虚构组织",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "微臣",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代臣子谦称，可改为“属下”“我”等现代自称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "奴婢",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代仆役自称，可改为“小的”“我”等中性自称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "臣妾",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代后妃自称，可改为“我”“妾身”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "下官",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代官吏谦称，可改为“属下”“我”等现代自称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "卑职",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代下级官吏谦称，可改为“属下”“我”等现代自称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "本官",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代官员自称，可改为“我”“本官长”等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "本宫",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代后妃自称，可改为“我”“哀家”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "哀家",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代太后自称，可改为“我”“本太后”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "孤王",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代诸侯王自称，可改为“我”“本王”等虚构自称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "寡人",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代君主自称，可改为“我”“本君”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "圣旨",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "帝王诏令，可改为“正式命令”“最高指令”等通用说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "诏书",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "帝王发布的文书，可改为“公告”“正式文告”等中性表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "懿旨",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "太后或皇后诏令，可改为“内廷命令”“后宫谕令”等虚构说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "册封",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代帝王封授名号，可改为“授衔”“正式任命”等现代说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "赐婚",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "帝王指定婚事，可改为“指婚”“包办婚姻”等中性表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "封禅",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代帝王祭告天地大典，可改为“祭天大典”“登封告天”等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "祭天",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代祭祀天地仪式，可改为“祈祷仪式”“敬天典礼”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "朝贺",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代群臣朝见祝贺，可改为“祝贺典礼”“朝会庆贺”等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "叩首",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代跪地磕头礼，可改为“鞠躬”“行礼”等现代礼节",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "行礼如仪",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代依礼制行礼，可改为“依礼致意”“按规矩行礼”等中性表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "三拜九叩",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代最高跪拜礼，可改为“隆重行礼”“大礼参拜”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "贵妃",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代高阶妃嫔封号，可改为“高级妃嫔”“宠妃”等虚构称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "皇贵妃",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代仅次于皇后的妃嫔封号，可改为“副后”“高位妃嫔”等虚构称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "太子妃",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代储君正妻封号，可改为“储君夫人”“太子正妻”等虚构称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "郡主",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代宗室女子封号，可改为“宗室小姐”“封号贵女”等虚构称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "驸马",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代公主配偶称谓，可改为“公主夫婿”“皇家女婿”等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "世子",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代诸侯或亲王继承人，可改为“继承人”“储君”等通用称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "大太监",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代宦官首领，可改为“内廷总管”“宫廷管事”等虚构称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "宦官",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "古代宫廷阉人官员，可改为“内侍”“宫廷侍从”等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "驿站",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代传递文书、换马的站点，可改为“中转站”“补给站”等通用词",
+      "exemptions": [
+        "快递驿站",
+        "菜鸟驿站",
+        "驿站代收"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "更漏",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代计时器具，可改为“计时器”“滴漏钟”等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "日晷",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代依据日影计时的器具，可改为“日影钟”“计时盘”等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "沙漏",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代以流沙计时的器具，可改为“计时沙漏”“计时器”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "宣纸",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代书画用纸，可改为“书画纸”“上等纸”等通用说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "徽墨",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代名墨，可改为“上等墨”“书画墨”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "端砚",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代名砚，可改为“砚台”“上等石砚”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "竹简",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代竹制书写材料，可改为“竹片书”“简牍”等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "帛书",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代丝帛写本，可改为“绢帛文书”“帛卷”等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "玉玺",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "帝王印信，可改为“御印”“国玺”等虚构称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "虎符",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代调兵凭证，可改为“兵符”“调兵令牌”等虚构器物",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "兵符",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代调兵信物，可改为“调兵令”“军令令牌”等虚构器物",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "圣旨匣",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "存放诏令的匣盒，可改为“诏令盒”“文书匣”等虚构器物",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "轿子",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代人力抬行的坐具，可改为“抬轿”“人力车驾”等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "八抬大轿",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代高规格抬轿，可改为“隆重车驾”“大型抬轿”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "马车",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代畜力车，可改为“畜力车”“车驾”等通用说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "酒肆",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代卖酒的店铺，可改为“酒馆”“酒吧”等现代场所名",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "茶楼",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代饮茶聚会的楼馆，可改为“茶馆”“茶室”等现代场所名",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "客栈",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代旅店，可改为“旅店”“民宿”等现代场所名",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "青楼",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代风月场所，可改为“风月场所”“歌坊”等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "画舫",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代装饰华美的游船，可改为“游船”“画船”等通用说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "烽火台",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代传递军情的台墩，可改为“烽燧”“报警台”等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "城楼",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "城门上的楼阁，可改为“城门楼”“城门塔楼”等通用说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "辕门",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代军营营门，可改为“营门”“军营大门”等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "帅帐",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代主帅的营帐，可改为“指挥部”“主帅营帐”等虚构说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "令箭",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代传令凭证，可改为“令旗”“传令令牌”等虚构器物",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "尚方宝剑",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代象征皇权的御赐宝剑，可改为“御赐宝剑”“先斩后奏之权”等虚构说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "免死金牌",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "古代豁免死罪的凭证，可改为“赦免令”“免罪凭证”等虚构器物",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "铜钱",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "古代方孔铜币，可改为“硬币”“通用货币”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "银票",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "古代银钱票据，可改为“支票”“汇票”等现代票据名",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "纹银",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "古代成色标准的银两，可改为“足银”“标准银”等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "碎银",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "古代零碎银两，可改为“零钱”“散银”等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "官银",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "古代官方铸造的银两，可改为“公帑”“官署银两”等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "交子",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "古代早期纸币，可改为“纸币”“钞票”等现代说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "钱庄",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "古代经营存贷汇兑的机构，可改为“银行”“金融机构”等现代称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "当铺",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "古代典当质押的店铺，可改为“典当行”“抵押行”等现代场所名",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "时辰",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "古代时间单位，可改为“时段”“钟点”等现代时间表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "子时",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "十二时辰之一，可改为“午夜”“零点前后”等现代时间表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "寅时",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "十二时辰之一，可改为“凌晨”“三至五时”等现代时间表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "午时",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "十二时辰之一，可改为“正午”“中午”等现代时间表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "亥时",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "十二时辰之一，可改为“深夜”“二十一至二十三时”等现代时间表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "一炷香",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "以燃香计时的说法，可改为“片刻”“半小时左右”等现代时间表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "半柱香",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "以燃香计时的说法，可改为“一会儿”“一刻钟左右”等现代时间表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "八百里加急",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "古代最快驿传军令，可改为“加急军报”“最高速传讯”等现代说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "斩立决",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "古代死刑判决用语，可改为“立即处决”“就地正法”等中性表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "流放宁古塔",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "清代流放极北之地的刑罚，可改为“流放边地”“发配苦寒之地”等虚构说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "凌迟",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "古代残酷死刑，可改为“极刑”“处决”等中性表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "发配边疆",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "古代将罪犯遣送边地的刑罚，可改为“流放边地”“遣送远方”等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "殿试",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "科举最高一级考试，可改为“最终考核”“终面”等现代说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "会试",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "科举中央级考试，可改为“复试”“全国统考”等现代说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "乡试",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "科举省级考试，可改为“省级考试”“地方选拔”等现代说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "状元",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "科举殿试第一名，可改为“第一名”“榜首”等现代说法",
+      "exemptions": [
+        "高考状元",
+        "理科状元",
+        "文科状元",
+        "行行出状元"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "榜眼",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "科举殿试第二名，可改为“第二名”“次席”等现代说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "探花",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "科举殿试第三名，可改为“第三名”“季军”等现代说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "举人",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "古代乡试中试者，可改为“中试者”“合格考生”等现代称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "秀才",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "古代基层功名，可改为“生员”“读书人”等泛称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "国子监",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "古代最高学府与教育机构，可改为“国立大学”“最高学府”等现代称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "书院",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "古代讲学求学的场所，可改为“学校”“学堂”等现代场所名",
+      "exemptions": [
+        "社区书院",
+        "现代书院"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "科举",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "古代选拔官员的考试制度，可改为“考试制度”“选拔考试”等现代说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "八股文",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "古代科举固定格式文体，可改为“程式化文章”“应试文”等中性说法",
+      "exemptions": [],
+      "enabled": true
+    }
+  ]
+}

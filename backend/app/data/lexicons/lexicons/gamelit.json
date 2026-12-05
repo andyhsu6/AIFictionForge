@@ -1,0 +1,1053 @@
+{
+  "schema_version": "1.0",
+  "version": "1.0.0",
+  "lexicon_key": "lexicon:gamelit",
+  "lexicon_type": "domain",
+  "name": "游戏/系统流词库",
+  "description": "游戏与系统流题材高辨识度特征词语（属性面板与系统提示、副本机制、游戏数值与ASCII术语）",
+  "exemptions": [],
+  "entries": [
+    {
+      "term": "属性面板",
+      "match_mode": "literal",
+      "category": "属性面板",
+      "min_occurrences": 1,
+      "note": "游戏面板用语，可改为体内石刻、识海光幕等意象化表述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "属性点",
+      "match_mode": "literal",
+      "category": "属性面板",
+      "min_occurrences": 1,
+      "note": "数值加点用语，可改为根基资质等修炼设定",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "自由属性点",
+      "match_mode": "literal",
+      "category": "属性面板",
+      "min_occurrences": 1,
+      "note": "自由加点用语，可改为可自行打磨的根骨",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "血条",
+      "match_mode": "literal",
+      "category": "属性面板",
+      "min_occurrences": 1,
+      "note": "界面血量条，可改用气色、伤势等描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "蓝条",
+      "match_mode": "literal",
+      "category": "属性面板",
+      "min_occurrences": 1,
+      "note": "界面法力条，可改用灵力余量、真气充盈等描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "经验条",
+      "match_mode": "literal",
+      "category": "属性面板",
+      "min_occurrences": 1,
+      "note": "进度条用语，可改为修行火候",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "等级上限",
+      "match_mode": "literal",
+      "category": "属性面板",
+      "min_occurrences": 1,
+      "note": "数值上限用语，可改为境界桎梏",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "满级",
+      "match_mode": "literal",
+      "category": "属性面板",
+      "min_occurrences": 1,
+      "note": "满级设定，可改为功行圆满、登临绝顶",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "战斗力数值",
+      "match_mode": "literal",
+      "category": "属性面板",
+      "min_occurrences": 1,
+      "note": "战力数值化，可改为实力深浅",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "好感度",
+      "match_mode": "literal",
+      "category": "属性面板",
+      "min_occurrences": 1,
+      "note": "好感数值，可改为情分、亲疏",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "仇恨值",
+      "match_mode": "literal",
+      "category": "属性面板",
+      "min_occurrences": 1,
+      "note": "仇恨数值，可改为怨怼、杀心",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "经验值",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "经验数值用语，可改为修为积累",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "升级提示",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "升级提示语，可改为境界突破",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "技能树",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "技能树界面，可改为师承脉络、功法谱系",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "技能点",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "技能点用语，可改为可参悟的窍门",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "冷却时间",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "冷却计时，可改为施术间隔、气机未复",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "系统",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "系统流核心词，可改为天机、金手指老者等",
+      "exemptions": [
+        "操作系统",
+        "生态系统",
+        "神经系统",
+        "免疫系统",
+        "消化系统",
+        "呼吸系统",
+        "导航系统",
+        "监控系统",
+        "供水系统",
+        "供电系统",
+        "空调系统",
+        "文件系统"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "系统提示",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "系统提示语，可改为心念传音、神识示警",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "系统面板",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "面板界面，可改为识海光幕",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "系统商城",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "商城界面，可改为坊市、宝库",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "系统任务",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "任务发布语，可改为宗门差遣、天机指引",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "主线任务",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "主线任务语，可改为主线因果",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "支线任务",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "支线任务语，可改为旁支机缘",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "隐藏任务",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "隐藏任务语，可改为隐秘机缘",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "任务追踪",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "任务追踪界面，可改为心念所系",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "成就系统",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "成就系统语，可改为功名簿、事迹录",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "签到奖励",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "签到奖励语，可改为每日供奉、晨课赏赐",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "抽奖轮盘",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "抽奖轮盘语，可改为转盘签运",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "新手村",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "新手村设定，可改为入门山门、边陲小镇",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "新手礼包",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "新手礼包语，可改为入门馈赠",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "转职任务",
+      "match_mode": "literal",
+      "category": "系统提示",
+      "min_occurrences": 1,
+      "note": "转职任务语，可改为改换门庭之试",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "副本",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "副本机制用语，可改为秘境、洞天",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "团队副本",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "团队副本语，可改为多人秘境",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "单人副本",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "单人副本语，可改为独探秘境",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "隐藏副本",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "隐藏副本语，可改为隐秘洞天",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "刷副本",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "刷副本用语，可改为反复探秘",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "开荒",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "开荒用语，可改为初探险地",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "团灭",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "团灭用语，可改为全军覆没",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "通关奖励",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "通关奖励语，可改为破关所得",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "Boss",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "Boss称谓语，可改为首领、守关大妖",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "大Boss",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "大Boss称谓语，可改为幕后巨擘",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "野外Boss",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "野外Boss语，可改为荒野凶兽",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "世界Boss",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "世界Boss语，可改为祸世妖王",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "NPC",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "NPC称谓语，可改为乡民、路人",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "掉落",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "掉落用语，可改为遗落、战利品",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "爆装备",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "爆装备用语，可改为得宝",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "红名",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "红名设定，可改为恶名昭彰",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "白名",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "白名设定，可改为清白之身",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "安全区",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "安全区设定，可改为禁武之地",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "复活点",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "复活点设定，可改为回魂之地",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "回城卷轴",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "回城卷轴用语，可改为归城符、传送符",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "传送点",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "传送点用语，可改为传送法阵",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "排行榜",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "排行榜用语，可改为英雄榜、风云录",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "战力榜",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "战力榜用语，可改为高手谱",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "公会战",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "公会战用语，可改为宗门会战",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "竞技场",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "竞技场用语，可改为比武台、擂台",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "段位",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "段位用语，可改为品阶、名次",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "排位赛",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "排位赛用语，可改为排位比武",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "匹配机制",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "匹配机制用语，可改为抽签对阵",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "外挂",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "外挂用语，可改为作弊手段",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "作弊码",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "作弊码用语，可改为旁门秘术",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "存档",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "存档用语，可改为留痕、记档",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "读档",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "读档用语，可改为回溯",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "删档",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "删档用语，可改为抹除痕迹",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "内测",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "内测用语，可改为小范围试行",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "公测",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "公测用语，可改为广而告之",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "游戏追踪",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "游戏追踪界面语，可改为循迹探查",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "游戏界面",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "游戏界面语，可改为眼前光幕",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "游戏背包",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "游戏背包语，可改为储物袋、行囊",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "物品栏",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "物品栏界面语，可改为储物格",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "装备栏",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "装备栏界面语，可改为随身法器",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "时装栏",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "时装栏界面语，可改为衣饰装点",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "拍卖行",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "拍卖行用语，可改为拍卖场、当铺",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "世界频道",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "世界频道语，可改为江湖传音",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "组队频道",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "组队频道语，可改为同伴传音",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "游戏服务器",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "游戏服务器用语，可改为区服、大区",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "游戏区服",
+      "match_mode": "literal",
+      "category": "副本机制",
+      "min_occurrences": 1,
+      "note": "游戏区服用语，可改为服务器、大区",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "HP",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "血量缩写，可改为气血",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "MP",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "法力缩写，可改为灵力",
+      "exemptions": [
+        "MP3",
+        "MP4"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "Buff",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "增益状态缩写，可改为加持、增益",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "Debuff",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "减益状态缩写，可改为削弱、负面状态",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "DPS",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "每秒伤害缩写，可改为输出、杀伤",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "EXP",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "经验缩写，可改为修为",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "CD",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "冷却缩写，可改为施术间隔",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "AOE",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "范围伤害缩写，可改为群攻、范围术法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "PVP",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "玩家对战缩写，可改为斗法、对决",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "PVE",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "玩家对环境缩写，可改为历练、讨伐",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "GM",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "管理员缩写，可改为执事、司命",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "PK",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "玩家击杀缩写，可改为厮杀、斗殴",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "OT",
+      "match_mode": "literal",
+      "category": "ASCII术语",
+      "min_occurrences": 1,
+      "note": "仇恨溢出缩写，可改为仇恨失控",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "暴击率",
+      "match_mode": "literal",
+      "category": "游戏数值",
+      "min_occurrences": 1,
+      "note": "暴击数值用语，可改为爆发之机",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "闪避率",
+      "match_mode": "literal",
+      "category": "游戏数值",
+      "min_occurrences": 1,
+      "note": "闪避数值用语，可改为身法灵巧",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "命中率",
+      "match_mode": "literal",
+      "category": "游戏数值",
+      "min_occurrences": 1,
+      "note": "命中数值用语，可改为准头",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "防御力",
+      "match_mode": "literal",
+      "category": "游戏数值",
+      "min_occurrences": 1,
+      "note": "防御数值用语，可改为护体之力",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "攻击力",
+      "match_mode": "literal",
+      "category": "游戏数值",
+      "min_occurrences": 1,
+      "note": "攻击数值用语，可改为杀伤之力",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "生命值",
+      "match_mode": "literal",
+      "category": "游戏数值",
+      "min_occurrences": 1,
+      "note": "生命数值用语，可改为气血",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "法力值",
+      "match_mode": "literal",
+      "category": "游戏数值",
+      "min_occurrences": 1,
+      "note": "法力数值用语，可改为灵力",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "耐力值",
+      "match_mode": "literal",
+      "category": "游戏数值",
+      "min_occurrences": 1,
+      "note": "耐力数值用语，可改为体力",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "敏捷值",
+      "match_mode": "literal",
+      "category": "游戏数值",
+      "min_occurrences": 1,
+      "note": "敏捷数值用语，可改为身法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "智力值",
+      "match_mode": "literal",
+      "category": "游戏数值",
+      "min_occurrences": 1,
+      "note": "智力数值用语，可改为悟性",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "幸运值",
+      "match_mode": "literal",
+      "category": "游戏数值",
+      "min_occurrences": 1,
+      "note": "幸运数值用语，可改为气运",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "稀有度",
+      "match_mode": "literal",
+      "category": "游戏数值",
+      "min_occurrences": 1,
+      "note": "稀有度用语，可改为品阶、珍稀程度",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "装备强化",
+      "match_mode": "literal",
+      "category": "装备技能",
+      "min_occurrences": 1,
+      "note": "强化用语，可改为淬炼、祭炼",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "宝石镶嵌",
+      "match_mode": "literal",
+      "category": "装备技能",
+      "min_occurrences": 1,
+      "note": "镶嵌用语，可改为嵌宝、镌刻",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "套装效果",
+      "match_mode": "literal",
+      "category": "装备技能",
+      "min_occurrences": 1,
+      "note": "套装效果语，可改为成套之威",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "词条属性",
+      "match_mode": "literal",
+      "category": "装备技能",
+      "min_occurrences": 1,
+      "note": "词条属性语，可改为附加之能",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "史诗装备",
+      "match_mode": "literal",
+      "category": "装备技能",
+      "min_occurrences": 1,
+      "note": "装备品阶用语，可改为绝世神兵",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "传说装备",
+      "match_mode": "literal",
+      "category": "装备技能",
+      "min_occurrences": 1,
+      "note": "装备品阶用语，可改为传世之宝",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "神器装备",
+      "match_mode": "literal",
+      "category": "装备技能",
+      "min_occurrences": 1,
+      "note": "装备品阶用语，可改为先天灵宝",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "技能冷却",
+      "match_mode": "literal",
+      "category": "装备技能",
+      "min_occurrences": 1,
+      "note": "技能冷却用语，可改为术法间隔",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "被动技能",
+      "match_mode": "literal",
+      "category": "装备技能",
+      "min_occurrences": 1,
+      "note": "被动技能语，可改为天生禀赋",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "主动技能",
+      "match_mode": "literal",
+      "category": "装备技能",
+      "min_occurrences": 1,
+      "note": "主动技能语，可改为主动术法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "大招",
+      "match_mode": "literal",
+      "category": "装备技能",
+      "min_occurrences": 1,
+      "note": "大招用语，可改为绝招、杀手锏",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "控制技能",
+      "match_mode": "literal",
+      "category": "装备技能",
+      "min_occurrences": 1,
+      "note": "控制技能语，可改为禁锢术、定身法",
+      "exemptions": [],
+      "enabled": true
+    }
+  ]
+}

@@ -37,6 +37,8 @@ from app.services.chapter_generation_guard import (
 from app.services.chapter_context_service import (
     OneToManyContextBuilder,
     OneToOneContextBuilder,
+    _build_world_context,
+    build_previous_chapters_summary,
     extract_world_hard_limits,
     is_summary_from_content,
     relationship_display_name,
@@ -207,7 +209,7 @@ def _append_world_context(prompt: str, world_context: Optional[str]) -> str:
     return (
         prompt
         + "\n\n<world_rules priority=\"P0\">\n"
-        + "【世界规则与力量边界 - 必须严格遵守】\n"
+        + "【世界规则与边界 - 隐性护栏：必须严格遵守，严禁原句照抄设定词或非必要报数/报境界】\n"
         + world_context
         + "\n</world_rules>"
     )
@@ -732,6 +734,7 @@ def _append_hard_limits_tail(prompt: str, hard_limits: Optional[str]) -> str:
         prompt
         + "\n\n<hard_limits priority=\"P0\">\n"
         + "【世界规则硬红线 - 严禁突破】\n"
+        + "（以下硬红线属幕后隐性护栏：严禁突破，亦严禁原句照抄进正文或机械报数字/报境界）\n"
         + text
         + "\n</hard_limits>"
     )
@@ -2038,7 +2041,18 @@ async def _analyze_chapter_background_impl(
             target_chapter=chapter.chapter_number
         )
         logger.info(f"📋 后台分析 - 已获取{len(project_characters)}个角色信息用于分析")
-        
+
+        # 获取项目世界观与前文摘要（供分析时做越界/一致性核查）
+        project_result = await db_session.execute(
+            select(Project).where(Project.id == project_id)
+        )
+        project = project_result.scalar_one_or_none()
+        world_context = (_build_world_context(project) or "") if project else ""
+        previous_context = await build_previous_chapters_summary(
+            db_session, project_id, chapter.chapter_number
+        )
+        genre = (project.genre or "") if project else ""
+
         last_retry_reason: Optional[str] = None
 
         # 定义重试回调函数，用于在重试时更新任务状态
@@ -2073,9 +2087,14 @@ async def _analyze_chapter_background_impl(
             title=chapter.title,
             content=chapter.content,
             word_count=chapter.word_count or len(chapter.content),
+            user_id=user_id,
+            db=db_session,
             existing_foreshadows=existing_foreshadows,
             on_retry=on_retry_callback,
-            characters_info=characters_info
+            characters_info=characters_info,
+            world_context=world_context,
+            previous_context=previous_context,
+            genre=genre,
         )
         
         if not analysis_result:
@@ -6151,6 +6170,12 @@ async def regenerate_chapter_stream(
                 use_project_default=True,
             )
             
+            # 构建前文摘要与世界观上下文（供重写时做一致性/越界约束）
+            previous_context = await build_previous_chapters_summary(
+                temp_db, chapter.project_id, chapter.chapter_number
+            )
+            world_rules = (_build_world_context(project) or "") if project else ""
+
             # 构建项目上下文
             project_context = {
                 'project_title': project.title if project else '未知',
@@ -6160,9 +6185,10 @@ async def regenerate_chapter_stream(
                 'time_period': project.world_time_period if project else '未设定',
                 'location': project.world_location if project else '未设定',
                 'atmosphere': project.world_atmosphere if project else '未设定',
+                'world_rules': world_rules,
                 'characters_info': characters_info_with_careers,
                 'chapter_outline': outline.content if outline else chapter.summary or '暂无大纲',
-                'previous_context': ''  # 可以后续扩展添加前置章节上下文
+                'previous_context': previous_context
             }
         finally:
             await temp_db.close()

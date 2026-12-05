@@ -338,7 +338,12 @@ def _build_world_context(
         parts.append(f"时代背景：{time_period[:max_extra_chars]}")
     if not parts:
         return None
-    parts.append("硬边界：所有武学、异象与冲突必须严格落在上述世界规则与体系内，严禁引入超出本世界观的设定或跨题材词汇。")
+    parts.append(
+        "硬边界：以上世界观、规则体系与距离/比例/等级等参数均为幕后隐性护栏，"
+        "所有能力表现、冲突与细节必须严格落在体系内，严禁引入跨题材设定与词汇；"
+        "同时严禁把设定条文原句照抄进正文，须转化为自然的动作、体感、环境与因果描写，"
+        "非剧情必需时不得反复报具体年龄、成数、比例或境界标签。"
+    )
     return "\n".join(parts)
 
 
@@ -517,6 +522,96 @@ def derive_chapter_text_summary(
     head_len = max(0, max_length // 3)
     tail_len = max(0, max_length - head_len - 1)
     return f"{text[:head_len]}…{text[-tail_len:]}"
+
+
+async def build_previous_chapters_summary(
+    db: AsyncSession,
+    project_id: str,
+    current_chapter_number: int,
+    *,
+    max_chapters: int = 5,
+    max_chars: int = 1500,
+) -> str:
+    """构建当前章之前若干章的轻量摘要（零 LLM 调用，只读）。
+
+    可供章节生成、情节分析、记忆维护等链路直接 import 复用；仅读取已存在
+    章节及其 StoryMemory（chapter_summary），不改变既有
+    `_build_recent_chapters_context` 的行为。
+
+    摘要来源优先级：StoryMemory(chapter_summary) > 正文派生摘要 > Chapter.summary。
+    总长超出 ``max_chars`` 时优先保留最近（靠后）章节，必要时截断最早保留的条目。
+    """
+    if current_chapter_number <= 1 or max_chapters <= 0 or max_chars <= 0:
+        return ""
+
+    result = await db.execute(
+        select(
+            Chapter.id,
+            Chapter.chapter_number,
+            Chapter.title,
+            Chapter.summary,
+            Chapter.content,
+        )
+        .where(
+            Chapter.project_id == project_id,
+            Chapter.chapter_number < current_chapter_number,
+        )
+        .order_by(Chapter.chapter_number.desc())
+        .limit(max_chapters)
+    )
+    rows = result.all()
+    if not rows:
+        return ""
+
+    rows = sorted(rows, key=lambda r: r.chapter_number)
+    chapter_ids = [row.id for row in rows]
+
+    memory_result = await db.execute(
+        select(StoryMemory.chapter_id, StoryMemory.content).where(
+            StoryMemory.chapter_id.in_(chapter_ids),
+            StoryMemory.memory_type == "chapter_summary",
+        )
+    )
+    summary_map: Dict[str, str] = {}
+    for chapter_id, content in memory_result.all():
+        text = (content or "").strip()
+        if text and chapter_id not in summary_map:
+            summary_map[chapter_id] = text
+
+    lines: List[str] = []
+    for row in rows:
+        snippet = summary_map.get(row.id)
+        if not snippet:
+            content = (row.content or "").strip()
+            if content:
+                snippet = derive_chapter_text_summary(content, max_length=240)
+            else:
+                snippet = (row.summary or "").strip()
+        snippet = (snippet or "").strip()[:260]
+        if not snippet:
+            continue
+        lines.append(f"第{row.chapter_number}章《{row.title or '未命名'}》：{snippet}")
+
+    if not lines:
+        return ""
+
+    # 尾部优先：从最近章节往前累加；放不下时截断最早保留的条目并停止。
+    selected: List[str] = []
+    total = 0
+    for line in reversed(lines):
+        separator = 1 if selected else 0
+        if total + separator + len(line) <= max_chars:
+            selected.append(line)
+            total += separator + len(line)
+            continue
+        remaining = max_chars - total - separator
+        if remaining > 0:
+            truncated = line[: remaining - 1] + "…" if remaining > 1 else line[:remaining]
+            selected.append(truncated)
+        break
+
+    selected.reverse()
+    return "\n".join(selected)
 
 
 def _render_summary_entry(c: Any, *, derive_from_content: bool = True) -> str:

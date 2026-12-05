@@ -1,0 +1,1181 @@
+{
+  "schema_version": "1.0",
+  "version": "1.0.0",
+  "lexicon_key": "lexicon:urban_modern",
+  "lexicon_type": "domain",
+  "name": "都市现代词库",
+  "description": "现代都市题材高辨识度特征词语（电子通讯、职场金融、现代交通与生活器具）",
+  "exemptions": [],
+  "entries": [
+    {
+      "term": "手机",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为书信、口信或当面传话",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "微信",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改用书信、传话或驿站传讯",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "二维码",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为凭证、印记或信物",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "短信",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改用书信、便条或口信",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "朋友圈",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为同僚往来或熟人圈子",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "充电宝",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为备用电源或干粮补给",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "蓝牙耳机",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为耳饰或贴耳细语",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "笔记本电脑",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为书案、纸笔或账册",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "平板电脑",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为石板、木板或纸册",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "路由器",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改用信使、驿站或传令兵",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "服务器",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为库房、档册或主事处",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "防火墙",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为寨墙、关隘或屏障",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "电话",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改用书信、口信或当面对话",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "智能手机",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为随身书册或记事木牌",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "充电器",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为火种、灯油或补给",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "数据线",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改用绳线、卷宗或信笺",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "蓝牙",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改用耳语、暗号或传音",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "宽带",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改用驿道、传讯或信路",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "视频通话",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为隔屏相见或当面叙谈",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "电子邮箱",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改用信箱、信匣或驿递",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "5G",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为驿站快马、传讯速度等描述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "WiFi",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改用传音、信鸽或驿递等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "APP",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为簿册、工具或店铺",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "CPU",
+      "match_mode": "literal",
+      "category": "电子通讯",
+      "min_occurrences": 1,
+      "note": "改写为机枢、心窍或算盘",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "KPI",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改写为空泛目标或具体差事",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "PPT",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用图册、卷轴或口头陈述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "CEO",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用掌柜、东家或主事",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "996",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改写为连轴当值或彻夜操劳",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "股市",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用市集行情或米价涨落",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "股票",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用契券、股分或票据",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "董事会",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用长老会、议事堂或族老",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "上市公司",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用挂牌商号或入册商户",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "股权",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用份子、股份或契分",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "风险投资",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用押注、放贷或合伙出资",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "写字楼",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用官署、铺面或值房",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "打卡",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用点卯、签到或画押",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "加班",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用值夜、挑灯或连值守",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "年终奖",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用年末赏钱或岁末红利",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "绩效考核",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用考成、考评或差事核验",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "劳动合同",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用雇佣契书或身契文书",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "信用卡",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用赊账凭据或钱庄票据",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "银行卡",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用银票、钱庄凭证或铜牌",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "扫码支付",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用银钱、票据或当面结账",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "白领",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用文吏、账房或书办",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "上班族",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用差役、伙计或当值之人",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "朝九晚五",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用日出而作、日落而息",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "工位",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用案几、值房或摊铺",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "会议室",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用议事厅、正堂或帐中",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "简历",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用名帖、荐书或履历",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "面试",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用相看、考问或当堂对答",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "五险一金",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用抚恤、养老与积蓄等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "公积金",
+      "match_mode": "literal",
+      "category": "职场金融",
+      "min_occurrences": 1,
+      "note": "改用公中积存或族产公积金",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "高铁",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用驿马、官道或舟车疾行",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "地铁",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用地道车马或地下暗渠",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "红绿灯",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用令旗、鼓点或更夫号令",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "斑马线",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用石道、官道横纹或渡口标记",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "高速公路",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用官道、驿路或驰道",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "立交桥",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用石桥、跨道或回廊",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "网约车",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用雇车、马车或车行叫车",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "出租车",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用雇佣马车或车行",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "私家车",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用自家车马或轿子",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "新能源车",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用新车、电车或器械代步",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "动车",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用快马、舟车或驿车",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "轻轨",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用轨道车或地道车",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "公交车",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用班车、通铺车或驿车",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "电动车",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用机关车或脚踏车",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "自行车",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用踏车、独轮车或步行",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "人行道",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用石板路、步道或街沿",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "收费站",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用关卡、税卡或渡口",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "加油站",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用草料铺、驿馆或补给点",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "GPS",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用罗盘、地图或向导",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "SUV",
+      "match_mode": "literal",
+      "category": "现代交通",
+      "min_occurrences": 1,
+      "note": "改用高车、大车或越野车马",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "电梯",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用升降机、辘轳或阶梯",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "自动扶梯",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用阶梯、坡道或斜坡",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "空调",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用冰鉴、熏炉或通风窗",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "冰箱",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用冰鉴、地窖或井中冷藏",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "洗衣机",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用搓板、木盆或溪边捣衣",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "微波炉",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用灶膛、蒸笼或热汤",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "电磁炉",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用灶台、炭炉或柴灶",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "手表",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用怀表、日晷或更漏",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "电视机",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用戏台、走马灯或说书",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "遥控器",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用机括、绳线或口头指令",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "电饭煲",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用甑、釜或焖饭的锅灶",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "热水器",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用汤壶、浴桶或灶火",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "吹风机",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用布巾、火炉或日晒",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "电水壶",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用铜壶、汤罐或炭炉",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "沙发",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用软榻、坐榻或长凳",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "自来水",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用井水、河水或挑水",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "身份证",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用路引、腰牌或户帖",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "护照",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用关文、度牒或通关文牒",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "驾照",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用行车牌票或驽马执照",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "监控摄像头",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用耳目、暗哨或探子",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "指纹锁",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用机关锁、铜锁或门闩",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "防盗门",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用厚木门、铁门或门闩",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "打印机",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用刻版、誊抄或活字印刷",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "复印机",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用抄录、拓印或复写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "投影仪",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用幻灯、幕布或走马灯",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "签字笔",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用毛笔、鹅管笔或炭笔",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "圆珠笔",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用毛笔、炭笔或竹笔",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "塑料袋",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用布囊、油纸或竹篮",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "保温杯",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用暖壶、锡壶或食盒",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "打火机",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用火折子、燧石或火镰",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "手电筒",
+      "match_mode": "literal",
+      "category": "生活器具",
+      "min_occurrences": 1,
+      "note": "改用灯笼、火把或松明",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "CT机",
+      "match_mode": "literal",
+      "category": "现代医疗教育",
+      "min_occurrences": 1,
+      "note": "改写为望闻问切或透视器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "心电图",
+      "match_mode": "literal",
+      "category": "现代医疗教育",
+      "min_occurrences": 1,
+      "note": "改用诊脉、切脉或脉案",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "输液瓶",
+      "match_mode": "literal",
+      "category": "现代医疗教育",
+      "min_occurrences": 1,
+      "note": "改用汤药、针石或药碗",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "听诊器",
+      "match_mode": "literal",
+      "category": "现代医疗教育",
+      "min_occurrences": 1,
+      "note": "改用伏枕听音或诊脉",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "手术室",
+      "match_mode": "literal",
+      "category": "现代医疗教育",
+      "min_occurrences": 1,
+      "note": "改用净室、医帐或施治之所",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "高考",
+      "match_mode": "literal",
+      "category": "现代医疗教育",
+      "min_occurrences": 1,
+      "note": "改用科举、院试或大比",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "大学宿舍",
+      "match_mode": "literal",
+      "category": "现代医疗教育",
+      "min_occurrences": 1,
+      "note": "改用书院斋舍或学舍",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "挂号",
+      "match_mode": "literal",
+      "category": "现代医疗教育",
+      "min_occurrences": 1,
+      "note": "改用求诊、投帖或延医",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "门诊",
+      "match_mode": "literal",
+      "category": "现代医疗教育",
+      "min_occurrences": 1,
+      "note": "改用坐堂问诊或医馆",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "急诊",
+      "match_mode": "literal",
+      "category": "现代医疗教育",
+      "min_occurrences": 1,
+      "note": "改用急症、连夜求医",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "体检",
+      "match_mode": "literal",
+      "category": "现代医疗教育",
+      "min_occurrences": 1,
+      "note": "改用诊脉、验看或望诊",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "电影院",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用戏园、影戏棚或戏台",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "演唱会",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用堂会、歌台或乐坊",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "咖啡馆",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用茶楼、酒肆或茶寮",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "电视台",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用戏台、说书场或官报",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "直播间",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用堂会、卖艺场或说书棚",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "热搜",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用街谈巷议或茶楼消息",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "综艺节目",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用堂会、杂耍或百戏",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "电视剧",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用连台本戏或话本",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "网吧",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用茶馆、书场或棋社",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "奶茶店",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用茶摊、茶寮或糖水铺",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "购物中心",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用市集、商号或百货行",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "便利店",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用杂货铺、货郎担或小店",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "外卖",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用食盒、跑堂或送饭小厮",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "快递",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用驿递、镖局或信使",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "超市",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用货栈、杂货行或市集",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "商场",
+      "match_mode": "literal",
+      "category": "现代娱乐媒介",
+      "min_occurrences": 1,
+      "note": "改用市集、商号或百货行",
+      "exemptions": [],
+      "enabled": true
+    }
+  ]
+}

@@ -1,0 +1,821 @@
+{
+  "schema_version": "1.0",
+  "version": "1.0.0",
+  "lexicon_key": "lexicon:style_warnings",
+  "lexicon_type": "warning",
+  "name": "跨题材风格预警库",
+  "description": "跨题材通用的机械对话标签、高频网文套话与常见翻译腔预警词库（仅进入预警通道，不触发硬拦截）",
+  "exemptions": [],
+  "entries": [
+    {
+      "term": "淡淡道",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "合并对话标签，直接写台词或改用具体神态",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "冷笑道",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "减少标签化神态，用台词与情境传递态度",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "沉声道",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "去掉套路化语气标签，改写为动作或场景",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "轻笑道",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "避免重复的说话方式标签，替换为具体细节",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "微微笑道",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "精简冗余神态修饰，保留必要动作即可",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "皱眉道",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "以具体表情或心理替代固定搭配的皱眉道",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "摇头道",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "用动作细节或直接引语替代套话标签",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "叹息道",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "减少标签堆叠，让对话本身承载情绪",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "惊呼道",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "避免套路化惊呼标签，写出具体反应",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "怒喝道",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "以动作、音量或环境描写替代标签化怒吼",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "冷哼道",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "删去泛化冷笑标签，用台词制造压迫感",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "喃喃道",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "改用具体的自语内容替代喃喃道",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "脱口而出",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "让角色说出原话，避免概述性套话",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "眯起眼睛",
+      "match_mode": "literal",
+      "category": "机械对话标签",
+      "min_occurrences": 3,
+      "note": "以更具体的神态或动作替代程式化描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "倒吸一口凉气",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 1,
+      "note": "改用具体生理或环境反应，避免夸张套话",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "恐怖如斯",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 1,
+      "note": "删除空泛感叹，用可感知的细节表达威胁",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "嘴角勾起一抹弧度",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 1,
+      "note": "以更自然的动作或台词替代公式化笑容",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "嘴角微微上扬",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "改写为具体神态，避免千篇一律的微笑",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "眼中闪过一抹精光",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "用具体眼神或动作替代套路闪光描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "眼中闪过一丝寒芒",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "以实际行为或语气替代抽象寒芒",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "瞳孔骤缩",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "用具体生理反应替代夸张瞳孔描写，多次再提示",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "宛如实质",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "删去空洞比喻，写出可触摸的具体效果",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "空气仿佛凝固",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "以具体环境或人物反应替代凝固比喻",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "死一般的寂静",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "用可感知的细节替代陈词滥调的死寂",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "全场鸦雀无声",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "改写为具体反应，避免套话式全场沉默",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "众人面面相觑",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "以具体个体反应替代群体套话",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "脸色大变",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "写出具体表情变化，避免笼统的脸色大变",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "面色一沉",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "用具体神态或台词替代公式化沉脸",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "心中暗道",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "改用内心独白原文或删除冗余提示",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "不由自主",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "删去赘余状语，直接写动作",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "下意识地",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "精简副词，保留动作本身",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "莫名的",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "删去空泛修饰，写出具体感受来源",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "微微一愣",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "以具体反应替代程式化的一愣",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "浑身一震",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "写出具体的身体或心理反应",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "虎躯一震",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 1,
+      "note": "替换为符合人物身份的真实反应，删去套话",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "如遭雷击",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 1,
+      "note": "以具体感官细节替代夸张比喻",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "惊骇欲绝",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "用具体表情动作替代夸张情绪词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "难以置信",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "改写为具体反应或台词，避免程式化判断",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "不可思议",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "删去空洞评价，写出可感知的异常",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "前所未有",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "以具体事实替代空泛的前所未有",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "深不可测",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "用具体细节表现深度，避免抽象形容",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "不容置疑",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "删去强调性套话，让事实自证",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "毋庸置疑",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "改写为肯定陈述，去掉冗余强调",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "毫无疑问",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "删去赘余，直接陈述结论",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "不言而喻",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "以具体内容替代不言而喻的省略",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "令人毛骨悚然",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "用具体细节制造恐怖，避免直接下判断",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "不寒而栗",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "写出具体的生理反应来源",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "冷汗直流",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "以具体情境替代夸张出汗描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "背脊发凉",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "用可感知的细节替代套路寒意",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "心头一凛",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "改写为具体心理或动作反应",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "眼神一凝",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "以具体表情替代程式化眼神",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "杀气腾腾",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "用具体行为或环境渲染替代抽象杀气",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "威压如山",
+      "match_mode": "literal",
+      "category": "高频网文套话",
+      "min_occurrences": 2,
+      "note": "写出具体的压迫来源，避免空洞比喻",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "嘴角抽了抽",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "删去程式化小动作，或改写为更独特反应",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "嘴角一抽",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "以具体表情替代重复的抽嘴角描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "翻了个白眼",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "用台词或动作替代套路化白眼",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "耸了耸肩",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "以更符合语境的肢体动作替代耸肩",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "摊了摊手",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "删去翻译腔式摊手，改用自然反应",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "摸了摸鼻子",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "以具体动作或心理替代程式化摸鼻",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "干咳一声",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "改写为具体过渡方式，避免咳嗽套话",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "清了清嗓子",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "精简动作提示，直接进入对话",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "深吸一口气",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "以具体情绪或动作替代套路化深呼吸",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "长舒一口气",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "写出具体的放松反应，避免套话",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "叹了口气",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "用台词或场景替代程式化叹气",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "拳头紧握",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "以具体动作细节替代抽象握拳",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "青筋暴起",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "用可感知的细节替代夸张青筋描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "咬牙切齿",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "写出具体言语或动作替代套路恨意",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "恨得牙痒痒",
+      "match_mode": "literal",
+      "category": "情绪动作堆砌",
+      "min_occurrences": 2,
+      "note": "以具体行为替代夸张的口语化恨意",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "哦，我的上帝",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 1,
+      "note": "替换为符合中文语境的感叹",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "见鬼",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 1,
+      "note": "改用中文口语化表达，避免直译",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "该死的",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 1,
+      "note": "以中文习惯的咒骂替代直译腔",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "伙计",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 1,
+      "note": "改用符合人物关系的中文称呼",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "老兄",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 1,
+      "note": "替换为自然的中文称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "发誓",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 1,
+      "note": "以中文习惯的强调方式替代发誓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "我敢打赌",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 1,
+      "note": "改用中文口语表达推测",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "我向你保证",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 1,
+      "note": "以自然的中文承诺替代直译",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "你这个混蛋",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 1,
+      "note": "替换为符合语境的中文骂语",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "看在老天的份上",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 1,
+      "note": "改用中文惯用恳求表达",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "踢你的屁股",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 1,
+      "note": "以中文习惯的威胁或调侃替代直译",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "毫无疑问地",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 1,
+      "note": "删去冗余状语，直接陈述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "作为一个",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 2,
+      "note": "调整句式，避免欧化的作为一个结构",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "某种意义上",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 2,
+      "note": "精简为更自然的中文表达",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "某种程度上",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 2,
+      "note": "改写为具体程度或直接陈述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "不得不承认",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 2,
+      "note": "以更自然的中文表述替代直译",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "不可否认的是",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 2,
+      "note": "删去欧化强调句式，直接陈述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "显而易见的是",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 2,
+      "note": "精简为主谓句，避免冗赘前缀",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "值得一提的是",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 2,
+      "note": "改写为自然过渡，去掉欧化句式",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "令人惊讶的是",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 2,
+      "note": "以具体叙述替代欧化评述句",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "讽刺的是",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 2,
+      "note": "用中文习惯表达转折或反讽",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "不幸的是",
+      "match_mode": "literal",
+      "category": "常见翻译腔",
+      "min_occurrences": 2,
+      "note": "简化句式，融入具体叙述",
+      "exemptions": [],
+      "enabled": true
+    }
+  ]
+}

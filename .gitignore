@@ -118,6 +118,10 @@ embed_build.py
 
 .roo/
 data/
+!backend/app/data/
+backend/app/data/*
+!backend/app/data/lexicons/
+!backend/app/data/lexicons/**
 data_old/
 backend/migrate_all_databases.py
 test_api.py

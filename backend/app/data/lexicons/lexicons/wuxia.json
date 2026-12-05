@@ -1,0 +1,1041 @@
+{
+  "schema_version": "1.0",
+  "version": "1.0.0",
+  "lexicon_key": "lexicon:wuxia",
+  "lexicon_type": "domain",
+  "name": "武侠词库",
+  "description": "传统武侠题材高辨识度特征词语（内功心法、江湖门派、招式轻功、兵器暗器、江湖称谓与规矩）",
+  "exemptions": [],
+  "entries": [
+    {
+      "term": "内力",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写成具体的发力动作或体能描写",
+      "exemptions": [
+        "内力作用",
+        "内力做功",
+        "内力平衡"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "真气",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "用气息、体力等日常说法替代",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "内功",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为具体的调息或体魄描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "心法",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改用口诀、要领等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "内功心法",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为具体的练功要领",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "丹田真气",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "拆成腹部发力等现实描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "真气护体",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为格挡或卸力动作",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "任督二脉",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改用经络等中性别过度玄化的说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "打通任督二脉",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为身体舒展或气息顺畅",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "奇经八脉",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为经络、血脉等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "经脉逆行",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改用气血不畅等现实症状",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "走火入魔",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为情绪失控或练习受伤",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "金钟罩",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改用硬功、抗击打等描述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "铁布衫",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改用硬功、护体等描述",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "易筋伐髓",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为强身健体的训练",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "龟息功",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改用屏息、闭气等描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "运功疗伤",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为静养、敷药等现实疗伤",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "运功调息",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为深呼吸或静坐调息",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "闭关疗伤",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为闭门休养",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "气血翻涌",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改用胸闷、心跳加快等生理反应",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "罡气",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为劲风或气劲等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "护体真气",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为格挡、护身动作",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "内力深厚",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改写为力气大或功底扎实",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "真气流转",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "改用气息顺畅等现实描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "轻功",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改写为攀爬、跳跃等具体动作",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "轻功水上漂",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "拆成涉水、跳跃等现实动作",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "踏雪无痕",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用脚步轻、不留足迹等描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "草上飞",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用奔跑迅捷的描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "燕子三抄水",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用连续点水跳跃的描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "飞檐走壁",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用攀墙翻越等现实动作",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "移形换位",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用快速闪身、换位等描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "腾挪闪转",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用躲闪、侧身等具体动作",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "掌风",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用挥掌带起的风或动作描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "拳风",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用出拳带风的具体描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "剑气",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用剑锋、寒光等现实描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "刀气",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用刀锋、寒光等现实描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "剑意",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用剑势、气势等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "刀意",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用刀势、气势等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "点穴",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用按住关节或制住动作",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "解穴",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用松绑、活血等现实动作",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "隔空点穴",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用远距离制敌的现实描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "擒拿手",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用擒拿、反关节等现实动作",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "分筋错骨",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改写为扭伤、脱臼等伤情",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "劈空掌",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用挥掌、劈击等动作描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "空手入白刃",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 1,
+      "note": "改用徒手夺械的现实描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "门派",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用帮派、团体等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "武林门派",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用武术团体等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "江湖门派",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用民间帮会等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "名门正派",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用正统门派等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "正道联盟",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用正派联合等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔教",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用邪教、恶势力等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "邪派",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用邪道团伙等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "武林世家",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用武术世家等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "掌门",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用负责人、首领等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "掌门人",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用负责人、首领等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "门下弟子",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用学徒、门生等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "门派之争",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用团体争斗等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "武林同盟",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用武术团体联合等说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "绿林好汉",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用草莽、山贼等历史说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔教教主",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "改用邪教首领等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "暗器",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用飞刀、暗箭等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "飞镖",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用飞刀、掷器等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "袖箭",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用袖中短箭等具体描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "毒镖",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用淬毒飞刀等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "梅花镖",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用飞镖等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "柳叶刀",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用薄刃短刀等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "判官笔",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用铁笔、短棍等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "峨眉刺",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用短刺等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "软剑",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用柔韧长剑等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "玄铁重剑",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用重剑、铁剑等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "弯刀",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用弧形刀等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "流星锤",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用链锤等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "毒蒺藜",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用淬毒铁刺等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "铁蒺藜",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用铁刺等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "暴雨梨花针",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用密集细针等具体描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "鬼头刀",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用厚背大刀等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "九节鞭",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用链鞭等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "毒针",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用淬毒细针等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "弩箭",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "改用弓弩、短箭等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "少侠",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用年轻男子、后生等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "女侠",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用女子、女中豪杰等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "侠客",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用游侠、行侠之人等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "剑客",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用用剑之人、剑手等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "刀客",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用用刀之人、刀手等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "大侠",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用好心人、义士等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "武林高手",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用武艺高强者等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "武林前辈",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用老一辈武人、师父等词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "江湖名宿",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用江湖老人、前辈等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "江湖前辈",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用老一辈、前辈等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "帮主",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用首领、会长等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "总舵主",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用总首领、盟主等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "堂主",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用分舵负责人等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "舵主",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用负责人、头目等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "香主",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用头目、小首领等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "镖师",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用押运人、护卫等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "总镖头",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用押运首领、护卫头目等词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "镖头",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "改用押运人、护卫头目等词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "江湖道义",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用江湖义气、行规等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "江湖恩怨",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用私人恩怨、旧仇等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "江湖规矩",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用行规、约定等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "江湖仇杀",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用仇杀、械斗等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "武林盟主",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用武术界首领等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "武林大会",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用武术比赛、集会等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "比武招亲",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用擂台择偶等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "擂台比武",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用公开比试、擂台上较量",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "江湖追杀令",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用通缉、追捕等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "清理门户",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用惩处叛徒、整顿内部",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "逐出师门",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用开除、除名等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "拜师学艺",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用学手艺、拜师等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "行走江湖",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用闯荡、游历等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "侠义心肠",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用热心肠、见义勇为等词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "蒙汗药",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用迷药、麻醉药等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "化功散",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用散功药物等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "金盆洗手",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "改用退隐、收手等中性词",
+      "exemptions": [],
+      "enabled": true
+    }
+  ]
+}

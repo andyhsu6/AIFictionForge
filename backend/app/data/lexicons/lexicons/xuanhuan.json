@@ -1,0 +1,1034 @@
+{
+  "schema_version": "1.0",
+  "version": "1.0.0",
+  "lexicon_key": "lexicon:xuanhuan",
+  "lexicon_type": "domain",
+  "name": "玄幻/西幻词库",
+  "description": "东方玄幻与西方奇幻题材高辨识度特征词语（斗气魔力、魔法斗技、血脉领域、异界种族与职业）",
+  "exemptions": [],
+  "entries": [
+    {
+      "term": "斗气",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "斗技",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "斗师",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "斗皇",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "斗宗",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "斗尊",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔力",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔力潮汐",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "斗气化翼",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "斗气铠甲",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "斗气护盾",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔核",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔晶",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵魂威压",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "神格",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [
+        "神格化"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "神域",
+      "match_mode": "literal",
+      "category": "斗气魔力",
+      "min_occurrences": 1,
+      "note": "改用具体的力量、体力或威压描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔法",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [
+        "魔法般",
+        "像魔法一样",
+        "魔法一般"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "魔法师",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔导师",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "大魔导师",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "法神",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔法阵",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "禁咒",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "火球术",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "冰霜新星",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "空间魔法",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "黑暗魔法",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "暗黑魔法",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "光明魔法",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "圣光术",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔法元素",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "元素亲和",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "火元素",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "冰元素",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "雷元素",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "召唤术",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "传送术",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔法护盾",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "治愈术",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "亡灵魔法",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "诅咒术",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔法结界",
+      "match_mode": "literal",
+      "category": "魔法斗技",
+      "min_occurrences": 1,
+      "note": "改用现实动作、器物或自然现象描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "血脉觉醒",
+      "match_mode": "literal",
+      "category": "血脉领域",
+      "min_occurrences": 1,
+      "note": "改用具体的能力、气势或环境描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "神兽血脉",
+      "match_mode": "literal",
+      "category": "血脉领域",
+      "min_occurrences": 1,
+      "note": "改用具体的能力、气势或环境描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "血脉之力",
+      "match_mode": "literal",
+      "category": "血脉领域",
+      "min_occurrences": 1,
+      "note": "改用具体的能力、气势或环境描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "领域之力",
+      "match_mode": "literal",
+      "category": "血脉领域",
+      "min_occurrences": 1,
+      "note": "改用具体的能力、气势或环境描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "剑域",
+      "match_mode": "literal",
+      "category": "血脉领域",
+      "min_occurrences": 1,
+      "note": "改用具体的能力、气势或环境描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔域",
+      "match_mode": "literal",
+      "category": "血脉领域",
+      "min_occurrences": 1,
+      "note": "改用具体的能力、气势或环境描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "冰霜领域",
+      "match_mode": "literal",
+      "category": "血脉领域",
+      "min_occurrences": 1,
+      "note": "改用具体的能力、气势或环境描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "火焰领域",
+      "match_mode": "literal",
+      "category": "血脉领域",
+      "min_occurrences": 1,
+      "note": "改用具体的能力、气势或环境描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "雷电领域",
+      "match_mode": "literal",
+      "category": "血脉领域",
+      "min_occurrences": 1,
+      "note": "改用具体的能力、气势或环境描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "重力领域",
+      "match_mode": "literal",
+      "category": "血脉领域",
+      "min_occurrences": 1,
+      "note": "改用具体的能力、气势或环境描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "时间领域",
+      "match_mode": "literal",
+      "category": "血脉领域",
+      "min_occurrences": 1,
+      "note": "改用具体的能力、气势或环境描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "神圣领域",
+      "match_mode": "literal",
+      "category": "血脉领域",
+      "min_occurrences": 1,
+      "note": "改用具体的能力、气势或环境描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "精灵族",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "矮人族",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "兽人族",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "亡灵",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "亡灵法师",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "死灵法师",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "血族",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "龙族",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "半兽人",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "地精",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "哥布林",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "巨魔",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "食人魔",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "深渊恶魔",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "天使族",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔族",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "娜迦",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "狼人族",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "巫妖",
+      "match_mode": "literal",
+      "category": "异界种族",
+      "min_occurrences": 1,
+      "note": "改用现实中的族群或人物称谓",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "圣骑士",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "骑士团",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "吟游诗人",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "炼金术士",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "佣兵工会",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "冒险者公会",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔法公会",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "刺客公会",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "盗贼公会",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "德鲁伊",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "驯兽师",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "附魔师",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "召唤师",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "盾战士",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "剑士",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "赏金猎人",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "佣兵团",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "光明教廷",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "黑暗教廷",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "圣殿骑士",
+      "match_mode": "literal",
+      "category": "职业公会",
+      "min_occurrences": 1,
+      "note": "改用现实中的职业或组织名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "法杖",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔杖",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔法卷轴",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "禁咒卷轴",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔导器",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "附魔武器",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "秘银",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "精金",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "位面通道",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "异界位面",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "传送门",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔法水晶",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔力水晶",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "龙晶",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "空间戒指",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "召唤兽",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "契约魔兽",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔法药剂",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "生命药水",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔法符文",
+      "match_mode": "literal",
+      "category": "奇幻器物",
+      "min_occurrences": 1,
+      "note": "改用现实中的物品或材料名称",
+      "exemptions": [],
+      "enabled": true
+    }
+  ]
+}
