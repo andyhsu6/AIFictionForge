@@ -13,6 +13,7 @@ import { useParams } from 'react-router-dom';
 import api from '../services/api';
 import AnnotatedText, { type MemoryAnnotation } from '../components/AnnotatedText';
 import MemorySidebar from '../components/MemorySidebar';
+import { ChapterLexiconAuditCard } from '../components/lexicons/ChapterLexiconAuditCard';
 import { eventBus, EventNames } from '../store/eventBus';
 import { useTranslation } from 'react-i18next';
 
@@ -473,6 +474,12 @@ const ChapterAnalysis: React.FC = () => {
                 </div>
               )}
             </Card>
+
+            {!contentLoading && projectId && selectedChapter && (
+              <div style={{ marginBottom: 16 }}>
+                <ChapterLexiconAuditCard projectId={projectId} chapterId={selectedChapter.id} />
+              </div>
+            )}
 
             {/* 内容区域 */}
             <div style={{

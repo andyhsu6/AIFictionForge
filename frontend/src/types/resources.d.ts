@@ -3369,6 +3369,7 @@ export default interface Resources {
       "foreshadows": "伏笔管理",
       "groupCreation": "创作管理",
       "groupTools": "创作工具",
+      "lexiconConfig": "词库与禁词",
       "organizations": "组织管理",
       "outline": "大纲管理",
       "relationships": "关系管理",
