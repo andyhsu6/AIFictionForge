@@ -8,9 +8,11 @@ from app.core.errors import ApiError, DYNAMIC_DETAIL_CODE
 from app.models.memory import StoryMemory, PlotAnalysis
 from app.models.chapter import Chapter
 from app.models.project import Project
+from app.models.character import Character
 from app.services.memory_service import memory_service
 from app.services.plot_analyzer import PlotAnalyzer
 from app.services.foreshadow_service import foreshadow_service
+from app.services.chapter_context_service import _build_world_context, build_previous_chapters_summary
 from app.services.ai_service import create_user_ai_service
 from app.models.settings import Settings
 from app.api.settings import resolve_runtime_ai_config
@@ -38,7 +40,7 @@ async def analyze_chapter(
         user_id = getattr(request.state, 'user_id', None)
         
         # 验证用户权限
-        await verify_project_access(project_id, user_id, db)
+        project = await verify_project_access(project_id, user_id, db)
         
         # 获取章节内容
         result = await db.execute(
@@ -83,10 +85,31 @@ async def analyze_chapter(
         # 获取已埋入的伏笔列表（用于回收匹配）
         existing_foreshadows = await foreshadow_service.get_planted_foreshadows_for_analysis(
             db=db,
-            project_id=project_id
+            project_id=project_id,
+            current_chapter_number=chapter.chapter_number
         )
         logger.info(f"📋 已获取{len(existing_foreshadows)}个已埋入伏笔用于分析匹配")
-        
+
+        # 构建项目角色信息（含职业），供分析时做角色状态与名称匹配
+        from app.api.chapters import build_characters_info_with_careers
+        characters_result = await db.execute(
+            select(Character).where(Character.project_id == project_id)
+        )
+        project_characters = characters_result.scalars().all()
+        characters_info = await build_characters_info_with_careers(
+            db=db,
+            project_id=project_id,
+            characters=project_characters,
+            target_chapter=chapter.chapter_number,
+        )
+
+        # 构建世界观、前文摘要与题材上下文
+        world_context = (_build_world_context(project) or "") if project else ""
+        previous_context = await build_previous_chapters_summary(
+            db, project_id, chapter.chapter_number
+        )
+        genre = (project.genre or "") if project else ""
+
         # 执行剧情分析（传入已有伏笔列表）
         analyzer = PlotAnalyzer(ai_service)
         analysis_result = await analyzer.analyze_chapter(
@@ -96,7 +119,11 @@ async def analyze_chapter(
             word_count=chapter.word_count or len(chapter.content),
             user_id=user_id,
             db=db,
-            existing_foreshadows=existing_foreshadows
+            existing_foreshadows=existing_foreshadows,
+            characters_info=characters_info,
+            world_context=world_context,
+            previous_context=previous_context,
+            genre=genre,
         )
         
         if not analysis_result:

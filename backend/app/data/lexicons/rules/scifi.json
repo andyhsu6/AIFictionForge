@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0",
+  "version": "1.0.0",
+  "rule_key": "rule:scifi",
+  "name": "科幻禁词规则",
+  "description": "科幻题材跨题材防串味约束",
+  "match_genres": [
+    "科幻",
+    "星际",
+    "赛博朋克",
+    "机甲",
+    "末世科幻"
+  ],
+  "ban_refs": [
+    {
+      "lexicon_key": "lexicon:xianxia",
+      "mode": "hard_ban"
+    },
+    {
+      "lexicon_key": "lexicon:xuanhuan",
+      "mode": "hard_ban"
+    },
+    {
+      "lexicon_key": "lexicon:wuxia",
+      "mode": "hard_ban"
+    },
+    {
+      "lexicon_key": "lexicon:historical",
+      "mode": "hard_ban"
+    },
+    {
+      "lexicon_key": "lexicon:gamelit",
+      "mode": "warning_only"
+    }
+  ],
+  "allow_refs": [
+    "lexicon:scifi",
+    "lexicon:urban_modern"
+  ],
+  "extra_terms": [
+    {
+      "term": "飞升渡劫",
+      "category": "仙侠专有概念",
+      "note": "仙侠修行专有词；科幻请改用技术跃迁或实验突破",
+      "exemptions": []
+    },
+    {
+      "term": "御剑乘风",
+      "category": "仙侠专有概念",
+      "note": "仙侠御剑专有词；科幻请改用载具或飞行装置",
+      "exemptions": []
+    }
+  ],
+  "scale_patterns": [],
+  "exemptions": []
+}

@@ -1,0 +1,78 @@
+{
+  "schema_version": "1.0",
+  "version": "1.0.0",
+  "rule_key": "rule:wuxia",
+  "name": "武侠禁词规则",
+  "description": "传统武侠题材跨题材防串味与战力尺度约束",
+  "match_genres": [
+    "武侠",
+    "江湖",
+    "古风武侠",
+    "传统武侠"
+  ],
+  "ban_refs": [
+    {
+      "lexicon_key": "lexicon:xianxia",
+      "mode": "hard_ban"
+    },
+    {
+      "lexicon_key": "lexicon:xuanhuan",
+      "mode": "hard_ban"
+    },
+    {
+      "lexicon_key": "lexicon:urban_modern",
+      "mode": "hard_ban"
+    },
+    {
+      "lexicon_key": "lexicon:scifi",
+      "mode": "hard_ban"
+    },
+    {
+      "lexicon_key": "lexicon:gamelit",
+      "mode": "hard_ban"
+    }
+  ],
+  "allow_refs": [
+    "lexicon:wuxia",
+    "lexicon:historical"
+  ],
+  "extra_terms": [
+    {
+      "term": "查克拉",
+      "category": "异体系能量",
+      "note": "日漫能量体系词；武侠请改用内力或真气",
+      "exemptions": []
+    },
+    {
+      "term": "念能力",
+      "category": "异体系能量",
+      "note": "猎人体系能力词；武侠请改用内力或真气",
+      "exemptions": []
+    },
+    {
+      "term": "替身使者",
+      "category": "异体系设定",
+      "note": "替身设定专有词；武侠请改用江湖异人或身法",
+      "exemptions": []
+    },
+    {
+      "term": "恶魔果实",
+      "category": "异体系设定",
+      "note": "海贼体系专有词；武侠请改用奇珍异果",
+      "exemptions": []
+    }
+  ],
+  "scale_patterns": [
+    {
+      "term": "(?:一剑|一掌|一指).{0,6}(?:开山|裂地|断江|崩碎山岳|毁天灭地)",
+      "category": "武侠战力尺度膨胀",
+      "note": "传统武侠避免仙侠级地形破坏描写"
+    },
+    {
+      "term": "(?:随手|抬手).{0,4}(?:撕裂虚空|破碎虚空|毁灭星辰)",
+      "category": "武侠战力尺度膨胀",
+      "note": "传统武侠避免虚空或星辰级夸张描写"
+    }
+  ],
+  "exemptions": []
+}

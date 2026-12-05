@@ -5,6 +5,8 @@ from app.services.ai_service import AIService
 from app.services.ai_clients.base_client import format_exception_chain
 from app.services.json_helper import loads_json
 from app.services.prompt_service import prompt_service, PromptService
+from app.services.constraint_checker import scan_chapter_with_cfl, _extract_snippet
+from cfl.scanner import CompiledScanner
 from app.logger import get_logger, safe_preview
 import json
 import re
@@ -42,7 +44,12 @@ class PlotAnalyzer:
         max_retries: int = 3,
         existing_foreshadows: Optional[List[Dict[str, Any]]] = None,
         on_retry: Optional[OnRetryCallback] = None,
-        characters_info: str = ""
+        characters_info: str = "",
+        world_context: str = "",
+        previous_context: str = "",
+        genre: str = "",
+        script_mode: str = "zh-Hans",
+        static_scanner: Optional[CompiledScanner] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         分析单章内容（带重试机制）
@@ -58,6 +65,11 @@ class PlotAnalyzer:
             existing_foreshadows: 已埋入的伏笔列表（用于回收匹配）
             on_retry: 重试时的回调函数，参数为 (当前重试次数, 最大重试次数, 等待秒数, 错误原因)
             characters_info: 项目角色信息文本（用于角色名称匹配）
+            world_context: 世界观与力量边界上下文（用于越界核查）
+            previous_context: 前文剧情脉络摘要（用于一致性核查）
+            genre: 项目题材（用于本地静态校验规则匹配）
+            script_mode: 简繁纯度校验模式（zh-Hans / zh-Hant / off）
+            static_scanner: 可复用的本地 cfl 扫描器（未提供时按题材即时编译）
         
         Returns:
             分析结果字典,失败返回None
@@ -89,7 +101,9 @@ class PlotAnalyzer:
             word_count=word_count,
             content=analysis_content,
             existing_foreshadows=foreshadows_text,
-            characters_info=characters_info if characters_info else "（暂无角色信息）"
+            characters_info=characters_info if characters_info else "（暂无角色信息）",
+            world_context=world_context if world_context else "（暂无世界观设定）",
+            previous_context=previous_context if previous_context else "（暂无前文摘要）",
         )
         
         last_error = None
@@ -154,6 +168,20 @@ class PlotAnalyzer:
                 analysis_result = self._parse_analysis_response(response_text)
                 
                 if analysis_result:
+                    # 本地 cfl 词库零 token 合流：仅扫描完整正文 content（绝不使用截断后的 analysis_content）
+                    try:
+                        self._merge_static_scan(
+                            analysis_result,
+                            chapter_number=chapter_number,
+                            title=title,
+                            content=content,
+                            genre=genre,
+                            script_mode=script_mode,
+                            static_scanner=static_scanner,
+                        )
+                    except Exception as merge_error:
+                        logger.warning(f"⚠️ 本地静态校验合流失败（忽略，不影响分析结果）: {merge_error}")
+                    self._finalize_editorial_audit(analysis_result)
                     logger.info(f"✅ 第{chapter_number}章分析完成 (尝试 {attempt}/{max_retries})")
                     logger.info(f"  - 钩子: {len(analysis_result.get('hooks', []))}个")
                     logger.info(f"  - 伏笔: {len(analysis_result.get('foreshadows', []))}个")
@@ -316,7 +344,69 @@ class PlotAnalyzer:
                 if field not in result:
                     logger.warning(f"⚠️ 分析结果缺少字段: {field}")
                     result[field] = [] if field != 'scores' else {}
-            
+
+            # ---- 规范化 editorial_issues（硬审问题）----
+            raw_issues = result.get("editorial_issues")
+            if not isinstance(raw_issues, list):
+                raw_issues = []
+            severity_map = {
+                "critical": "critical", "严重": "critical",
+                "high": "high", "高": "high",
+                "medium": "medium", "中": "medium",
+                "low": "low", "低": "low",
+            }
+            normalized_issues: List[Dict[str, Any]] = []
+            for item in raw_issues:
+                if not isinstance(item, dict):
+                    continue
+                reason = self._as_text(item.get("reason"))
+                fix_direction = self._as_text(item.get("fix_direction"))
+                excerpt = self._as_text(item.get("excerpt"))
+                # 至少 reason / fix_direction / excerpt 之一非空，否则视为无效项
+                if not (reason or fix_direction or excerpt):
+                    continue
+                severity = severity_map.get(self._as_text(item.get("severity")).lower(), "medium")
+                normalized_issues.append({
+                    "category": self._as_text(item.get("category")) or "硬审问题",
+                    "severity": severity,
+                    "excerpt": excerpt,
+                    "reason": reason,
+                    "fix_direction": fix_direction,
+                    "source": self._as_text(item.get("source")) or "llm",
+                })
+                if len(normalized_issues) >= 8:
+                    break
+            result["editorial_issues"] = normalized_issues
+
+            # ---- 规范化 suggestions（保证纯字符串数组）----
+            raw_suggestions = result.get("suggestions")
+            if not isinstance(raw_suggestions, list):
+                raw_suggestions = []
+            normalized_suggestions: List[str] = []
+            seen_suggestions = set()
+            for item in raw_suggestions:
+                candidate = ""
+                if isinstance(item, str):
+                    candidate = item.strip()
+                elif isinstance(item, dict):
+                    for key in ("suggestion", "content", "text"):
+                        value = item.get(key)
+                        if isinstance(value, str) and value.strip():
+                            candidate = value.strip()
+                            break
+                if not candidate or candidate in seen_suggestions:
+                    continue
+                seen_suggestions.add(candidate)
+                normalized_suggestions.append(candidate)
+            result["suggestions"] = normalized_suggestions
+
+            # ---- 规范化 style_warnings（仅为观察通道，不参与硬审）----
+            if not isinstance(result.get("style_warnings"), list):
+                result["style_warnings"] = []
+
+            # 收尾：去重同步 high/critical 进 suggestions，并做确定性分数上限校准（幂等）
+            self._finalize_editorial_audit(result)
+
             logger.info("✅ 成功解析分析结果")
             return result
             
@@ -328,6 +418,256 @@ class PlotAnalyzer:
             logger.error(f"❌ 解析异常: {str(e)}")
             return None
     
+    @staticmethod
+    def _as_text(value: Any) -> str:
+        """把任意值安全收敛为去除首尾空白的字符串（非字符串返回空串）。"""
+        if isinstance(value, str):
+            return value.strip()
+        return ""
+
+    def _merge_static_scan(
+        self,
+        analysis_result: Dict[str, Any],
+        *,
+        chapter_number: int,
+        title: str,
+        content: str,
+        genre: str = "",
+        script_mode: str = "zh-Hans",
+        static_scanner: Optional[CompiledScanner] = None,
+    ) -> None:
+        """把本地 cfl 词库扫描结果零 token 合流进分析结果（三通道）。
+
+        红线：
+        - 扫描目标必须是**完整章节正文** `content`，绝不使用截断后的分析文本；
+        - `style_warnings` 只写观察通道，绝不写入 `editorial_issues` / `suggestions`，
+          也不触发分数上限校准。
+        """
+        if not isinstance(analysis_result, dict):
+            return
+
+        report = scan_chapter_with_cfl(
+            content or "",
+            label=f"第{chapter_number}章 {title}",
+            genre=genre or "",
+            script_mode=script_mode,
+            scanner=static_scanner,
+        )
+
+        issues = analysis_result.get("editorial_issues")
+        if not isinstance(issues, list):
+            issues = []
+            analysis_result["editorial_issues"] = issues
+        body = content or ""
+
+        # ---- 通道 1：硬禁词与战力尺度膨胀（report.hits）----
+        hard_groups: Dict[tuple, List[Any]] = {}
+        hard_order: List[tuple] = []
+        for hit in report.hits or []:
+            hit_category = hit.category or ""
+            issue_category = (
+                "战力尺度越界"
+                if ("尺度" in hit_category or "scale" in hit_category.lower())
+                else "跨题材禁词"
+            )
+            key = (hit.term, issue_category)
+            if key not in hard_groups:
+                hard_groups[key] = []
+                hard_order.append(key)
+            hard_groups[key].append(hit)
+
+        for key in hard_order:
+            term, issue_category = key
+            group = hard_groups[key]
+            first_hit = group[0]
+            group_notes = [
+                h.note.strip()
+                for h in group
+                if isinstance(getattr(h, "note", ""), str) and h.note.strip()
+            ]
+            issues.append({
+                "category": issue_category,
+                "severity": "high",
+                "source": "static_checker",
+                "term": term,
+                "count": len(group),
+                "excerpt": _extract_snippet(body, first_hit.start, first_hit.end, 20),
+                "reason": f"正文出现「{term}」（{len(group)}处），不符合当前题材世界观规则",
+                "fix_direction": (
+                    f"建议替换为本题材表达（参考：{group_notes[0]}）"
+                    if group_notes
+                    else "建议替换为符合本题材世界观的自然表达"
+                ),
+            })
+
+        # ---- 通道 2：简繁混写（report.script_hits）----
+        if script_mode != "off" and report.script_hits:
+            script_counts: Dict[tuple, int] = {}
+            script_order: List[tuple] = []
+            script_first: Dict[tuple, Any] = {}
+            for sh in report.script_hits:
+                key = (sh.char, sh.suggested)
+                if key not in script_counts:
+                    script_counts[key] = 0
+                    script_order.append(key)
+                    script_first[key] = sh
+                script_counts[key] += 1
+
+            first_sh = script_first[script_order[0]]
+            pair_items = [
+                f"「{char}」→「{suggested}」({script_counts[(char, suggested)]}处)"
+                for char, suggested in script_order[:8]
+            ]
+            reason_text = (
+                f"正文存在简繁混写（{script_mode} 模式共检出 {len(report.script_hits)} 处）："
+                f"{'、'.join(pair_items)}"
+            )
+            if len(script_order) > 8:
+                reason_text += f"等共{len(report.script_hits)}处"
+
+            issues.append({
+                "category": "简繁混写",
+                "severity": "high",
+                "source": "static_checker",
+                "excerpt": first_sh.context
+                or _extract_snippet(body, first_sh.index, first_sh.index + 1, 16),
+                "reason": reason_text,
+                "fix_direction": (
+                    "请将混用字统一修正为目标字形（"
+                    + "；".join(f"{char}→{suggested}" for char, suggested in script_order)
+                    + "）"
+                ),
+            })
+
+        # ---- 通道 3：风格预警与观察模式词库（report.warnings）----
+        style_warnings = analysis_result.get("style_warnings")
+        if not isinstance(style_warnings, list):
+            style_warnings = []
+            analysis_result["style_warnings"] = style_warnings
+
+        warn_groups: Dict[tuple, List[Any]] = {}
+        warn_order: List[tuple] = []
+        for warning in report.warnings or []:
+            key = (warning.term, warning.category or "风格预警")
+            if key not in warn_groups:
+                warn_groups[key] = []
+                warn_order.append(key)
+            warn_groups[key].append(warning)
+
+        for key in warn_order:
+            term, category = key
+            group = warn_groups[key]
+            first_warning = group[0]
+            note = ""
+            for item in group:
+                if isinstance(getattr(item, "note", ""), str) and item.note.strip():
+                    note = item.note.strip()
+                    break
+            style_warnings.append({
+                "term": term,
+                "category": category,
+                "count": len(group),
+                "channel": getattr(first_warning, "channel", ""),
+                "note": note,
+                "excerpt": _extract_snippet(
+                    body, first_warning.start, first_warning.end, 16
+                ),
+            })
+
+    def _finalize_editorial_audit(self, result: Dict[str, Any]) -> None:
+        """硬审问题去重同步进 suggestions，并做确定性分数上限校准（必须幂等）。
+
+        - high / critical 硬审问题若尚未被某条建议覆盖，则补一条规范化建议；
+        - 存在 critical/high 时仅向下压 `coherence` / `overall` 上限，绝不抬高分数；
+        - `style_warnings` 不参与本方法任何逻辑。
+        """
+        if not isinstance(result, dict):
+            return
+
+        issues = result.get("editorial_issues")
+        if not isinstance(issues, list):
+            issues = []
+        suggestions = result.get("suggestions")
+        if not isinstance(suggestions, list):
+            suggestions = []
+        suggestions = [s for s in suggestions if isinstance(s, str)]
+
+        for issue in issues:
+            if not isinstance(issue, dict):
+                continue
+            severity = self._as_text(issue.get("severity")).lower()
+            if severity not in ("high", "critical"):
+                continue
+
+            category = self._as_text(issue.get("category")) or "硬审问题"
+            source = self._as_text(issue.get("source"))
+            term = self._as_text(issue.get("term"))
+            reason = self._as_text(issue.get("reason"))
+            excerpt = self._as_text(issue.get("excerpt"))
+            fix_direction = self._as_text(issue.get("fix_direction"))
+
+            if source == "static_checker" and category == "简繁混写":
+                text = f"【简繁混写】{reason}；{fix_direction}"
+            elif source == "static_checker" and term:
+                raw_count = issue.get("count")
+                count = raw_count if isinstance(raw_count, int) and not isinstance(raw_count, bool) else 1
+                text = f"【{category}】正文出现「{term}」({count}处)，{fix_direction}"
+            else:
+                if not (reason or fix_direction or excerpt):
+                    continue
+                base = reason
+                if excerpt and excerpt not in base:
+                    base += f"（片段：「{excerpt}」）"
+                if fix_direction:
+                    base += f"；{fix_direction}"
+                text = f"【{category}】{base}"
+
+            # 去重覆盖判断：任意一条命中即视为已覆盖
+            covered = text in suggestions
+            if not covered and term:
+                covered = any(f"「{term}」" in s for s in suggestions)
+            if not covered and category == "简繁混写":
+                covered = any("简繁混写" in s for s in suggestions)
+            if not covered and source != "static_checker":
+                needle = excerpt if len(excerpt) >= 4 else reason[:12]
+                if needle:
+                    covered = any(category in s and needle in s for s in suggestions)
+                if not covered and reason:
+                    covered = any(reason in s for s in suggestions)
+
+            if not covered:
+                suggestions.append(text)
+
+        result["suggestions"] = suggestions
+
+        # ---- 确定性分数上限校准（仅向下压限）----
+        scores = result.get("scores")
+        if not isinstance(scores, dict):
+            return
+
+        severities = {
+            self._as_text(item.get("severity")).lower()
+            for item in issues
+            if isinstance(item, dict)
+        }
+
+        def _cap(key: str, ceiling: float) -> None:
+            current = scores.get(key)
+            if isinstance(current, bool) or current is None:
+                return
+            try:
+                numeric = float(current)
+            except (TypeError, ValueError):
+                return
+            scores[key] = round(min(numeric, ceiling), 1)
+
+        if "critical" in severities:
+            _cap("coherence", 5.5)
+            _cap("overall", 6.0)
+        elif "high" in severities:
+            _cap("coherence", 6.8)
+            _cap("overall", 7.2)
+
     def extract_memories_from_analysis(
         self,
         analysis: Dict[str, Any],
@@ -603,13 +943,41 @@ class PlotAnalyzer:
                 lines.append(f"  强度: {conflict.get('level', 0)}/10")
                 lines.append(f"  进度: {int(conflict.get('resolution_progress', 0) * 100)}%\n")
             
+            # 硬审问题
+            editorial_issues = analysis.get('editorial_issues', [])
+            if editorial_issues:
+                lines.append(f"【硬审问题】共{len(editorial_issues)}项")
+                for issue in editorial_issues:
+                    severity = issue.get('severity', 'medium')
+                    category = issue.get('category', '硬审问题')
+                    tag = f"[{severity}/{category}]"
+                    if issue.get('source') == 'static_checker':
+                        tag += "[静态校验]"
+                    lines.append(f"  {tag} {issue.get('reason', '')}")
+                    if issue.get('fix_direction'):
+                        lines.append(f"    修改方向：{issue['fix_direction']}")
+                lines.append("")
+
             # 改进建议
             suggestions = analysis.get('suggestions', [])
             if suggestions:
                 lines.append(f"【改进建议】")
                 for i, sug in enumerate(suggestions, 1):
                     lines.append(f"  {i}. {sug}")
-            
+
+            # 风格预警（观察通道，仅供改写参考）
+            style_warnings = analysis.get('style_warnings', [])
+            if style_warnings:
+                lines.append("")
+                lines.append(f"【风格预警（仅供改写参考，严禁机械删除）】共{len(style_warnings)}项")
+                for warning in style_warnings:
+                    lines.append(
+                        f"  [{warning.get('category', '风格预警')}] "
+                        f"「{warning.get('term', '')}」({warning.get('count', 1)}处)"
+                    )
+                    if warning.get('note'):
+                        lines.append(f"    {warning['note']}")
+
             return "\n".join(lines)
             
         except Exception as e:

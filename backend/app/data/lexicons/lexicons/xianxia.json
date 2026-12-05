@@ -1,0 +1,1128 @@
+{
+  "schema_version": "1.0",
+  "version": "1.0.0",
+  "lexicon_key": "lexicon:xianxia",
+  "lexicon_type": "domain",
+  "name": "修仙/仙侠词库",
+  "description": "修仙与仙侠题材高辨识度特征词语（灵气境界、法宝丹药、宗门秘境、术法神通）",
+  "exemptions": [
+    "灵丹妙药"
+  ],
+  "entries": [
+    {
+      "term": "灵气",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改写成空气、晨雾等自然气息",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵脉",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改写为地脉、水源等地理描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵根",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用天资、悟性等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "气海",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改写为胸腹气息或体力",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "识海",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用脑海、意识",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "真元",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改写为体力、精力",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵力",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用体力、能量等现实说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "法力",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改写为能力、手段",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "炼气",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改写为调息、吐纳",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "炼气期",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用入门阶段、初学阶段",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "筑基",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用打基础、入门",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "筑基期",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用入门阶段",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "金丹",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用修为小成等笼统说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "金丹期",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用小成阶段",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "元婴",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用高阶修为等笼统说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "元婴期",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用高阶阶段",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "化神",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用更高境界的笼统说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "化神期",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用高阶阶段",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "炼虚",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用玄妙境界的笼统说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "合体期",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用圆满阶段",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "大乘期",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用顶尖阶段",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "化婴",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用境界跃升的笼统说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "辟谷",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "改用断食、清淡饮食",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "法宝",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用器具、器物",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "本命法宝",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用随身器物、称手兵器",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵器",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用器物、器具",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "仙器",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用神兵、宝物",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "飞剑",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用暗器、短刃",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "储物袋",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用行囊、包袱",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "乾坤袋",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用行囊、随身包袱",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "储物戒指",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用首饰盒、随身箱笼",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "纳戒",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用指环、随身匣子",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵石",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用钱币、银两",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "丹药",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用丸药、汤药",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵丹",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用良药、丸药",
+      "exemptions": [
+        "灵丹妙药"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "灵药",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用草药、药材",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "筑基丹",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用补药、调理药",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "疗伤丹",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用金创药",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "回气丹",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用提神药",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "破障丹",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用开窍药",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "洗髓丹",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用调理药",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "妖丹",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用兽骨、兽皮等猎物材料",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "炼丹炉",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用炉灶、药炉",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "丹方",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用医方、药方",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "炼丹",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用熬药、配药",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "炼器",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用打铁、锻造",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "符箓",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用纸符、护身符",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "玉简",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用书册、信笺",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "传讯玉简",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用书信、飞鸽传书",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "阵盘",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用罗盘、器具",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "傀儡",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "改用木偶、机关人",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "宗门",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用家族、帮会",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "仙宗",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用世家、名门",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "宗主",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用家主、首领",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "太上长老",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用族老、顾问",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "宗门长老",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用管事、族老",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "内门弟子",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用亲信、学徒",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "外门弟子",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用杂役、学徒",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "亲传弟子",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用入室弟子、学徒",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "散修",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用游方术士、独行者",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "修士",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用行者、术士",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "道友",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用同行、朋友",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "道侣",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用伴侣、同伴",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "剑修",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用剑客、武者",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "体修",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用武人、力士",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "佛修",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用僧人、行者",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔修",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用邪徒、恶人",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "秘境",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用险地、深山",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "洞府",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用居所、山洞",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "藏经阁",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用书库、藏书楼",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "禁地",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用险地、封锁区",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "护山大阵",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用围墙、警戒线",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "聚灵阵",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用风水布局、阵法图案",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "传送阵",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用关卡、通道",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "阵法",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "改用机关、布局",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "神通",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用本领、手段",
+      "exemptions": [
+        "各显神通",
+        "神通广大"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "法术",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用戏法、把戏",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "术法",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用技艺、手段",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "道术",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用方术、技艺",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "御剑飞行",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用骑马、乘车赶路",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "御剑术",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用剑术、武艺",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "遁术",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用逃跑、潜行",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "缩地成寸",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用快步、抄近路",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "移山倒海",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用改天换地等现实夸张",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "分身术",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用替身、障眼法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "身外化身",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用替身、替角",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "神识",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用感知、直觉",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "神念",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用念头、意念",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "元神",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用魂魄、精神",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "元神出窍",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用昏迷、失神",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "夺舍",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用附身、占据身体",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "搜魂",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用审问、逼供",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "心魔",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用心理阴影、执念",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵压",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用气势、压迫感",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "掌心雷",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用暗器、火器",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "剑诀",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用剑招、招式",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "剑罡",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用剑风、锋芒",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "剑芒",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用剑光、寒光",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "护体灵光",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用护甲、盾牌",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "傀儡术",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用机关术、提线木偶",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "驭兽术",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "改用驯兽、驱兽",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "天劫",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用灾难、劫难",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "雷劫",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用雷雨、天灾",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "心魔劫",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用心理考验、难关",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "劫云",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用乌云、阴云",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "劫雷",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用雷电、暴雨",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "渡劫",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用闯关、渡难关",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "飞升",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用升天、离世",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "大道",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用道路、规律",
+      "exemptions": [
+        "康庄大道",
+        "大道至简",
+        "大道之行"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "天道",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用天理、自然规律",
+      "exemptions": [
+        "天道酬勤"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "悟道",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用领悟、想通",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "证道",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用达成目标",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "功德",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用善行、功绩",
+      "exemptions": [
+        "功德无量",
+        "功德圆满"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "因果",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用前因后果、关联",
+      "exemptions": [
+        "因果关系",
+        "因果报应"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "业力",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用负担、报应",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "气运",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用运气、时运",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "道心",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用信念、初心",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "坐化",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用去世、圆寂",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "羽化",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用去世、仙逝",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "兵解",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用自尽、殒命",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "金仙",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用神仙、高人",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "天仙",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 1,
+      "note": "改用仙女、天人",
+      "exemptions": [],
+      "enabled": true
+    }
+  ]
+}

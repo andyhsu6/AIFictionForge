@@ -37,3 +37,6 @@ certifi==2026.7.22
 # 宽松JSON解析
 json5==0.12.0
 PyYAML==6.0.3
+
+# 中文网文词库与本地零 token 扫描引擎（纯 Python 零运行时依赖）
+chinese-fiction-lexicons @ git+https://github.com/andyhsu6/chinese-fiction-lexicons.git@8c7b2c3b77208fc5e061dd100961535ce8b366b6

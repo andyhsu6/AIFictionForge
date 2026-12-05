@@ -1,0 +1,64 @@
+{
+  "schema_version": "1.0",
+  "version": "1.0.0",
+  "rule_key": "rule:urban",
+  "name": "都市禁词规则",
+  "description": "都市现代题材跨题材防串味与战力尺度约束",
+  "match_genres": [
+    "都市",
+    "现代",
+    "职场",
+    "现代言情"
+  ],
+  "ban_refs": [
+    {
+      "lexicon_key": "lexicon:wuxia",
+      "mode": "hard_ban"
+    },
+    {
+      "lexicon_key": "lexicon:xianxia",
+      "mode": "hard_ban"
+    },
+    {
+      "lexicon_key": "lexicon:xuanhuan",
+      "mode": "hard_ban"
+    },
+    {
+      "lexicon_key": "lexicon:scifi",
+      "mode": "hard_ban"
+    },
+    {
+      "lexicon_key": "lexicon:gamelit",
+      "mode": "warning_only"
+    },
+    {
+      "lexicon_key": "lexicon:historical",
+      "mode": "warning_only"
+    }
+  ],
+  "allow_refs": [
+    "lexicon:urban_modern"
+  ],
+  "extra_terms": [
+    {
+      "term": "魔法咏唱",
+      "category": "异体系设定",
+      "note": "西幻魔法专有词；都市请改用现实技能或技术",
+      "exemptions": []
+    },
+    {
+      "term": "星际殖民舰队",
+      "category": "异体系设定",
+      "note": "星际战争专有词；都市请改用现实组织或产业",
+      "exemptions": []
+    }
+  ],
+  "scale_patterns": [
+    {
+      "term": "(?:一拳|一脚).{0,4}(?:轰碎大楼|打穿地表|崩碎山河)",
+      "category": "都市战力尺度膨胀",
+      "note": "都市题材避免超现实级破坏描写"
+    }
+  ],
+  "exemptions": []
+}
