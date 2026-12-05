@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App, Button, Collapse, Drawer, Dropdown, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography, theme } from 'antd';
 import type { MenuProps, TableColumnsType } from 'antd';
 import { useTranslation } from 'react-i18next';
@@ -45,7 +45,7 @@ export function LexiconDetailDrawer({ open, lexiconKey, onClose, onChanged, onOp
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  const loadDetail = async () => {
+  const loadDetail = useCallback(async () => {
     if (!lexiconKey) return;
     setLoading(true);
     try {
@@ -55,7 +55,7 @@ export function LexiconDetailDrawer({ open, lexiconKey, onClose, onChanged, onOp
     } catch {
       message.error(t('toast.loadFailed'));
     } finally { setLoading(false); }
-  };
+  }, [form, lexiconKey, message, t]);
 
   useEffect(() => {
     if (!open) return;
@@ -65,7 +65,7 @@ export function LexiconDetailDrawer({ open, lexiconKey, onClose, onChanged, onOp
     setBasicOpen(!lexiconKey);
     if (lexiconKey) void loadDetail();
     else form.resetFields();
-  }, [open, lexiconKey]);
+  }, [form, lexiconKey, loadDetail, open]);
 
   useEffect(() => {
     if (!open || !lexiconKey) return;
@@ -76,9 +76,9 @@ export function LexiconDetailDrawer({ open, lexiconKey, onClose, onChanged, onOp
       .catch(() => { if (alive) message.error(t('toast.loadFailed')); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [open, lexiconKey, debouncedQuery, category, enabled, page, listRevision]);
+  }, [open, lexiconKey, debouncedQuery, category, enabled, page, listRevision, message, t]);
 
-  const refresh = () => { onChanged(); setListRevision((value) => value + 1); void loadDetail(); };
+  const refresh = useCallback(() => { onChanged(); setListRevision((value) => value + 1); void loadDetail(); }, [loadDetail, onChanged]);
 
   const submitLexicon = async () => {
     const values = await form.validateFields();
@@ -109,11 +109,11 @@ export function LexiconDetailDrawer({ open, lexiconKey, onClose, onChanged, onOp
     }
   };
 
-  const editTerm = (term?: LexiconTermItem) => {
+  const editTerm = useCallback((term?: LexiconTermItem) => {
     setEditingTerm(term ?? null);
     termForm.setFieldsValue(term ? { ...term, exemptionsText: term.exemptions.join('\n') } : { match_mode: 'literal', min_occurrences: 1, enabled: true });
     setTermOpen(true);
-  };
+  }, [termForm]);
   const saveTerm = async () => {
     if (!lexiconKey) return;
     const values = await termForm.validateFields();
@@ -159,7 +159,7 @@ export function LexiconDetailDrawer({ open, lexiconKey, onClose, onChanged, onOp
     { title: t('common.category'), dataIndex: 'category', key: 'category', width: 110, render: (value: string) => value || t('common.none') },
     { title: t('common.enabled'), dataIndex: 'enabled', key: 'enabled', width: 86, render: (_: boolean, row) => <Switch size="small" checked={row.enabled} onChange={async (checked) => { try { await lexiconApi.updateTerm(lexiconKey!, row.id, { enabled: checked }); refresh(); } catch { message.error(t('toast.operationFailed')); } }} /> },
     { title: t('common.actions'), key: 'actions', width: 120, render: (_: unknown, row) => <Space size="small"><Button type="link" size="small" onClick={() => editTerm(row)}>{t('actions.edit')}</Button><Popconfirm title={t('confirm.deleteTerm', { term: row.term })} onConfirm={async () => { try { await lexiconApi.deleteTerm(lexiconKey!, row.id); message.success(t('lexiconDrawer.termDeleted')); refresh(); } catch { message.error(t('toast.operationFailed')); } }}><Button type="link" danger size="small">{t('actions.delete')}</Button></Popconfirm></Space> },
-  ], [t, lexiconKey]);
+  ], [editTerm, lexiconKey, message, refresh, t]);
 
   return <>
     <Drawer open={open} onClose={onClose} width={920} title={lexiconKey ? t('lexiconDrawer.title') : t('lexiconDrawer.createTitle')} destroyOnClose>

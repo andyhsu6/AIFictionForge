@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App, Button, Checkbox, Drawer, Form, Input, InputNumber, Select, Segmented, Space, Switch, Table, Tag, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
@@ -31,7 +31,7 @@ export function BanRuleDetailDrawer({ open, ruleKey, lexicons, onClose, onChange
   const domainLexicons = useMemo(() => lexicons.filter((item) => item.lexicon_type === 'domain'), [lexicons]);
   const lexiconByKey = useMemo(() => new Map(domainLexicons.map((item) => [item.lexicon_key, item])), [domainLexicons]);
 
-  const loadRule = async () => {
+  const loadRule = useCallback(async () => {
     if (!ruleKey) return;
     setLoading(true);
     try {
@@ -40,12 +40,12 @@ export function BanRuleDetailDrawer({ open, ruleKey, lexicons, onClose, onChange
       form.setFieldsValue({ ...value, exemptionsText: (value.exemptions ?? []).join('\n') });
     } catch { message.error(t('toast.loadFailed')); }
     finally { setLoading(false); }
-  };
+  }, [form, message, ruleKey, t]);
   useEffect(() => {
     if (!open) return;
     setDetail(null); setBanRefs([]); setTestResult(undefined); setTestText(''); setScriptMode('zh-Hans'); setStyleWarnings(true);
     if (ruleKey) void loadRule(); else { form.resetFields(); form.setFieldsValue({ match_genres: [], extra_terms: [], scale_patterns: [], exemptionsText: '', is_active: true }); }
-  }, [open, ruleKey]);
+  }, [form, loadRule, open, ruleKey]);
 
   const save = async () => {
     const values = await form.validateFields();

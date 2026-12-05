@@ -39,16 +39,17 @@ export function LexiconImportModal({ open, lexicons, defaultTargetKey, onClose, 
     setTargetKey(defaultTargetKey ?? undefined); setMaxLen(12); setFile(undefined); setPreview(undefined); setBucket('kept'); setPage(1); setQuery(''); setExcludedTerms(new Set()); setIncludedTerms(new Set());
   }, [open, defaultTargetKey]);
   useEffect(() => { const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 150); return () => window.clearTimeout(timer); }, [query]);
+  const previewToken = preview?.import_token;
   useEffect(() => {
-    if (!open || !preview) return;
+    if (!open || !previewToken) return;
     let alive = true;
     setLoading(true);
-    lexiconApi.queryImportPreview(preview.import_token, { bucket, q: debouncedQuery || undefined, page, page_size: PAGE_SIZE })
+    lexiconApi.queryImportPreview(previewToken, { bucket, q: debouncedQuery || undefined, page, page_size: PAGE_SIZE })
       .then((response) => { if (alive) setPageData(response); })
       .catch(() => { if (alive) message.error(t('toast.loadFailed')); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [open, preview?.import_token, bucket, debouncedQuery, page]);
+  }, [open, previewToken, bucket, debouncedQuery, page, message, t]);
 
   const uploadProps: UploadProps = {
     accept: '.scel,.yaml,.yml,.txt,.csv,.json', maxCount: 1, fileList: file ? [{ uid: file.name, name: file.name, status: 'done' }] : [],
@@ -75,12 +76,44 @@ export function LexiconImportModal({ open, lexicons, defaultTargetKey, onClose, 
   const selection = useMemo(() => ({
     selectedRowKeys: (pageData?.items ?? []).filter((item) => bucket === 'kept' ? !excludedTerms.has(item.term) : bucket === 'common_flagged' && includedTerms.has(item.term)).map((item) => item.term),
     onSelect: (record: ImportPreviewItem, selected: boolean) => {
-      if (bucket === 'kept') setExcludedTerms((old) => { const next = new Set(old); selected ? next.delete(record.term) : next.add(record.term); return next; });
-      if (bucket === 'common_flagged') setIncludedTerms((old) => { const next = new Set(old); selected ? next.add(record.term) : next.delete(record.term); return next; });
+      if (bucket === 'kept') {
+        setExcludedTerms((old) => {
+          const next = new Set(old);
+          if (selected) next.delete(record.term);
+          else next.add(record.term);
+          return next;
+        });
+      }
+      if (bucket === 'common_flagged') {
+        setIncludedTerms((old) => {
+          const next = new Set(old);
+          if (selected) next.add(record.term);
+          else next.delete(record.term);
+          return next;
+        });
+      }
     },
     onSelectAll: (selected: boolean, _selectedRows: ImportPreviewItem[], changedRows: ImportPreviewItem[]) => {
-      if (bucket === 'kept') setExcludedTerms((old) => { const next = new Set(old); changedRows.forEach((item) => selected ? next.delete(item.term) : next.add(item.term)); return next; });
-      if (bucket === 'common_flagged') setIncludedTerms((old) => { const next = new Set(old); changedRows.forEach((item) => selected ? next.add(item.term) : next.delete(item.term)); return next; });
+      if (bucket === 'kept') {
+        setExcludedTerms((old) => {
+          const next = new Set(old);
+          changedRows.forEach((item) => {
+            if (selected) next.delete(item.term);
+            else next.add(item.term);
+          });
+          return next;
+        });
+      }
+      if (bucket === 'common_flagged') {
+        setIncludedTerms((old) => {
+          const next = new Set(old);
+          changedRows.forEach((item) => {
+            if (selected) next.add(item.term);
+            else next.delete(item.term);
+          });
+          return next;
+        });
+      }
     },
     getCheckboxProps: () => ({ disabled: bucket === 'duplicates' || bucket === 'filtered' }),
   }), [pageData, bucket, excludedTerms, includedTerms]);

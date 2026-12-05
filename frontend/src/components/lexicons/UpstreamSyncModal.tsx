@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { App, Button, Descriptions, Modal, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { TableColumnsType, TableProps } from 'antd';
 import { useTranslation } from 'react-i18next';
@@ -20,13 +20,13 @@ export function UpstreamSyncModal({ open, onClose, onSynced }: UpstreamSyncModal
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     setLoading(true); setResult(undefined); setSelectedKeys([]);
     try { setCheck(await lexiconApi.checkUpstream()); }
     catch { message.error(t('toast.loadFailed')); }
     finally { setLoading(false); }
-  };
-  useEffect(() => { if (open) void refresh(); else { setCheck(undefined); setResult(undefined); setSelectedKeys([]); } }, [open]);
+  }, [message, t]);
+  useEffect(() => { if (open) void refresh(); else { setCheck(undefined); setResult(undefined); setSelectedKeys([]); } }, [open, refresh]);
 
   const sync = async (targets: 'all' | string[]) => {
     setSyncing(true);
