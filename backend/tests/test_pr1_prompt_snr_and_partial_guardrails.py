@@ -190,3 +190,239 @@ def test_outline_plan_adapter_mixed_scenes_and_conditional_stop_boundary():
     assert "\n- \n" not in rendered
     assert not rendered.endswith("- ")
 
+
+# ==================== Task 3: 局部重写 / 续写 <hard_limits> 护栏与纯函数构建器 ====================
+
+
+def test_append_partial_tail_blocks_injects_hard_limits_and_omits_empty():
+    from app.api.chapters import _append_partial_tail_blocks
+
+    world_rules = "【基础设定】\n低魔写实世界。\n【硬红线】\n禁止出现跨时代热武器或系统面板。\n【补充】\n略"
+    free_style = f"总览：克制。\n{STYLE_CORE_RULES_HEADER}\n短句叙事，多用动作细节。"
+
+    with_limits = _append_partial_tail_blocks(
+        "局部重写正文",
+        world_rules=world_rules,
+        style_content=free_style,
+    )
+    assert '<hard_limits priority="P0">' in with_limits
+    assert "禁止出现跨时代热武器或系统面板。" in with_limits
+    assert "【核心文风（近因提醒）】" in with_limits
+    assert with_limits.index("<hard_limits") < with_limits.index("【核心文风（近因提醒）】")
+    assert "【篇幅引导】" not in with_limits
+
+    # 无 world_rules 或无【硬红线】时不得输出空 <hard_limits> 标签
+    without_limits = _append_partial_tail_blocks(
+        "局部重写正文",
+        world_rules="普通世界观说明，无硬红线小节。",
+        style_content=None,
+    )
+    assert "<hard_limits" not in without_limits
+    assert without_limits == "局部重写正文"
+
+
+def test_build_partial_rewrite_prompt_formats_template_and_applies_guardrails():
+    from app.api.chapters import build_partial_rewrite_prompt
+    from app.services.prompt_service import PromptService
+
+    world_rules = "【硬红线】\n禁止角色凭空瞬移。"
+    prompt = build_partial_rewrite_prompt(
+        template=PromptService.PARTIAL_REGENERATE,
+        context_before="他推开木门，屋内灯火昏暗。",
+        selected_text="桌案上放着一封未拆的信。",
+        context_after="门外传来脚步声。",
+        user_instructions="加强紧张氛围",
+        length_requirement="保持与原文相近的字数（约12字）",
+        style_content=SAMPLE_STYLE_BODY,
+        world_rules=world_rules,
+        content_language="zh",
+    )
+    assert "桌案上放着一封未拆的信。" in prompt
+    assert "加强紧张氛围" in prompt
+    assert '<hard_limits priority="P0">' in prompt
+    assert "禁止角色凭空瞬移。" in prompt
+    assert ANCHOR_HEADER not in prompt
+    assert "【篇幅引导】" not in prompt
+
+
+def test_partial_regenerate_stream_rewrite_and_continue_inject_hard_limits_without_anchors(
+    monkeypatch,
+):
+    import asyncio
+    import os
+    import uuid
+
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    import app.api.chapters as chapters_module
+    from app.api.settings import get_user_ai_service
+    from app.core.errors import register_exception_handlers
+    from app.database import Base, get_db
+    from app.models.chapter import Chapter
+    from app.models.project import Project
+    from app.models.writing_style import WritingStyle
+    from app.services.style_anchors import (
+        create_project_style_anchors,
+        load_style_anchor_fragments,
+    )
+
+    class _RecordingPartialAI:
+        default_model = "test-model"
+
+        def __init__(self):
+            self.prompts: list[str] = []
+
+        async def resolve_output_budget(self, *, target_chars, prompt_chars, model=None):
+            return 8192, {"cap": 8192}
+
+        async def generate_text_stream(self, *, prompt, **kwargs):
+            self.prompts.append(prompt)
+            yield "他放轻脚步，借着廊下阴影看清了院中来人的衣角，随后缓缓收回视线，将门闩重新扣紧。"
+
+    db_path = f"/tmp/test_pr1_partial_guardrails_{uuid.uuid4().hex}.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    async def _setup():
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+        anchor_text = (
+            "雪落在瓦檐上，巷口灯笼在风里微微晃动。"
+            "他停下脚步，抖落肩头积雪，推开半掩的木门。"
+        ) * 4
+        ch2_text = (
+            "雨声渐渐停了，院中石阶泛着湿冷的光。"
+            "他走到窗边，指尖搭在木棂上，凝神听着外头的动静。"
+        ) * 3
+
+        async with session_factory() as session:
+            session.add(
+                Project(
+                    id="proj-pr1-partial",
+                    user_id="user-pr1-partial",
+                    title="占位测试项目",
+                    current_words=0,
+                    outline_mode="one-to-many",
+                    world_rules="【硬红线】\n禁止出现现代电子设备或超自然瞬移。",
+                )
+            )
+            session.add(
+                Chapter(
+                    id="ch-pr1-1",
+                    project_id="proj-pr1-partial",
+                    chapter_number=1,
+                    title="第1章",
+                    content=anchor_text,
+                    word_count=len(anchor_text),
+                    status="completed",
+                )
+            )
+            session.add(
+                Chapter(
+                    id="ch-pr1-2",
+                    project_id="proj-pr1-partial",
+                    chapter_number=2,
+                    title="第2章",
+                    content=ch2_text,
+                    word_count=len(ch2_text),
+                    status="completed",
+                )
+            )
+            session.add(
+                WritingStyle(
+                    id=101,
+                    user_id=None,
+                    name="测试风格",
+                    style_type="preset",
+                    prompt_content=SAMPLE_STYLE_BODY,
+                )
+            )
+            await session.commit()
+            created = await create_project_style_anchors(
+                session,
+                project_id="proj-pr1-partial",
+                ranges=[{"chapter": 1, "start": 0, "end": len(anchor_text)}],
+            )
+            await session.commit()
+            assert created > 0
+            project = await session.get(Project, "proj-pr1-partial")
+            assert await load_style_anchor_fragments(
+                session, project=project, before_chapter_number=2
+            )
+        return ch2_text
+
+    ch2_text = asyncio.run(_setup())
+
+    fake_ai = _RecordingPartialAI()
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(chapters_module.router)
+
+    async def _override_get_db():
+        async with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = _override_get_db
+    app.dependency_overrides[get_user_ai_service] = lambda: fake_ai
+
+    @app.middleware("http")
+    async def _fake_auth(request: Request, call_next):
+        request.state.user_id = "user-pr1-partial"
+        return await call_next(request)
+
+    try:
+        client = TestClient(app, raise_server_exceptions=False)
+        selected = "他走到窗边，指尖搭在木棂上，凝神听着外头的动静。"
+        start_pos = ch2_text.index(selected)
+        end_pos = start_pos + len(selected)
+
+        # 1) rewrite 模式
+        resp_rewrite = client.post(
+            "/chapters/ch-pr1-2/partial-regenerate-stream",
+            json={
+                "mode": "rewrite",
+                "selected_text": selected,
+                "start_position": start_pos,
+                "end_position": end_pos,
+                "user_instructions": "增强听觉细节",
+                "style_id": 101,
+            },
+        )
+        assert resp_rewrite.status_code == 200
+        assert len(fake_ai.prompts) == 1
+        rewrite_prompt = fake_ai.prompts[0]
+        assert '<hard_limits priority="P0">' in rewrite_prompt
+        assert "禁止出现现代电子设备或超自然瞬移。" in rewrite_prompt
+        assert ANCHOR_HEADER not in rewrite_prompt
+        assert "雪落在瓦檐上" not in rewrite_prompt
+
+        # 2) continue 模式
+        resp_continue = client.post(
+            "/chapters/ch-pr1-2/partial-regenerate-stream",
+            json={
+                "mode": "continue",
+                "selected_text": selected,
+                "start_position": start_pos,
+                "end_position": end_pos,
+                "user_instructions": "自然承接门外动静",
+                "target_word_count": 500,
+                "style_id": 101,
+            },
+        )
+        assert resp_continue.status_code == 200
+        assert len(fake_ai.prompts) >= 2
+        continue_prompt = fake_ai.prompts[1]
+        assert '<hard_limits priority="P0">' in continue_prompt
+        assert "禁止出现现代电子设备或超自然瞬移。" in continue_prompt
+        assert ANCHOR_HEADER not in continue_prompt
+        assert "雪落在瓦檐上" not in continue_prompt
+    finally:
+        app.dependency_overrides.clear()
+        asyncio.run(engine.dispose())
+        if os.path.exists(db_path):
+            os.remove(db_path)
+
+

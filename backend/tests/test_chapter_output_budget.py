@@ -294,11 +294,21 @@ def test_every_generation_path_appends_the_style_tail_block():
         "公共尾块 helper 必须把 target_chars 转发给 _append_style_tail，"
         f"实际 {source.count(forwarded)} 处"
     )
-    # 续写/局部重写是分段生成，不加全章级字数下限；它们必须保持两参形式。
+    # 续写/局部重写是分段生成，统一经由 _append_partial_tail_blocks / build_partial_rewrite_prompt
+    # 补齐 <hard_limits> 并以两参形式转发 _append_style_tail（不加全章级字数下限）。
     segment = "prompt = _append_style_tail(prompt, style_content)"
-    assert source.count(segment) == 2, (
-        "预期 2 处分段生成路径（续写/局部重写）不带字数下限，"
+    assert source.count(segment) == 1, (
+        "预期 _append_partial_tail_blocks 内部恰 1 处两参转发 _append_style_tail（不带字数下限），"
         f"实际 {source.count(segment)} 处"
+    )
+    partial_tail_calls = source.count("_append_partial_tail_blocks(")
+    assert partial_tail_calls == 3, (
+        "预期 _append_partial_tail_blocks 共有 3 处出现（定义 + build_partial_rewrite_prompt + continue 分支），"
+        f"实际 {partial_tail_calls} 处"
+    )
+    assert source.count("prompt = build_partial_rewrite_prompt(") == 1, (
+        "预期局部重写分支经由 build_partial_rewrite_prompt 装配提示词，"
+        f"实际 {source.count('prompt = build_partial_rewrite_prompt(')} 处"
     )
 
 

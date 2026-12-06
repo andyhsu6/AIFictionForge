@@ -823,6 +823,49 @@ def _append_generation_tail_blocks(
     return prompt
 
 
+def _append_partial_tail_blocks(
+    prompt: str,
+    *,
+    world_rules: Optional[str] = None,
+    style_content: Optional[str] = None,
+) -> str:
+    """统一装配局部重写 / 续写路径的近因尾块（hard_limits → 无篇幅下限的 style_tail）。"""
+    prompt = _append_hard_limits_tail(prompt, extract_world_hard_limits(world_rules))
+    prompt = _append_style_tail(prompt, style_content)
+    return prompt
+
+
+def build_partial_rewrite_prompt(
+    *,
+    template: str,
+    context_before: str,
+    selected_text: str,
+    context_after: str,
+    user_instructions: str,
+    length_requirement: str,
+    style_content: Optional[str] = None,
+    world_rules: Optional[str] = None,
+    content_language: Optional[str] = None,
+) -> str:
+    """构建局部重写完整 Prompt（纯函数，供 HTTP 局部重写与后续自动定向修复共用）。"""
+    prompt = PromptService.format_prompt(
+        template,
+        context_before=context_before if context_before else "（这是章节开头）",
+        original_word_count=len(selected_text),
+        selected_text=selected_text,
+        context_after=context_after if context_after else "（这是章节结尾）",
+        user_instructions=user_instructions,
+        length_requirement=length_requirement,
+        style_content=style_content if style_content else "保持与原文一致的叙事风格",
+        content_language=content_language,
+    )
+    return _append_partial_tail_blocks(
+        prompt,
+        world_rules=world_rules,
+        style_content=style_content,
+    )
+
+
 def _extract_chapter_numbers(message: str) -> set[int]:
     """从错误文案里提取「第 N 章」的章号（兼容「第 57, 58 章」合写）。"""
     numbers: set[int] = set()
@@ -6849,7 +6892,11 @@ async def partial_regenerate_stream(
                 style_content=style_content or "保持与原文一致的叙事风格",
                 content_language=generation_language,
             )
-            prompt = _append_style_tail(prompt, style_content)
+            prompt = _append_partial_tail_blocks(
+                prompt,
+                world_rules=getattr(project, "world_rules", None),
+                style_content=style_content,
+            )
 
             yield await tracker.preparing("开始生成...")
 
@@ -6978,19 +7025,18 @@ async def partial_regenerate_stream(
             # 解析最终生成语言：用户偏好 > UI 语言 > zh（局部重写无 per-gen 参数，todo 17）
             generation_language = await resolve_user_generation_language(db, user_id)
 
-            # 构建提示词
-            prompt = PromptService.format_prompt(
-                template,
-                context_before=context_before if context_before else "（这是章节开头）",
-                original_word_count=original_word_count,
+            # 构建提示词（含 <hard_limits> 与无篇幅下限的 style_tail）
+            prompt = build_partial_rewrite_prompt(
+                template=template,
+                context_before=context_before,
                 selected_text=original_text,
-                context_after=context_after if context_after else "（这是章节结尾）",
+                context_after=context_after,
                 user_instructions=partial_request.user_instructions,
                 length_requirement=length_requirement,
-                style_content=style_content if style_content else "保持与原文一致的叙事风格",
-                content_language=generation_language
+                style_content=style_content,
+                world_rules=getattr(project, "world_rules", None),
+                content_language=generation_language,
             )
-            prompt = _append_style_tail(prompt, style_content)
             
             yield await tracker.preparing("开始生成...")
             
