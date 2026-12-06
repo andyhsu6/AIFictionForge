@@ -117,3 +117,76 @@ def test_append_style_tail_does_not_duplicate_core_rules_when_profile_block_pres
     tail = _append_style_tail("章节指令", profile_style, target_chars=3000)
     assert "【核心文风（近因提醒）】" not in tail
     assert tail.count(ANCHOR_HEADER) == 1
+
+
+# ==================== Task 2: outline_plan_adapter 结构化分场与收束边界 ====================
+
+
+def test_outline_plan_adapter_mixed_scenes_and_conditional_stop_boundary():
+    from app.services.outline_plan_adapter import (
+        DEFAULT_LABELS,
+        PLAN_KEYS,
+        from_expansion_plan,
+        from_structure,
+        render_plan_text,
+    )
+
+    assert "stop_boundary" in PLAN_KEYS
+    assert DEFAULT_LABELS["stop_boundary"] == "【收束边界】"
+
+    # stop_boundary 缺失或占位值时，不写入 plan 字典键（保护既有 dict 等值断言）
+    plain_plan = from_structure({"summary": "简述", "stop_boundary": "未设定"})
+    assert "stop_boundary" not in plain_plan
+    assert "【收束边界】" not in render_plan_text(plain_plan)
+
+    # 混合形态 scenes：旧版纯字符串 + 旧版 dict + Scheme-C 结构化 dict + 全占位 dict
+    structured_scene = {
+        "location_time": "北城码头·子夜",
+        "cast_and_stance": ["甲（戒备试探）", "乙（隐瞒来意）"],
+        "scene_goal": "确认密信真伪",
+        "beats": ["暗号核对", "反问试探", "交出半截印信"],
+        "guardrails": ["不得提前揭穿幕后主使", "不发生正面死斗"],
+        "exit_state": "甲暂信一半并约定次日碰头",
+    }
+    legacy_scene = {
+        "location": "茶馆二楼",
+        "characters": ["丙", "丁"],
+        "purpose": "打听商队动向",
+    }
+    placeholder_scene = {
+        "location_time": "未设定",
+        "scene_goal": "无",
+        "beats": ["待定"],
+    }
+
+    plan = from_expansion_plan(
+        {
+            "key_events": ["码头密会"],
+            "scenes": [
+                "雨夜长街独行",
+                legacy_scene,
+                structured_scene,
+                placeholder_scene,
+                "未设定",
+            ],
+            "stop_boundary": "停在甲转身登船之前，禁止抢写次日会面",
+        },
+        summary="夜探码头核验线索",
+    )
+
+    assert plan["stop_boundary"] == "停在甲转身登船之前，禁止抢写次日会面"
+
+    rendered = render_plan_text(plan)
+    assert "雨夜长街独行" in rendered
+    assert "茶馆二楼（丙、丁）：打听商队动向" in rendered
+    assert "北城码头·子夜" in rendered
+    assert "甲（戒备试探）" in rendered
+    assert "确认密信真伪" in rendered
+    assert "暗号核对" in rendered
+    assert "不得提前揭穿幕后主使" in rendered
+    assert "甲暂信一半并约定次日碰头" in rendered
+    assert "【收束边界】\n停在甲转身登船之前，禁止抢写次日会面" in rendered
+    # 占位场景不应产生空列表项
+    assert "\n- \n" not in rendered
+    assert not rendered.endswith("- ")
+

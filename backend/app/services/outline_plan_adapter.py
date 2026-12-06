@@ -35,6 +35,7 @@ PLAN_KEYS = frozenset({
     "conflict_type",
     "estimated_words",
     "scenes",
+    "stop_boundary",
 })
 
 DEFAULT_LABELS = {
@@ -45,6 +46,7 @@ DEFAULT_LABELS = {
     "emotional_tone": "【情感基调】",
     "narrative_goal": "【叙事目标】",
     "conflict_type": "【冲突类型】",
+    "stop_boundary": "【收束边界】",
 }
 
 
@@ -138,6 +140,7 @@ def _finalize(
     conflict_type: Any = "",
     estimated_words: Any = 0,
     scenes: Any = None,
+    stop_boundary: Any = "",
 ) -> dict:
     plan = {
         "plot_summary": _text(plot_summary),
@@ -152,6 +155,9 @@ def _finalize(
     organizations = _text_list(organization_focus)
     if organizations:
         plan["organization_focus"] = organizations
+    boundary = _text(stop_boundary)
+    if boundary:
+        plan["stop_boundary"] = boundary
     return plan
 
 
@@ -192,6 +198,7 @@ def from_structure(
         conflict_type=data.get("conflict_type"),
         estimated_words=target_word_count,
         scenes=data.get("scenes"),
+        stop_boundary=data.get("stop_boundary"),
     )
 
 
@@ -214,6 +221,7 @@ def from_expansion_plan(plan: Optional[dict], *, summary: str = "") -> dict:
         conflict_type=data.get("conflict_type"),
         estimated_words=data.get("estimated_words"),
         scenes=data.get("scenes"),
+        stop_boundary=data.get("stop_boundary"),
     )
 
 
@@ -291,8 +299,40 @@ def resolve_plan(chapter: Any, outline: Any = None, target_word_count: int = 0) 
 # ==================== 渲染 ====================
 
 
+_STRUCTURED_SCENE_KEYS = frozenset({
+    "location_time",
+    "cast_and_stance",
+    "scene_goal",
+    "beats",
+    "guardrails",
+    "exit_state",
+})
+
+
 def _format_scene(scene: Any) -> str:
     if isinstance(scene, dict):
+        if any(key in scene for key in _STRUCTURED_SCENE_KEYS):
+            parts: list[str] = []
+            location_time = _text(scene.get("location_time")) or _text(scene.get("location"))
+            if location_time:
+                parts.append(location_time)
+            cast = _text_list(scene.get("cast_and_stance")) or _text_list(scene.get("characters"))
+            if cast:
+                parts.append(f"出场与立场：{'、'.join(cast)}")
+            goal = _text(scene.get("scene_goal")) or _text(scene.get("purpose"))
+            if goal:
+                parts.append(f"目标：{goal}")
+            beats = _text_list(scene.get("beats"))
+            if beats:
+                parts.append(f"节拍：{' → '.join(beats)}")
+            guardrails = _text_list(scene.get("guardrails"))
+            if guardrails:
+                parts.append(f"边界：{'；'.join(guardrails)}")
+            exit_state = _text(scene.get("exit_state"))
+            if exit_state:
+                parts.append(f"收束状态：{exit_state}")
+            return "；".join(parts)
+
         location = _text(scene.get("location"))
         characters = _text_list(scene.get("characters"))
         purpose = _text(scene.get("purpose"))
@@ -325,4 +365,5 @@ def render_plan_text(plan: dict, labels: Optional[dict] = None) -> str:
     add("emotional_tone", _text(data.get("emotional_tone")))
     add("narrative_goal", _text(data.get("narrative_goal")))
     add("conflict_type", _text(data.get("conflict_type")))
+    add("stop_boundary", _text(data.get("stop_boundary")))
     return "\n\n".join(blocks)
