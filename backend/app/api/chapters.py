@@ -578,6 +578,43 @@ def _log_budget_capability_failure(exc: BaseException, *, model: Optional[str], 
         )
 
 
+STYLE_CORE_RULES_HEADER = "【核心文风】"
+
+
+def strip_anchor_block(text: Optional[str]) -> str:
+    """从风格文本中剥离语感锚点段（仅保留风格规则本体），避免在 System Prompt 中重复注入。"""
+    body = text or ""
+    index = body.find(ANCHOR_HEADER)
+    if index < 0:
+        return body.strip()
+    return body[:index].strip()
+
+
+def extract_style_core_rules(
+    style_content: Optional[str],
+    *,
+    max_chars: int = 150,
+) -> str:
+    """从无结构化画像的自由文本风格中确定性提取 `【核心文风】` 节（超限截断并告警）。"""
+    body = strip_anchor_block(style_content)
+    if not body:
+        return ""
+    index = body.find(STYLE_CORE_RULES_HEADER)
+    if index < 0:
+        return ""
+    after = body[index + len(STYLE_CORE_RULES_HEADER):]
+    next_section = after.find("\n【")
+    section = (after[:next_section] if next_section >= 0 else after).strip()
+    if not section:
+        return ""
+    if max_chars > 0 and len(section) > max_chars:
+        logger.warning(
+            f"⚠️ 【核心文风】内容长度 {len(section)} 字超过上限 {max_chars} 字，已确定性截断"
+        )
+        return section[:max_chars].rstrip()
+    return section
+
+
 def _extract_anchor_block(text: str) -> str:
     """从风格内容里取出「原文语感锚点」段（没有则空串）。
 
@@ -635,18 +672,23 @@ def _build_generation_system_prompt(
     *,
     log_prefix: str = "",
 ) -> Optional[str]:
-    """统一构建章节生成系统提示词：本书文笔画像/语感锚点优先级高于任何 Skill。"""
+    """统一构建章节生成系统提示词：本书文笔画像优先级高于任何 Skill。
+
+    语感锚点段仅保留在 User Prompt 近因尾块（`_append_style_tail`），这里先通过
+    `strip_anchor_block` 剥离，既避免双份冗余，也防止“未选风格仅开锚点”时输出空风格块。
+    """
     parts: list[str] = []
-    if style_content:
+    stripped_style = strip_anchor_block(style_content)
+    if stripped_style:
         parts.append(
             f"""【🎨 本书写作风格要求 - 最高优先级】
 
-{style_content}
+{stripped_style}
 
 ⚠️ 请严格遵循上述写作风格要求进行创作，这是最重要的语感指令！
 确保在整个章节创作过程中始终保持风格的一致性。"""
         )
-        logger.info(f"{log_prefix}已将写作风格注入系统提示词（{len(style_content)}字符）")
+        logger.info(f"{log_prefix}已将写作风格注入系统提示词（{len(stripped_style)}字符）")
 
     if skill_key:
         try:
@@ -657,7 +699,7 @@ def _build_generation_system_prompt(
             if skill:
                 skill_content = skill["content"]
                 skill_name = skill["template_name"]
-                if style_content:
+                if stripped_style:
                     parts.append(
                         f"""【⚡ Skill 辅助参考：{skill_name}】
 
@@ -713,6 +755,11 @@ def _append_style_tail(
         # 有画像却取不到指标 = 渲染措辞与正则脱节，尾块会静默消失（回到被上下文稀释的
         # 原始缺陷）。这里必须留痕，不能静默退化。
         logger.warning("⚠️ 画像量化指标解析失败，写作规格尾块未注入（检查渲染措辞与正则是否一致）")
+
+    if not block:
+        core_rules = extract_style_core_rules(text)
+        if core_rules:
+            block = f"【核心文风（近因提醒）】\n{core_rules}"
 
     anchor = _extract_anchor_block(text)
     if anchor and anchor not in block:

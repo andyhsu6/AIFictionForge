@@ -280,8 +280,26 @@ def seed(env: _Env, *, chapter_2_content: str = "") -> int:
     return created
 
 
-def _assert_generation_injected(system_prompt: str | None) -> None:
-    """生成路径公共断言：风格包装仍在，锚点块追加在风格正文之后。"""
+def _assert_generation_injected(
+    system_prompt: str | None,
+    user_prompt: str,
+) -> None:
+    """三条正文生成路径公共断言：System Prompt 保留风格本体且不重复携带锚点，锚点单点落在 User 尾块。"""
+    assert system_prompt, "system_prompt 未注入（style_content 可能为空）"
+    assert (
+        STYLE_SYSTEM_HEADER in system_prompt
+        or "【🎨 本书写作风格要求 - 最高优先级】" in system_prompt
+    )
+    assert STYLE_CONTENT in system_prompt
+    assert ANCHOR_HEADER not in system_prompt
+    assert user_prompt.count(ANCHOR_HEADER) == 1
+    assert MARKER_A in user_prompt
+    # 目标章（第 2 章）之前的章号过滤：第 2 章自身的文本不得作为锚点
+    assert MARKER_B not in user_prompt
+
+
+def _assert_regeneration_injected(system_prompt: str | None) -> None:
+    """整章重生成路径公共断言：风格包装仍在，锚点块追加在风格正文之后。"""
     assert system_prompt, "system_prompt 未注入（style_content 可能为空）"
     assert (
         STYLE_SYSTEM_HEADER in system_prompt
@@ -290,7 +308,6 @@ def _assert_generation_injected(system_prompt: str | None) -> None:
     assert STYLE_CONTENT in system_prompt
     assert ANCHOR_HEADER in system_prompt
     assert MARKER_A in system_prompt
-    # 目标章（第 2 章）之前的章号过滤：第 2 章自身的文本不得作为锚点
     assert MARKER_B not in system_prompt
     assert system_prompt.index(STYLE_CONTENT) < system_prompt.index(ANCHOR_HEADER)
 
@@ -306,7 +323,10 @@ def test_generate_stream_injects_anchor_block(env):
     )
     assert resp.status_code == 200
     assert env.fake_ai.stream_kwargs, _sse_diagnostic(resp)
-    _assert_generation_injected(env.fake_ai.stream_kwargs[0]["system_prompt"])
+    _assert_generation_injected(
+        env.fake_ai.stream_kwargs[0]["system_prompt"],
+        env.fake_ai.prompts[0],
+    )
 
 
 # ========== 2. 后台生成（生效定义：文件内后一份同名函数） ==========
@@ -334,7 +354,10 @@ def test_background_generation_injects_anchor_block(env):
     asyncio.run(_run())
     assert tracker.error_calls == []
     assert env.fake_ai.stream_kwargs, "后台生成未调用 generate_text_stream"
-    _assert_generation_injected(env.fake_ai.stream_kwargs[0]["system_prompt"])
+    _assert_generation_injected(
+        env.fake_ai.stream_kwargs[0]["system_prompt"],
+        env.fake_ai.prompts[0],
+    )
 
 
 # ========== 3. 批量生成 worker ==========
@@ -362,7 +385,10 @@ def test_batch_generation_injects_anchor_block(env):
 
     asyncio.run(_run())
     assert env.fake_ai.stream_kwargs, "批量生成未调用 generate_text_stream"
-    _assert_generation_injected(env.fake_ai.stream_kwargs[0]["system_prompt"])
+    _assert_generation_injected(
+        env.fake_ai.stream_kwargs[0]["system_prompt"],
+        env.fake_ai.prompts[0],
+    )
 
 
 # ========== 4. 重生成 ==========
@@ -395,7 +421,7 @@ def test_regeneration_injects_anchor_block(env):
     events = asyncio.run(_run())
     assert events, "重生成未产出事件"
     assert env.fake_ai.stream_kwargs, "重生成未调用 generate_text_stream"
-    _assert_generation_injected(env.fake_ai.stream_kwargs[0]["system_prompt"])
+    _assert_regeneration_injected(env.fake_ai.stream_kwargs[0]["system_prompt"])
     # 重生成把 style_content 同时注入 prompt（风格段），锚点随之进入
     assert ANCHOR_HEADER in env.fake_ai.prompts[0]
 
