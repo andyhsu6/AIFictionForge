@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { List, Button, Modal, Form, Input, Select, App, Empty, Space, Badge, Tag, Card, InputNumber, Alert, Radio, Descriptions, Collapse, Popconfirm, Pagination, theme } from 'antd';
+import { List, Button, Modal, Form, Input, Select, App, Empty, Space, Badge, Tag, Card, InputNumber, Alert, Radio, Descriptions, Collapse, Popconfirm, Pagination, Switch, theme } from 'antd';
 import { EditOutlined, FileTextOutlined, ThunderboltOutlined, LockOutlined, DownloadOutlined, SettingOutlined, FundOutlined, SyncOutlined, CheckCircleOutlined, CloseCircleOutlined, RocketOutlined, StopOutlined, InfoCircleOutlined, CaretRightOutlined, DeleteOutlined, BookOutlined, FormOutlined, PlusOutlined, ReadOutlined } from '@ant-design/icons';
 import { useStore } from '../store';
 import { eventBus, EventNames } from '../store/eventBus';
 import { useChapterSync, useVolumeSync } from '../store/hooks';
 import { generateChapterBackground } from '../services/backgroundTaskService';
 import { projectApi, writingStyleApi, chapterApi, volumeApi } from '../services/api';
-import type { Chapter, ChapterUpdate, ApiError, WritingStyle, AnalysisTask, ExpansionPlanData, StyleCheckResult, Volume, VolumeCreate } from '../types';
+import type { Chapter, ChapterUpdate, ApiError, WritingStyle, AnalysisTask, ExpansionPlanData, StyleCheckResult, Volume, VolumeCreate, GateReport, GatePatchTarget } from '../types';
 import { VolumeGroupedList } from '../components/volumes/VolumeGroupedList';
 import { VolumeModal } from '../components/volumes/VolumeModal';
 import { VolumeAssignModal } from '../components/volumes/VolumeAssignModal';
@@ -18,6 +18,9 @@ import { SSELoadingOverlay } from '../components/SSELoadingOverlay';
 import ChapterReader from '../components/ChapterReader';
 import PartialRegenerateToolbar from '../components/PartialRegenerateToolbar';
 import PartialRegenerateModal from '../components/PartialRegenerateModal';
+import ChapterGateReportPanel from '../components/ChapterGateReportPanel';
+import { buildGateFixInstructions, getGateTargetKey, splitParagraphsWithOffsets } from '../utils/chapterParagraphs';
+import type { ParagraphSpan } from '../utils/chapterParagraphs';
 import { Trans, useTranslation } from 'react-i18next';
 
 const { TextArea } = Input;
@@ -66,6 +69,35 @@ export default function Chapters() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form] = Form.useForm();
   const [editorForm] = Form.useForm();
+  const watchedEditorContent = (Form.useWatch('content', editorForm) as string | undefined) ?? '';
+  const [enableContractL2, setEnableContractL2] = useState(false);
+  const [lastSyncedEditorContent, setLastSyncedEditorContent] = useState('');
+  const [chapterGateReport, setChapterGateReport] = useState<GateReport | null>(null);
+  const [gateReportParagraphCount, setGateReportParagraphCount] = useState<number | null>(null);
+  const [appliedGateTargetKeys, setAppliedGateTargetKeys] = useState<Set<string>>(() => new Set());
+  const [activeGateTargetKey, setActiveGateTargetKey] = useState<string | null>(null);
+  const [partialRegenerateInitialInstructions, setPartialRegenerateInitialInstructions] = useState('');
+  const hasUnsavedEditorChanges = watchedEditorContent !== lastSyncedEditorContent;
+
+  const resetGateReportState = useCallback(() => {
+    setChapterGateReport(null);
+    setGateReportParagraphCount(null);
+    setAppliedGateTargetKeys(new Set());
+    setActiveGateTargetKey(null);
+    setPartialRegenerateInitialInstructions('');
+  }, []);
+
+  const applyGateReport = useCallback((report: GateReport | null | undefined, content: string) => {
+    if (report?.available) {
+      setChapterGateReport(report);
+      setGateReportParagraphCount(splitParagraphsWithOffsets(content).length);
+      setAppliedGateTargetKeys(new Set());
+      setActiveGateTargetKey(null);
+    } else {
+      resetGateReportState();
+    }
+  }, [resetGateReportState]);
+
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const contentTextAreaRef = useRef<TextAreaRef>(null);
   // 本次生成的内容语言（modal.confirm 内容为静态快照，用 ref 捕获 Select 值，避免重渲染问题）
@@ -1106,11 +1138,15 @@ export default function Chapters() {
   const handleOpenEditor = (id: string) => {
     const chapter = chapters.find(c => c.id === id);
     if (chapter) {
+      const initialContent = chapter.content ?? '';
       setCurrentChapter(chapter);
       editorForm.setFieldsValue({
         title: chapter.title,
-        content: chapter.content,
+        content: initialContent,
       });
+      setLastSyncedEditorContent(initialContent);
+      setEnableContractL2(false);
+      resetGateReportState();
       setEditingId(id);
       setTemporaryNarrativePerspective(undefined); // 重置人称选择
       setSelectedSkillKey(undefined); // 重置Skill选择
@@ -1126,6 +1162,7 @@ export default function Chapters() {
 
     try {
       await updateChapter(editingId, values);
+      setLastSyncedEditorContent(values.content ?? '');
 
       // 刷新项目信息以更新总字数统计
       const updatedProject = await projectApi.getProject(currentProject.id);
@@ -1133,6 +1170,7 @@ export default function Chapters() {
 
       message.success(t('toast.saveSuccess'));
       setIsEditorOpen(false);
+      resetGateReportState();
     } catch {
       message.error(t('toast.saveFailed'));
     }
@@ -1158,10 +1196,39 @@ export default function Chapters() {
     message.warning(t('styleCheck.warning', { n: styleCheck.alerts.length, metrics }));
   };
 
+  // 门禁摘要与后台自愈提示（非阻断，仅一条 message）
+  const showGateReportNotice = (report?: GateReport | null) => {
+    if (!report?.available) return;
+
+    if (report.self_heal?.attempted) {
+      if (report.self_heal.rolled_back) {
+        message.warning(t('verifyGate.selfHealRolledBack', { reason: report.self_heal.rollback_reason || t('label.unknownError') }));
+        return;
+      }
+      if (report.self_heal.patched_blocks > 0) {
+        message.info(t('verifyGate.selfHealPatched', {
+          blocks: report.self_heal.patched_blocks,
+          before: report.self_heal.before_high_hits,
+          after: report.self_heal.after_high_hits,
+        }));
+        if (!report.passed) {
+          message.warning(t('verifyGate.bgWarningNotice', { n: report.patch_targets?.length || report.self_heal.after_high_hits }));
+        }
+        return;
+      }
+    }
+
+    if (!report.passed) {
+      const remaining = report.patch_targets?.length || (report.hard_hit_count + report.script_hit_count + report.cliche_alert_count + report.repetition_hit_count + (report.contract_l2_hit_count ?? 0));
+      message.warning(t('verifyGate.bgWarningNotice', { n: remaining }));
+    }
+  };
+
   const handleGenerate = async () => {
     if (!editingId) return;
 
     try {
+      resetGateReportState();
       setIsContinuing(true);
       setIsGenerating(true);
       setSingleChapterProgress(0);
@@ -1189,12 +1256,19 @@ export default function Chapters() {
         selectedModel,  // 传递选中的模型
         temporaryNarrativePerspective,  // 传递临时人称参数
         selectedSkillKey,  // 传递选中的Skill
-        generateContentLanguageRef.current  // 传递本次生成的内容语言（todo16 仅透传，注入行为在 todo17/19 接入）
+        generateContentLanguageRef.current,  // 传递本次生成的内容语言（todo16 仅透传，注入行为在 todo17/19 接入）
+        enableContractL2  // 传递本次生成的 L2 剧情契约开关
       );
 
       if (!result?.content || !result.content.trim()) {
         message.error(t('toast.aiCreateFailed', { error: t('label.unknownError') }));
         return;
+      }
+
+      // 生成结果直接落库展示，不回写覆盖编辑器正文，只更新已同步基准以便门禁面板判定
+      setLastSyncedEditorContent(result.content);
+      if (result.gate_report?.available) {
+        applyGateReport(result.gate_report, result.content);
       }
 
       message.success(t('toast.aiCreateSuccess'));
@@ -1358,6 +1432,7 @@ export default function Chapters() {
     }
 
     try {
+      resetGateReportState();
       const generatedChapterId = editingId;
       const generatedProjectId = currentProject?.id;
       let analysisTrackingStarted = false;
@@ -1373,6 +1448,7 @@ export default function Chapters() {
             title: latestChapter.title,
             content: latestChapter.content,
           });
+          setLastSyncedEditorContent(latestChapter.content ?? '');
         }
 
         projectApi.getProject(generatedProjectId).then(setCurrentProject).catch(console.error);
@@ -1386,6 +1462,7 @@ export default function Chapters() {
           target_word_count: targetWordCount,
           model: selectedModel,
           narrative_perspective: temporaryNarrativePerspective,
+          enable_contract_l2: enableContractL2,
         },
         async (status) => {
           if (status.progress_details?.stage !== 'analyzing' || analysisTrackingStarted) return;
@@ -1397,7 +1474,14 @@ export default function Chapters() {
         async (completedStatus) => {
           message.success(t('toast.taskDoneBackground'));
           showStyleCheckWarning(completedStatus.task_result?.style_check as StyleCheckResult | undefined);
+          const gateReport = completedStatus.task_result?.gate_report as GateReport | undefined;
+          showGateReportNotice(gateReport);
           const latestChapters = await refreshGeneratedChapter();
+          const latestChapter = latestChapters.find(chapter => chapter.id === generatedChapterId);
+          if (gateReport?.available && editingIdRef.current === generatedChapterId) {
+            const latestContent = latestChapter?.content ?? (editorForm.getFieldValue('content') || '');
+            applyGateReport(gateReport, latestContent);
+          }
           await loadAnalysisTasks(latestChapters);
         },
         async (error) => {
@@ -1506,6 +1590,7 @@ export default function Chapters() {
     targetWordCount?: number;
     model?: string;
     content_language?: ContentLanguage;
+    enableContractL2?: boolean;
   }) => {
     if (!currentProject?.id) return;
 
@@ -1540,6 +1625,7 @@ export default function Chapters() {
         model?: string;
         skill_key?: string;
         content_language?: ContentLanguage;
+        enable_contract_l2: boolean;
       } = {
         start_chapter_number: values.startChapterNumber,
         count: values.count,
@@ -1548,6 +1634,7 @@ export default function Chapters() {
         target_word_count: wordCount,
         // AI 生成内容语言（todo16：后端仅接受并存储，注入行为在 todo17/19 接入）
         content_language: values.content_language || 'auto',
+        enable_contract_l2: Boolean(values.enableContractL2),
       };
 
       // 如果有模型参数，添加到请求体中
@@ -1787,6 +1874,7 @@ export default function Chapters() {
       enableAnalysis: true,
       styleId: selectedStyleId,
       targetWordCount: getCachedWordCount(),
+      enableContractL2: false,
     });
 
     setBatchGenerateVisible(true);
@@ -2344,10 +2432,28 @@ export default function Chapters() {
     }
   };
 
+  // 门禁面板一键局部修复：以目标段落为选区打开局部重写弹窗
+  const handleGateQuickFix = (target: GatePatchTarget, span: ParagraphSpan) => {
+    if (hasUnsavedEditorChanges) {
+      message.warning(t('verifyGate.unsavedHint'));
+      return;
+    }
+    setSelectedTextForRegenerate(span.text);
+    setSelectionStartPosition(span.start);
+    setSelectionEndPosition(span.end);
+    setPartialRegenerateMode('rewrite');
+    setPartialRegenerateInitialInstructions(buildGateFixInstructions(target));
+    setActiveGateTargetKey(getGateTargetKey(target));
+    setPartialRegenerateToolbarVisible(false);
+    setPartialRegenerateModalVisible(true);
+  };
+
   // 打开局部重写/续写弹窗
   const handleOpenPartialRegenerate = (mode: 'rewrite' | 'continue' = 'rewrite') => {
     setPartialRegenerateMode(mode);
     setPartialRegenerateToolbarVisible(false);
+    setPartialRegenerateInitialInstructions('');
+    setActiveGateTargetKey(null);
     setPartialRegenerateModalVisible(true);
   };
 
@@ -2367,6 +2473,19 @@ export default function Chapters() {
     
     // 更新表单
     editorForm.setFieldsValue({ content: newContent });
+    setLastSyncedEditorContent(newContent);
+
+    // 门禁一键修复：标记已应用并清理指引状态，保留原始段数基准以继续做漂移检测
+    if (activeGateTargetKey) {
+      const appliedKey = activeGateTargetKey;
+      setAppliedGateTargetKeys(prev => {
+        const next = new Set(prev);
+        next.add(appliedKey);
+        return next;
+      });
+      setActiveGateTargetKey(null);
+      setPartialRegenerateInitialInstructions('');
+    }
     
     // 关闭弹窗
     setPartialRegenerateModalVisible(false);
@@ -2659,6 +2778,7 @@ export default function Chapters() {
             return;
           }
           setIsEditorOpen(false);
+          resetGateReportState();
         }}
         closable={!isGenerating}
         maskClosable={false}
@@ -2874,6 +2994,29 @@ export default function Chapters() {
             </Form.Item>
           </div>
 
+          {/* L2 剧情契约开关（默认关闭）+ 门禁报告面板 */}
+          <Form.Item
+            label={t('verifyGate.l2SwitchLabel')}
+            tooltip={t('verifyGate.l2SwitchTooltip')}
+            style={{ marginBottom: isMobile ? 12 : 8 }}
+          >
+            <Space align="center">
+              <Switch checked={enableContractL2} onChange={setEnableContractL2} disabled={isGenerating} />
+              <span style={{ fontSize: 12, color: token.colorTextSecondary }}>{t('verifyGate.l2SwitchHint')}</span>
+            </Space>
+          </Form.Item>
+
+          <ChapterGateReportPanel
+            report={chapterGateReport}
+            content={watchedEditorContent}
+            baselineParagraphCount={gateReportParagraphCount}
+            hasUnsavedChanges={hasUnsavedEditorChanges}
+            disabled={isGenerating}
+            appliedKeys={appliedGateTargetKeys}
+            onQuickFix={handleGateQuickFix}
+            onDismiss={resetGateReportState}
+          />
+
           <Form.Item label={t('editor.labelContent')} name="content">
             <TextArea
               ref={contentTextAreaRef}
@@ -2905,6 +3048,7 @@ export default function Chapters() {
                       return;
                     }
                     setIsEditorOpen(false);
+                    resetGateReportState();
                   }}
                   block={isMobile}
                   disabled={isGenerating}
@@ -3022,6 +3166,7 @@ export default function Chapters() {
               targetWordCount: getCachedWordCount(),
               model: selectedModel,
               content_language: 'auto',
+              enableContractL2: false,
             }}
           >
             <Alert
@@ -3169,7 +3314,16 @@ export default function Chapters() {
                   ]}
                 />
               </Form.Item>
-              <div style={{ flex: 1 }} />
+              <Form.Item
+                label={t('verifyGate.l2SwitchLabel')}
+                name="enableContractL2"
+                valuePropName="checked"
+                tooltip={t('verifyGate.l2SwitchTooltip')}
+                extra={<span style={{ fontSize: 12, color: token.colorTextSecondary }}>{t('verifyGate.l2SwitchHint')}</span>}
+                style={{ flex: 1, marginBottom: 12 }}
+              >
+                <Switch />
+              </Form.Item>
             </div>
 
             {/* 同步分析（固定开启） */}
@@ -3257,7 +3411,12 @@ export default function Chapters() {
           endPosition={selectionEndPosition}
           styleId={selectedStyleId}
           mode={partialRegenerateMode}
-          onClose={() => setPartialRegenerateModalVisible(false)}
+          initialInstructions={partialRegenerateInitialInstructions}
+          onClose={() => {
+            setPartialRegenerateModalVisible(false);
+            setPartialRegenerateInitialInstructions('');
+            setActiveGateTargetKey(null);
+          }}
           onApply={handleApplyPartialRegenerate}
         />
       )}
