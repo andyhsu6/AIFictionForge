@@ -175,6 +175,17 @@ def test_parse_contract_l2_response_fenced_and_fault_tolerant() -> None:
     assert len(embedded_targets) == 1
     assert embedded_targets[0].paragraph_index == 1
 
+    # 前文说明引用段落编号 [0] 时，不能把 [0] 误当成最终结果而截断真正的 issues JSON
+    with_bracket_ref = (
+        "核对说明：段落 [0] 符合大纲要求，未见异常；高危问题见下方 JSON：\n"
+        '{"issues": [{"paragraph_index": 1, "severity": "high", '
+        '"reason": "遗漏核心目标", "fix_hint": "补写核心目标"}]}'
+    )
+    bracket_targets = parse_contract_l2_response(with_bracket_ref, max_paragraph_index=2)
+    assert len(bracket_targets) == 1
+    assert bracket_targets[0].paragraph_index == 1
+    assert bracket_targets[0].reason == "遗漏核心目标"
+
     assert parse_contract_l2_response("", max_paragraph_index=1) == []
     assert parse_contract_l2_response("   ", max_paragraph_index=1) == []
     assert parse_contract_l2_response(None, max_paragraph_index=1) == []  # type: ignore[arg-type]

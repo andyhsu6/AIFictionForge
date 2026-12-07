@@ -408,10 +408,43 @@ async def run_surgical_self_heal(
         )
         return _rollback("reverify_regression")
 
-    patched_paragraphs = sorted(
-        {para_idx for block in blocks for para_idx in range(block.start_para, block.end_para + 1)}
-    )
+    patched_para_set = {
+        para_idx for block in blocks for para_idx in range(block.start_para, block.end_para + 1)
+    }
+    patched_paragraphs = sorted(patched_para_set)
     updated_recheck = copy.deepcopy(recheck)
+
+    unpatched_l2: list[dict[str, Any]] = []
+    for item in raw_targets:
+        target = _normalize_target(item)
+        if (
+            target
+            and target.get("source") == "contract_l2"
+            and str(target.get("severity", "")).lower() == "high"
+            and target.get("paragraph_index") not in patched_para_set
+        ):
+            unpatched_l2.append(target)
+
+    has_l2_context = (
+        initial_copy.get("level") == "L1+L2"
+        or "contract_l2_hit_count" in initial_copy
+        or before_l2 > 0
+    )
+    if has_l2_context:
+        updated_recheck["level"] = "L1+L2"
+        updated_recheck["contract_l2_hit_count"] = len(unpatched_l2)
+        if unpatched_l2:
+            combined_targets = list(updated_recheck.get("patch_targets") or []) + unpatched_l2
+            combined_targets.sort(
+                key=lambda t: (
+                    SOURCE_PRIORITY.get(str(t.get("source", "")), len(SOURCE_PRIORITY)),
+                    int(t.get("paragraph_index", 0) or 0),
+                    str(t.get("matched_text", "")),
+                )
+            )
+            updated_recheck["patch_targets"] = combined_targets
+            updated_recheck["passed"] = False
+
     updated_recheck["self_heal"] = _make_self_heal_summary(
         attempted=True,
         patched_blocks=len(blocks),
@@ -419,7 +452,7 @@ async def run_surgical_self_heal(
         rolled_back=False,
         rollback_reason=None,
         before_high_hits=before_high_hits,
-        after_high_hits=after_l1_high,
+        after_high_hits=after_l1_high + len(unpatched_l2),
         l2_reverified=l2_reverified,
     )
     return patched_content, updated_recheck

@@ -535,3 +535,113 @@ async def test_run_surgical_self_heal_rollback_guards(case_name, ai_kwargs, rech
     assert heal["rollback_reason"]
     assert heal["before_high_hits"] == 1
     assert heal["after_high_hits"] == 1
+
+
+@pytest.mark.anyio
+async def test_run_surgical_self_heal_preserves_l1_l2_level_and_unpatched_l2_targets():
+    """高优 L1 占满 max_blocks 时，未修补的高危 contract_l2 目标不得丢失或误报 passed=True。"""
+    paragraphs = [f"第{i}段中性占位正文内容一二三四五六七八。" for i in range(7)]
+    content = "\n\n".join(paragraphs)
+    project = SimpleNamespace(id="proj-l2-keep", world_rules="")
+    chapter = SimpleNamespace(id="ch-l2-keep", chapter_number=2, title="第二章")
+
+    # 3 个不相邻高优 lexicon（0/2/4）占满 max_blocks=3，另有不相邻的第 6 段未覆盖 contract_l2
+    initial_report = {
+        "available": True,
+        "passed": False,
+        "level": "L1+L2",
+        "hard_hit_count": 3,
+        "script_hit_count": 0,
+        "cliche_alert_count": 0,
+        "repetition_hit_count": 0,
+        "contract_l2_hit_count": 1,
+        "patch_targets": [
+            {"paragraph_index": 0, "source": "lexicon", "severity": "high", "reason": "禁词0", "fix_hint": "替换"},
+            {"paragraph_index": 2, "source": "lexicon", "severity": "high", "reason": "禁词2", "fix_hint": "替换"},
+            {"paragraph_index": 4, "source": "lexicon", "severity": "high", "reason": "禁词4", "fix_hint": "替换"},
+            {
+                "paragraph_index": 6,
+                "source": "contract_l2",
+                "severity": "high",
+                "reason": "遗漏本章收束要点",
+                "fix_hint": "补齐收束要点",
+            },
+        ],
+    }
+    clean_l1_recheck = {
+        "available": True,
+        "passed": True,
+        "level": "L1",
+        "hard_hit_count": 0,
+        "script_hit_count": 0,
+        "cliche_alert_count": 0,
+        "repetition_hit_count": 0,
+        "patch_targets": [],
+    }
+    ai_service = _make_ai_service(
+        response_factory=lambda **kw: {"content": "改写后的中性占位正文内容一二三四五六七八。"}
+    )
+
+    with patch(
+        "app.services.chapter_surgical_patcher.run_chapter_verify_gate_l1",
+        new=AsyncMock(return_value=clean_l1_recheck),
+    ):
+        patched, updated = await run_surgical_self_heal(
+            MagicMock(),
+            ai_service=ai_service,
+            user_id="u1",
+            project=project,
+            chapter=chapter,
+            content=content,
+            gate_report=initial_report,
+            max_blocks=3,
+        )
+
+    assert patched != content
+    assert updated["level"] == "L1+L2"
+    assert updated["passed"] is False
+    assert updated["contract_l2_hit_count"] == 1
+    assert any(t["source"] == "contract_l2" and t["paragraph_index"] == 6 for t in updated["patch_targets"])
+    assert updated["self_heal"]["rolled_back"] is False
+    assert updated["self_heal"]["before_high_hits"] == 4
+    assert updated["self_heal"]["after_high_hits"] == 1
+    assert updated["self_heal"]["l2_reverified"] is None
+
+    # 若全部 L2 目标都被覆盖修补，也应保留 level="L1+L2" 与 contract_l2_hit_count=0
+    covered_l2_report = {
+        "available": True,
+        "passed": False,
+        "level": "L1+L2",
+        "hard_hit_count": 0,
+        "script_hit_count": 0,
+        "cliche_alert_count": 0,
+        "repetition_hit_count": 0,
+        "contract_l2_hit_count": 1,
+        "patch_targets": [
+            {
+                "paragraph_index": 5,
+                "source": "contract_l2",
+                "severity": "high",
+                "reason": "遗漏本章收束要点",
+                "fix_hint": "补齐收束要点",
+            }
+        ],
+    }
+    with patch(
+        "app.services.chapter_surgical_patcher.run_chapter_verify_gate_l1",
+        new=AsyncMock(return_value=clean_l1_recheck),
+    ):
+        _, updated_covered = await run_surgical_self_heal(
+            MagicMock(),
+            ai_service=ai_service,
+            user_id="u1",
+            project=project,
+            chapter=chapter,
+            content=content,
+            gate_report=covered_l2_report,
+        )
+
+    assert updated_covered["level"] == "L1+L2"
+    assert updated_covered["contract_l2_hit_count"] == 0
+    assert updated_covered["self_heal"]["l2_reverified"] is False
+    assert updated_covered["self_heal"]["after_high_hits"] == 0

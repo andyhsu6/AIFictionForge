@@ -124,16 +124,36 @@ def _try_parse_json(text: str) -> Any:
             continue
 
     decoder = json.JSONDecoder()
-    for idx, ch in enumerate(text):
+    fallback_dict_list: Optional[list[Any]] = None
+    fallback_empty_list: Optional[list[Any]] = None
+    idx = 0
+    text_len = len(text)
+    while idx < text_len:
+        ch = text[idx]
         if ch not in "{[":
+            idx += 1
             continue
         try:
-            parsed, _end = decoder.raw_decode(text, idx)
-            if isinstance(parsed, (dict, list)):
-                return parsed
+            parsed, end = decoder.raw_decode(text, idx)
         except Exception:
+            idx += 1
             continue
+        if isinstance(parsed, dict) and any(
+            isinstance(parsed.get(key), list) for key in ("issues", "patch_targets")
+        ):
+            return parsed
+        if isinstance(parsed, list):
+            if parsed and all(isinstance(item, dict) for item in parsed):
+                if fallback_dict_list is None:
+                    fallback_dict_list = parsed
+            elif not parsed and fallback_empty_list is None:
+                fallback_empty_list = parsed
+        idx = max(idx + 1, end)
 
+    if fallback_dict_list is not None:
+        return fallback_dict_list
+    if fallback_empty_list is not None:
+        return fallback_empty_list
     return None
 
 
