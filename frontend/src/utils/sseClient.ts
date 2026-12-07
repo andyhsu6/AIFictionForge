@@ -241,6 +241,9 @@ export class SSEPostClient {
   }
 
   private async handleMessage(message: SSEMessage, resolve: (value: any) => void, reject: (reason?: any) => void) {
+    if (!message || typeof message !== 'object') {
+      return;
+    }
     switch (message.type) {
       case 'progress':
         if (this.options.onProgress && message.progress !== undefined) {

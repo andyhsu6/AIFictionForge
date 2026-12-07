@@ -378,7 +378,10 @@ export function useChapterSync() {
 
       await consumeSSEStream<ChapterStreamPayload>(reader, {
         onFrame: async ({ event: eventName, data: message }) => {
-          if (eventName === 'gate_result' && message && typeof message === 'object' && message.type !== 'error') {
+          if (!message || typeof message !== 'object') {
+            return;
+          }
+          if (eventName === 'gate_result' && message.type !== 'error') {
             // 后端 SSEResponse.send_event(event="gate_result", data=gate_report)
             // 发出的 JSON 顶层即 GateReport，无 type、无 .data 包装
             gateReport = message as unknown as GateReport;
