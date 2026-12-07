@@ -155,6 +155,7 @@ class ChapterGenerateRequest(BaseModel):
         ge=2,
         le=4,
     )
+    enable_contract_l2: bool = Field(False, description="是否启用可选 L2 轻量剧情契约核对（默认关闭）")
 
 
 class BatchGenerateRequest(BaseModel):
@@ -188,6 +189,7 @@ class BatchGenerateRequest(BaseModel):
             "不传或传 null 时按网关默认（不注入该字段）。"
         ),
     )
+    enable_contract_l2: bool = Field(False, description="是否启用可选 L2 轻量剧情契约核对（默认关闭）")
 
 
 class BatchGenerateResponse(BaseModel):
