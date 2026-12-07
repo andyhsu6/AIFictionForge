@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { mapErrorPayload, mapSSEError, mapSSEProgressMessage } from '../services/errorMapper';
 import { maybeShowModelGateGuidance } from '../services/modelGateGuidance';
+import { consumeSSEStream } from './sseParser';
 
 export interface SSEMessage {
   type: 'progress' | 'chunk' | 'result' | 'error' | 'done';
@@ -203,45 +204,19 @@ export class SSEPostClient {
         }
 
         const reader = response.body?.getReader();
-        const decoder = new TextDecoder();
 
         if (!reader) {
           throw new Error('无法获取响应流');
         }
 
-        let buffer = '';
-        while (true) {
-          const { done, value } = await reader.read();
-
-          if (done) {
-            break;
-          }
-
-          buffer += decoder.decode(value, { stream: true });
-
-          const lines = buffer.split('\n\n');
-          buffer = lines.pop() || '';
-
-          for (const line of lines) {
-            if (line.trim() === '' || line.startsWith(':')) {
-              continue;
-            }
-
-            try {
-              // 解析数据
-              const dataMatch = line.match(/^data: (.+)$/m);
-              if (dataMatch) {
-                const data = JSON.parse(dataMatch[1]);
-
-                // 标准消息处理
-                const message: SSEMessage = data;
-                await this.handleMessage(message, resolve, reject);
-              }
-            } catch (error) {
-              console.error('解析SSE消息失败:', error, line);
-            }
-          }
-        }
+        await consumeSSEStream<SSEMessage>(reader, {
+          onFrame: async ({ data }) => {
+            await this.handleMessage(data, resolve, reject);
+          },
+          onParseError: (error, rawBlock) => {
+            console.error('解析SSE消息失败:', error, rawBlock);
+          },
+        });
 
       } catch (error: any) {
         if (error.name === 'AbortError') {
@@ -266,6 +241,9 @@ export class SSEPostClient {
   }
 
   private async handleMessage(message: SSEMessage, resolve: (value: any) => void, reject: (reason?: any) => void) {
+    if (!message || typeof message !== 'object') {
+      return;
+    }
     switch (message.type) {
       case 'progress':
         if (this.options.onProgress && message.progress !== undefined) {
