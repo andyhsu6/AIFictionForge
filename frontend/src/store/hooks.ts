@@ -9,6 +9,7 @@ import { useStore } from './index';
 import { projectApi, outlineApi, characterApi, chapterApi, volumeApi } from '../services/api';
 import { mapErrorPayload, mapSSEError } from '../services/errorMapper';
 import { maybeShowModelGateGuidance } from '../services/modelGateGuidance';
+import { consumeSSEStream } from '../utils/sseParser';
 import type { ContentLanguage } from '../utils/languageSync';
 import type {
   PaginationResponse,
@@ -233,6 +234,27 @@ export function useOutlineSync() {
 }
 
 /**
+ * 章节生成 SSE 帧的松散负载：事件名来自 `event:` 行，正文类型走 `type`。
+ * 线上 JSON 未做校验，字段一律可选。
+ */
+interface ChapterStreamPayload {
+  type?: string;
+  message?: string;
+  progress?: number;
+  content?: string;
+  task_id?: string;
+  error?: string;
+  error_code?: string;
+  error_params?: Record<string, unknown>;
+  error_raw?: string | null;
+  data?: {
+    task_id?: string;
+    analysis_task_id?: string;
+    style_check?: StyleCheckResult;
+  };
+}
+
+/**
  * 章节数据同步 Hook
  */
 export function useChapterSync() {
@@ -343,124 +365,74 @@ export function useChapterSync() {
       }
 
       const reader = response.body?.getReader();
-      const decoder = new TextDecoder();
 
       if (!reader) {
         throw new Error('无法获取响应流');
       }
 
-      let buffer = '';
       let fullContent = '';
       let analysisTaskId: string | undefined;
       let styleCheck: StyleCheckResult | undefined;
       let hasResult = false;
       let gateReport: GateReport | undefined;
 
-      const processSSEBlock = async (block: string) => {
-        if (!block || block.trim() === '') {
-          return;
-        }
-
-        let eventName = '';
-        const dataLines: string[] = [];
-
-        for (const rawLine of block.split(/\r?\n/)) {
-          if (rawLine.trim() === '' || rawLine.startsWith(':')) {
-            continue;
+      await consumeSSEStream<ChapterStreamPayload>(reader, {
+        onFrame: async ({ event: eventName, data: message }) => {
+          if (eventName === 'gate_result' && message && typeof message === 'object' && message.type !== 'error') {
+            // 后端 SSEResponse.send_event(event="gate_result", data=gate_report)
+            // 发出的 JSON 顶层即 GateReport，无 type、无 .data 包装
+            gateReport = message as unknown as GateReport;
+          } else if (message && typeof message === 'object' && message.type === 'gate_result') {
+            gateReport = (message.data ?? message) as unknown as GateReport;
           }
-          if (rawLine.startsWith('event:')) {
-            eventName = rawLine.slice('event:'.length).trim();
-          } else if (rawLine.startsWith('data:')) {
-            // 支持多行 data:，按行以 \n 拼接
-            dataLines.push(rawLine.slice('data:'.length).replace(/^ /, ''));
+
+          if (eventName === 'analysis_started' || message.type === 'analysis_started') {
+            analysisTaskId = message.task_id ?? message.data?.task_id;
+            if (onProgressUpdate) {
+              onProgressUpdate('章节分析已开始...', 100);
+            }
+          } else if (eventName === 'analysis_queued' || message.type === 'analysis_queued') {
+            analysisTaskId = message.task_id ?? message.data?.task_id;
           }
-        }
 
-        if (dataLines.length === 0) {
-          return;
-        }
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let message: any;
-        try {
-          message = JSON.parse(dataLines.join('\n'));
-        } catch (parseError) {
+          if (message.type === 'start') {
+            if (onProgressUpdate) {
+              onProgressUpdate(message.message || '开始生成...', 0);
+            }
+          } else if (message.type === 'progress') {
+            if (onProgressUpdate) {
+              onProgressUpdate(
+                message.message || '生成中...',
+                message.progress || 0
+              );
+            }
+          } else if ((message.type === 'content' || message.type === 'chunk') && message.content) {
+            fullContent += message.content;
+            if (onProgress) {
+              onProgress(fullContent);
+            }
+          } else if (message.type === 'error') {
+            maybeShowModelGateGuidance(message.error_code);
+            throw new Error(mapSSEError(message));
+          } else if (message.type === 'result') {
+            hasResult = true;
+            if (message.data?.analysis_task_id) {
+              analysisTaskId = message.data.analysis_task_id;
+            }
+            if (message.data?.style_check) {
+              styleCheck = message.data.style_check;
+            }
+            if (onProgressUpdate) {
+              onProgressUpdate('生成完成', 100);
+            }
+          } else if (message.type === 'done') {
+            await refreshChapters();
+          }
+        },
+        onParseError: (parseError) => {
           console.error('解析SSE消息失败:', parseError);
-          return;
-        }
-
-        if (eventName === 'gate_result' && message && typeof message === 'object' && message.type !== 'error') {
-          // 后端 SSEResponse.send_event(event="gate_result", data=gate_report)
-          // 发出的 JSON 顶层即 GateReport，无 type、无 .data 包装
-          gateReport = message as GateReport;
-        } else if (message && typeof message === 'object' && message.type === 'gate_result') {
-          gateReport = (message.data ?? message) as GateReport;
-        }
-
-        if (eventName === 'analysis_started' || message.type === 'analysis_started') {
-          analysisTaskId = message.task_id ?? message.data?.task_id;
-          if (onProgressUpdate) {
-            onProgressUpdate('章节分析已开始...', 100);
-          }
-        } else if (eventName === 'analysis_queued' || message.type === 'analysis_queued') {
-          analysisTaskId = message.task_id ?? message.data?.task_id;
-        }
-
-        if (message.type === 'start') {
-          if (onProgressUpdate) {
-            onProgressUpdate(message.message || '开始生成...', 0);
-          }
-        } else if (message.type === 'progress') {
-          if (onProgressUpdate) {
-            onProgressUpdate(
-              message.message || '生成中...',
-              message.progress || 0
-            );
-          }
-        } else if ((message.type === 'content' || message.type === 'chunk') && message.content) {
-          fullContent += message.content;
-          if (onProgress) {
-            onProgress(fullContent);
-          }
-        } else if (message.type === 'error') {
-          maybeShowModelGateGuidance(message.error_code);
-          throw new Error(mapSSEError(message));
-        } else if (message.type === 'result') {
-          hasResult = true;
-          if (message.data?.analysis_task_id) {
-            analysisTaskId = message.data.analysis_task_id;
-          }
-          if (message.data?.style_check) {
-            styleCheck = message.data.style_check;
-          }
-          if (onProgressUpdate) {
-            onProgressUpdate('生成完成', 100);
-          }
-        } else if (message.type === 'done') {
-          await refreshChapters();
-        }
-      };
-
-      while (true) {
-        const { done, value } = await reader.read();
-
-        if (done) {
-          if (buffer.trim()) {
-            await processSSEBlock(buffer);
-          }
-          break;
-        }
-
-        buffer += decoder.decode(value, { stream: true });
-
-        // 处理缓冲区中的完整消息块（兼容代理层 CRLF 换行）
-        const blocks = buffer.split(/\r?\n\r?\n/);
-        buffer = blocks.pop() || '';
-
-        for (const block of blocks) {
-          await processSSEBlock(block);
-        }
-      }
+        },
+      });
 
       if (!hasResult && !fullContent.trim()) {
         throw new Error(mapErrorPayload({ status: null }));

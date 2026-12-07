@@ -33,6 +33,24 @@ function createRawSSEStream(raw: string): ReadableStream<Uint8Array> {
   });
 }
 
+/** 按给定字节偏移把原始 SSE 文本拆成多次 enqueue，覆盖半帧切分。 */
+function createSegmentedSSEStream(raw: string, cuts: number[]): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  const bounds = Array.from(new Set(cuts))
+    .filter((cut) => cut > 0 && cut < raw.length)
+    .sort((a, b) => a - b);
+  return new ReadableStream({
+    start(controller) {
+      let start = 0;
+      for (const cut of [...bounds, raw.length]) {
+        controller.enqueue(encoder.encode(raw.slice(start, cut)));
+        start = cut;
+      }
+      controller.close();
+    },
+  });
+}
+
 const sampleGateReport = {
   available: true,
   passed: false,
@@ -294,5 +312,59 @@ describe('useChapterSync.generateChapterContentStream', () => {
     expect(streamCall).toBeDefined();
     const body = JSON.parse((streamCall?.[1] as RequestInit).body as string);
     expect(body.enable_contract_l2).toBe(false);
+  });
+
+  it('assembles frames split across multiple reader.read() chunks (named gate_result, CRLF)', async () => {
+    const raw =
+      'event: analysis_started\r\ndata: ' +
+      JSON.stringify({ task_id: 'task-split' }) +
+      '\r\n\r\n' +
+      'event: gate_result\r\ndata: ' +
+      JSON.stringify(sampleGateReport) +
+      '\r\n\r\n' +
+      'data: ' +
+      JSON.stringify({ type: 'chunk', content: '半帧占位正文' }) +
+      '\r\n\r\n' +
+      'data: ' + JSON.stringify({ type: 'done' }) + '\r\n\r\n';
+
+    const cuts = [
+      1,
+      raw.indexOf('event: gate_result') + 7, // 切在命名事件行内部
+      raw.indexOf('"contract_l2_hit_count"') + 5, // 切在 JSON 键内部
+      raw.indexOf('半帧占位正文') + 2, // 切在正文 JSON 值内部
+      raw.indexOf('\r\n\r\n') + 1, // 切在 CRLF 的 \r 与 \n 之间
+      Math.floor(raw.length * 0.75),
+    ];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/generate-stream')) {
+        return new Response(createSegmentedSSEStream(raw, cuts), {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return new Response(JSON.stringify({ total: 0, items: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const { result } = renderHook(() => useChapterSync(), { wrapper });
+    let streamedContent = '';
+    const res = await result.current.generateChapterContentStream(
+      'ch-1',
+      (content) => {
+        streamedContent = content;
+      },
+      1,
+      4000,
+    );
+
+    expect(streamedContent).toBe('半帧占位正文');
+    expect(res.content).toBe('半帧占位正文');
+    expect(res.analysis_task_id).toBe('task-split');
+    expect(res.gate_report?.passed).toBe(false);
+    expect(res.gate_report?.contract_l2_hit_count).toBe(1);
   });
 });

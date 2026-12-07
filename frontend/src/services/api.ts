@@ -2,6 +2,7 @@ import axios from 'axios';
 import { antdMessage } from '../utils/antdApp';
 import i18n from '../i18n';
 import { ssePost } from '../utils/sseClient';
+import { consumeSSEStream } from '../utils/sseParser';
 import { mapErrorPayload, mapSSEError, getErrorDiagnostic, isUnauthenticatedError } from './errorMapper';
 import { maybeShowModelGateGuidance } from './modelGateGuidance';
 import type { SSEClientOptions } from '../utils/sseClient';
@@ -1437,6 +1438,25 @@ export interface ProjectAgentStreamCallbacks {
   onError?: (error: string) => void;
 }
 
+/**
+ * `/agent/chat-stream` 的原始帧负载：`type` 决定分支，`data` 是未经运行时校验的
+ * 线上 JSON，由各回调自己的参数类型声明形状。
+ */
+interface ProjectAgentStreamEvent {
+  type?: string;
+  content?: string;
+  error?: string;
+  error_code?: string;
+  error_params?: Record<string, unknown>;
+  error_raw?: string | null;
+  data?: unknown;
+}
+
+/** 帧内 `data` 未被校验，按回调声明的形状转交（等价于原先的 any 直传）。 */
+function asStreamData<T>(value: unknown): T {
+  return value as T;
+}
+
 export const projectAgentApi = {
   listConversations: (projectId: string) =>
     api.get<unknown, AgentConversation[]>(`/projects/${projectId}/agent/conversations`),
@@ -1528,36 +1548,30 @@ export const projectAgentApi = {
     if (!response.body) throw new Error(i18n.t('stream.readFailed'));
 
     const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const blocks = buffer.split('\n\n');
-      buffer = blocks.pop() || '';
-      for (const block of blocks) {
-        const match = block.match(/^data:\s*(.+)$/m);
-        if (!match) continue;
-        const event = JSON.parse(match[1]);
-        if (event.type === 'conversation') callbacks.onConversation?.(event.data);
+    await consumeSSEStream<ProjectAgentStreamEvent>(reader, {
+      onFrame: ({ data: event }) => {
+        if (!event || typeof event !== 'object') return;
+        if (event.type === 'conversation') callbacks.onConversation?.(asStreamData(event.data));
         else if (event.type === 'chunk') callbacks.onChunk?.(event.content || '');
-        else if (event.type === 'tool_proposed') callbacks.onToolProposed?.(event.data);
-        else if (event.type === 'tool_executed') callbacks.onToolExecuted?.(event.data);
-        else if (event.type === 'step_start') callbacks.onStepStart?.(event.data);
-        else if (event.type === 'step_update') callbacks.onStepUpdate?.(event.data);
-        else if (event.type === 'final_start') callbacks.onFinalStart?.(event.data);
+        else if (event.type === 'tool_proposed') callbacks.onToolProposed?.(asStreamData(event.data));
+        else if (event.type === 'tool_executed') callbacks.onToolExecuted?.(asStreamData(event.data));
+        else if (event.type === 'step_start') callbacks.onStepStart?.(asStreamData(event.data));
+        else if (event.type === 'step_update') callbacks.onStepUpdate?.(asStreamData(event.data));
+        else if (event.type === 'final_start') callbacks.onFinalStart?.(asStreamData(event.data));
         else if (event.type === 'final_chunk') callbacks.onFinalChunk?.(event.content || '');
-        else if (event.type === 'final_done') callbacks.onFinalDone?.(event.data);
+        else if (event.type === 'final_done') callbacks.onFinalDone?.(asStreamData(event.data));
         else if (event.type === 'cancelled') callbacks.onCancelled?.(event.content || '');
-        else if (event.type === 'result') callbacks.onResult?.(event.data);
+        else if (event.type === 'result') callbacks.onResult?.(asStreamData(event.data));
         else if (event.type === 'error') {
           const mapped = mapSSEError(event);
           callbacks.onError?.(mapped);
           throw new Error(mapped);
         }
-      }
-    }
+      },
+      onParseError: (parseError, rawBlock) => {
+        console.error('解析SSE消息失败:', parseError, rawBlock);
+      },
+    });
   },
 };
 
