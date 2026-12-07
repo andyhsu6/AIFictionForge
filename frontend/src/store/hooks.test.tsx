@@ -22,6 +22,51 @@ const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <App>{children}</App>
 );
 
+/** 用原始 SSE 文本构造流，便于覆盖命名事件与 CRLF 换行。 */
+function createRawSSEStream(raw: string): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(raw));
+      controller.close();
+    },
+  });
+}
+
+const sampleGateReport = {
+  available: true,
+  passed: false,
+  level: 'high',
+  hard_hit_count: 2,
+  script_hit_count: 1,
+  cliche_alert_count: 0,
+  repetition_hit_count: 3,
+  contract_l2_hit_count: 1,
+  patch_targets: [
+    {
+      paragraph_index: 3,
+      source: 'contract_l2',
+      severity: 'high',
+      reason: '占位原因文本',
+      fix_hint: '占位修复建议文本',
+      matched_text: '占位匹配文本',
+      source_chapters: [1, 2],
+    },
+  ],
+  elapsed_ms: 1234,
+  error: null,
+  self_heal: {
+    attempted: true,
+    patched_blocks: 1,
+    patched_paragraphs: [3],
+    rolled_back: false,
+    rollback_reason: null,
+    before_high_hits: 2,
+    after_high_hits: 0,
+    l2_reverified: true,
+  },
+};
+
 describe('useChapterSync.generateChapterContentStream', () => {
   const originalFetch = globalThis.fetch;
 
@@ -104,5 +149,150 @@ describe('useChapterSync.generateChapterContentStream', () => {
 
     expect(res.content).toBe('第一章正文');
     expect(res.analysis_task_id).toBe('task-1');
+  });
+
+  it('parses named gate_result event with CRLF framing into gate_report', async () => {
+    const raw =
+      'event: gate_result\r\ndata: ' + JSON.stringify(sampleGateReport) + '\r\n\r\n' +
+      'data: {"type":"result","data":{}}\r\n\r\n';
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/generate-stream')) {
+        return new Response(createRawSSEStream(raw), {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return new Response(JSON.stringify({ total: 0, items: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const { result } = renderHook(() => useChapterSync(), { wrapper });
+    const res = await result.current.generateChapterContentStream('ch-1', undefined, 1, 4000);
+
+    expect(res.gate_report).toBeDefined();
+    expect(res.gate_report?.passed).toBe(false);
+    expect(res.gate_report?.contract_l2_hit_count).toBe(1);
+    expect(res.gate_report?.patch_targets).toHaveLength(1);
+    expect(res.gate_report?.patch_targets[0].paragraph_index).toBe(3);
+    expect(res.gate_report?.self_heal?.after_high_hits).toBe(0);
+  });
+
+  it('unwraps legacy message.type === gate_result with .data payload', async () => {
+    const raw =
+      'data: ' +
+      JSON.stringify({ type: 'gate_result', data: sampleGateReport }) +
+      '\n\n' +
+      'data: ' +
+      JSON.stringify({ type: 'chunk', content: '正文' }) +
+      '\n\n' +
+      'data: ' + JSON.stringify({ type: 'done' }) + '\n\n';
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/generate-stream')) {
+        return new Response(createRawSSEStream(raw), {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return new Response(JSON.stringify({ total: 0, items: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const { result } = renderHook(() => useChapterSync(), { wrapper });
+    const res = await result.current.generateChapterContentStream('ch-1', undefined, 1, 4000);
+
+    expect(res.gate_report?.level).toBe('high');
+    expect(res.gate_report?.repetition_hit_count).toBe(3);
+  });
+
+  it('captures analysis_task_id from named analysis_started event', async () => {
+    const raw =
+      'event: analysis_started\ndata: ' +
+      JSON.stringify({ task_id: 't-1', message: '章节分析已开始' }) +
+      '\n\n' +
+      'data: ' + JSON.stringify({ type: 'chunk', content: '正文' }) + '\n\n' +
+      'data: ' + JSON.stringify({ type: 'done' }) + '\n\n';
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/generate-stream')) {
+        return new Response(createRawSSEStream(raw), {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return new Response(JSON.stringify({ total: 0, items: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const { result } = renderHook(() => useChapterSync(), { wrapper });
+    const res = await result.current.generateChapterContentStream('ch-1', undefined, 1, 4000);
+
+    expect(res.analysis_task_id).toBe('t-1');
+  });
+
+  it('sends enable_contract_l2 in POST body when flag provided', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/generate-stream')) {
+        return new Response(
+          createSSEStream([{ type: 'chunk', content: '正文' }, { type: 'done' }]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+        );
+      }
+      return new Response(JSON.stringify({ total: 0, items: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    globalThis.fetch = fetchMock;
+
+    const { result } = renderHook(() => useChapterSync(), { wrapper });
+    await result.current.generateChapterContentStream(
+      'ch-1', undefined, 1, 4000, undefined, undefined, undefined, undefined, undefined, true
+    );
+
+    const streamCall = fetchMock.mock.calls.find(([input]) =>
+      String(input).includes('/generate-stream')
+    );
+    expect(streamCall).toBeDefined();
+    const body = JSON.parse((streamCall?.[1] as RequestInit).body as string);
+    expect(body.enable_contract_l2).toBe(true);
+  });
+
+  it('sends enable_contract_l2 false when flag omitted', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/generate-stream')) {
+        return new Response(
+          createSSEStream([{ type: 'chunk', content: '正文' }, { type: 'done' }]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+        );
+      }
+      return new Response(JSON.stringify({ total: 0, items: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    globalThis.fetch = fetchMock;
+
+    const { result } = renderHook(() => useChapterSync(), { wrapper });
+    await result.current.generateChapterContentStream('ch-1', undefined, 1, 4000);
+
+    const streamCall = fetchMock.mock.calls.find(([input]) =>
+      String(input).includes('/generate-stream')
+    );
+    expect(streamCall).toBeDefined();
+    const body = JSON.parse((streamCall?.[1] as RequestInit).body as string);
+    expect(body.enable_contract_l2).toBe(false);
   });
 });

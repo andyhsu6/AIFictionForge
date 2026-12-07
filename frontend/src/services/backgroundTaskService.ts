@@ -396,6 +396,7 @@ export async function generateChapterBackground(
     model?: string | null;
     narrative_perspective?: string | null;
     enable_mcp?: boolean;
+    enable_contract_l2?: boolean;
   },
   onProgress: TaskProgressCallback,
   onComplete: TaskCompleteCallback,

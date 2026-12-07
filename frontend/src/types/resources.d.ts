@@ -950,6 +950,38 @@ export default interface Resources {
     },
     "unit": {
       "words": "字"
+    },
+    "verifyGate": {
+      "applied": "已修复",
+      "bgWarningNotice": "后台生成已完成，门禁检测到 {{n}} 处待关注问题",
+      "cannotLocate": "正文段落已变化或无法定位该处，请手动划词重写",
+      "counts": "禁词 {{hard}} · 简繁 {{script}} · 复读 {{repetition}} · 套话 {{cliche}}",
+      "countsWithL2": "禁词 {{hard}} · 简繁 {{script}} · 复读 {{repetition}} · 套话 {{cliche}} · 契约 {{l2}}",
+      "dismiss": "收起",
+      "l2NotReverified": "自愈后已复验 L1，L2 剧情契约未重复复验",
+      "l2SwitchHint": "开启后将调用轻量模型对照大纲与硬红线核对剧情偏离（增加少量耗时）",
+      "l2SwitchLabel": "启用 L2 剧情契约核对",
+      "l2SwitchTooltip": "默认关闭。开启后在 L1 确定性门禁之外，额外核对大纲关键点遗漏、时间倒流或设定越界",
+      "levelTag": "门禁 {{level}}",
+      "paragraphLabel": "第 {{index}} 段",
+      "passed": "门禁检测通过，未发现高危问题",
+      "quickFix": "一键局部修复",
+      "selfHealPatched": "落库前已自动局部修补 {{blocks}} 处（高危问题 {{before}} → {{after}}）",
+      "selfHealRolledBack": "自动局部自愈复验未通过，已安全回退初稿（{{reason}}）",
+      "severity": {
+        "high": "高危",
+        "medium": "提醒"
+      },
+      "source": {
+        "cliche_quota": "套话密度",
+        "contract_l2": "剧情契约",
+        "lexicon": "词库规则",
+        "repetition": "跨章复读",
+        "script": "简繁规范"
+      },
+      "title": "章节质量门禁报告",
+      "unsavedHint": "正文有未保存修改，请先保存后再使用一键局部修复",
+      "warning": "检测到 {{n}} 处待关注问题"
     }
   },
   "characterCard": {
