@@ -45,6 +45,7 @@ from app.services.style_profile import (
 )
 
 __all__ = [
+    "SOURCE_PRIORITY",
     "GateThresholds",
     "GateReport",
     "PatchTarget",
@@ -55,14 +56,17 @@ __all__ = [
 logger = get_logger(__name__)
 
 _LEVEL = "L1"
+_EM_DASH_MARKER = "——"
 
 # 命中来源优先级：词库硬禁词最先修，套话提示最后修。
-_SOURCE_PRIORITY: dict[str, int] = {
+SOURCE_PRIORITY: dict[str, int] = {
     "lexicon": 0,
     "script": 1,
     "repetition": 2,
-    "cliche_quota": 3,
+    "contract_l2": 3,
+    "cliche_quota": 4,
 }
+_SOURCE_PRIORITY = SOURCE_PRIORITY
 
 _WHITESPACE_RE = re.compile(r"\s+")
 # 画像渲染行里的「作者高频语感词」是顿号/逗号/斜杠等分隔的自由文本。
@@ -88,6 +92,8 @@ class GateThresholds:
     cliche_min_per_10k: float = 8.0
     structural_marker_min_count: int = 3
     structural_marker_min_per_10k: float = 6.0
+    em_dash_min_count: int = 8
+    em_dash_min_per_10k: float = 20.0
     recent_chapter_window: int = 10
 
 
@@ -382,17 +388,15 @@ def evaluate_chapter_l1(
                 totals[phrase] = totals.get(phrase, 0) + count
 
         for phrase, total in totals.items():
-            is_structural = phrase in structural_set
-            min_count = (
-                cfg.structural_marker_min_count
-                if is_structural
-                else cfg.cliche_min_count
-            )
-            min_per_10k = (
-                cfg.structural_marker_min_per_10k
-                if is_structural
-                else cfg.cliche_min_per_10k
-            )
+            if phrase == _EM_DASH_MARKER:
+                min_count = cfg.em_dash_min_count
+                min_per_10k = cfg.em_dash_min_per_10k
+            elif phrase in structural_set:
+                min_count = cfg.structural_marker_min_count
+                min_per_10k = cfg.structural_marker_min_per_10k
+            else:
+                min_count = cfg.cliche_min_count
+                min_per_10k = cfg.cliche_min_per_10k
             if total < min_count:
                 continue
             per_10k = total / effective_chars * 10000.0

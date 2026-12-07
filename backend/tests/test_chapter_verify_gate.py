@@ -242,7 +242,22 @@ def test_gate_thresholds_defaults():
     assert cfg.cliche_min_per_10k == 8.0
     assert cfg.structural_marker_min_count == 3
     assert cfg.structural_marker_min_per_10k == 6.0
+    assert cfg.em_dash_min_count == 8
+    assert cfg.em_dash_min_per_10k == 20.0
     assert cfg.recent_chapter_window == 10
+
+
+def test_source_priority_exported_with_contract_l2_before_cliche():
+    assert "SOURCE_PRIORITY" in gate.__all__
+    assert gate.SOURCE_PRIORITY["contract_l2"] < gate.SOURCE_PRIORITY["cliche_quota"]
+    assert gate.SOURCE_PRIORITY == {
+        "lexicon": 0,
+        "script": 1,
+        "repetition": 2,
+        "contract_l2": 3,
+        "cliche_quota": 4,
+    }
+    assert gate._SOURCE_PRIORITY == gate.SOURCE_PRIORITY
 
 
 def test_patch_target_to_dict_copies_source_chapters():
@@ -313,6 +328,54 @@ def test_structural_marker_thresholds_are_independent():
 
     below = evaluate_chapter_l1("他瞳孔一缩。她瞳孔一缩。")
     assert below.cliche_alert_count == 0
+
+
+def test_em_dash_five_times_in_3500_chars_passes_while_eight_triggers_alert():
+    # 约 3,500 字中性正文出现 5 次「——」不应触发 cliche_quota
+    base_paragraph = _PIECE * 58  # 696 字
+    five_dash_content = "\n\n".join(
+        f"{base_paragraph}他说到一半——又停住了。" for _ in range(5)
+    )
+    effective_five = len("".join(five_dash_content.split()))
+    assert 3400 <= effective_five <= 3700
+    assert five_dash_content.count("——") == 5
+
+    five_report = evaluate_chapter_l1(five_dash_content)
+    assert five_report.cliche_alert_count == 0
+    assert five_report.passed is True
+
+    # 约 3,500 字中性正文出现 8 次「——」（密度 >= 20/万字）应触发 medium 级别 cliche_quota
+    base_eight = _PIECE * 36  # 432 字
+    eight_dash_content = "\n\n".join(
+        f"{base_eight}他说到一半——又停住了。" for _ in range(8)
+    )
+    effective_eight = len("".join(eight_dash_content.split()))
+    assert 3400 <= effective_eight <= 3700
+    assert eight_dash_content.count("——") == 8
+    assert 8 / effective_eight * 10000.0 >= 20.0
+
+    eight_report = evaluate_chapter_l1(eight_dash_content)
+    assert eight_report.cliche_alert_count == 1
+    assert eight_report.passed is False
+    assert len(eight_report.patch_targets) == 1
+    assert eight_report.patch_targets[0].source == "cliche_quota"
+    assert eight_report.patch_targets[0].severity == "medium"
+    assert eight_report.patch_targets[0].matched_text == "——"
+
+
+def test_em_dash_calibration_preserves_text_structural_marker_thresholds():
+    # 其余文字类 STRUCTURAL_AI_MARKERS（如「顿了顿」）3 次且密度 >= 6/万字仍正常报警
+    filler = _PIECE * 90  # 1,080 字，3 段共约 3,270 字，3/3270*10000 ≈ 9.2 >= 6.0
+    content = "\n\n".join(f"{filler}他顿了顿，继续往前。" for _ in range(3))
+    effective = len("".join(content.split()))
+    assert 3 / effective * 10000.0 >= 6.0
+
+    report = evaluate_chapter_l1(content)
+    assert report.cliche_alert_count == 1
+    assert report.passed is False
+    assert report.patch_targets[0].source == "cliche_quota"
+    assert report.patch_targets[0].severity == "medium"
+    assert report.patch_targets[0].matched_text == "顿了顿"
 
 
 def test_overlapping_phrase_is_counted_once_in_structural_group():
