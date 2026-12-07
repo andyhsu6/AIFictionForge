@@ -50,13 +50,14 @@
 - 🤖 **Multiple AI providers**: OpenAI, Gemini, Claude, and any OpenAI-compatible endpoint (protocol compatibility only; the model you configure still needs a >=900,000 token window).
 - 🧙 **Project creation wizard**: AI generates the outline, characters, and world settings from a short brief, plus custom bookshelf cover uploads.
 - 🗂️ **Volume management**: organize long-form outlines and chapters by volume, inject volume-level arcs, time spans, and boundary constraints into AI context, and prioritize current-volume memories in RAG retrieval.
-- 📖 **Chapter workflow**: create, edit, regenerate (whole chapter or partial), and polish chapters with configurable target length, draft checkpoints, reasoning-budget control, and ending-style continuation.
+- 📖 **Chapter workflow**: create, edit, regenerate (whole chapter or partial), and polish chapters with configurable target length, draft checkpoints, reasoning-budget control, ending-style continuation, world-rule `<hard_limits>` guardrails (across both full-chapter and partial rewrite/continue paths), and structured scene-slot outline compatibility.
 - 📚 **Book deconstruction**: import an existing text and analyze it chapter by chapter, with on-demand career/rank extraction.
 - 🧵 **Foreshadowing tracking**: track plot threads, get reminders about unrecovered ones, and view a foreshadowing timeline.
-- 👥 **Characters and organizations**: character and organization management, a relationship graph, and customizable careers/ranks (cultivation realms, magic levels, and so on).
-- 🌐 **Worldbuilding**: build out story backgrounds and settings.
+- 👥 **Characters and organizations**: character and organization management with survival-status tracking & two-tier calibration, first-class character preferences, a relationship graph, and customizable careers/ranks (cultivation realms, magic levels, and so on).
+- 🌐 **Worldbuilding**: build out story backgrounds, world rules, and hard-limit guardrails.
+- 🛡️ **Lexicon & ban-rule management**: zero-token chapter & whole-book scanning (`chinese-fiction-lexicons` engine) with customizable lexicons, ban rules, project-level exemptions, and script-purity checks (strictly kept out of generation prompts).
 - 💡 **Inspiration mode**: generate creative ideas and directions.
-- ✍️ **Custom writing styles**: define and reuse your own AI writing styles with literary style anchors and de-slop refinement.
+- ✍️ **Custom writing styles**: define and reuse your own AI writing styles with single-copy high-recency literary style anchors, core-rule recency reminders, and de-slop refinement.
 - 🧩 **Prompt template editing**: visually edit prompt templates in the UI.
 - 🧠 **Story memory and consistency**: long-term story memories per project, plus a data-consistency check and repair.
 - 🛠️ **Skills and MCP plugins**: bundled writing skills (scan, analyze, write, deslop) and MCP plugin management.

@@ -16,7 +16,8 @@
 1. 跑目标后端单测（`ONNX_EMBEDDING_OFFLINE=1`）与前端测试；若改了前端，必须执行 `cd frontend && npm run build` 同步 `backend/static/`。
 2. 至少跑通一条真实端到端路径（API 或 UI）；UI 改动必须先 `/Users/andyhsu/codehouse/AIFictionForge/aistoryforge.sh verify` 再用本机 Brave 实际操作控件并截图留证（存 `.omo/evidence/`）。
 3. 原文数据脱敏自查：确认 commit、Issue、PR、文档中不含任何书名、角色名、世界观专名或正文摘录。
-4. 推送远程（`andy`）开 PR，正文写 `closes #N` 与实测证据，核对 Linked issues 生效。
+4. **文档同步门禁（条件触发）**：凡新增或变更用户可见的核心功能模块、独立页面、主工作流或配置/架构契约的 PR，必须同步更新 `README.md` 与 `README.zh-CN.md`（保持中英双语结构等价，仅维护高层能力概览不写流水账），并跑通 `tests/test_docs_model_requirements.py`；纯内部重构与小 Bug 修复豁免。
+5. 推送远程（`andy`）开 PR，正文写 `closes #N` 与实测证据，核对 Linked issues 生效。
 
 ---
 
