@@ -15,6 +15,7 @@ interface PartialRegenerateModalProps {
   endPosition: number;
   styleId?: number;
   mode?: RegenerateMode;
+  initialInstructions?: string;
   onClose: () => void;
   onApply: (newText: string, startPosition: number, endPosition: number, mode: RegenerateMode) => void;
 }
@@ -57,6 +58,7 @@ export const PartialRegenerateModal: React.FC<PartialRegenerateModalProps> = ({
   endPosition,
   styleId,
   mode: initialMode = 'rewrite',
+  initialInstructions = '',
   onClose,
   onApply,
 }) => {
@@ -64,7 +66,7 @@ export const PartialRegenerateModal: React.FC<PartialRegenerateModalProps> = ({
   const { t } = useTranslation('partialRegenerateModal');
   const { token } = theme.useToken();
   const [mode, setMode] = useState<RegenerateMode>(initialMode);
-  const [userInstructions, setUserInstructions] = useState('');
+  const [userInstructions, setUserInstructions] = useState(initialInstructions);
   const [lengthMode, setLengthMode] = useState<LengthMode>('similar');
   const [customWordCount, setCustomWordCount] = useState<number>(selectedText.length);
   const [continueTarget, setContinueTarget] = useState<number>(1000);
@@ -92,7 +94,7 @@ export const PartialRegenerateModal: React.FC<PartialRegenerateModalProps> = ({
   useEffect(() => {
     if (visible) {
       setMode(initialMode);
-      setUserInstructions('');
+      setUserInstructions(initialInstructions ?? '');
       setLengthMode('similar');
       setCustomWordCount(selectedText.length);
       setContinueTarget(1000);
@@ -111,7 +113,7 @@ export const PartialRegenerateModal: React.FC<PartialRegenerateModalProps> = ({
       setResumePending(false);
       stopRequestedRef.current = false;
     }
-  }, [visible, initialMode, selectedText.length]);
+  }, [visible, initialMode, selectedText.length, initialInstructions]);
 
   // 自动滚动到底部
   useEffect(() => {

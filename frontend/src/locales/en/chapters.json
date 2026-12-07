@@ -325,5 +325,37 @@
   },
   "unit": {
     "words": "words"
+  },
+  "verifyGate": {
+    "applied": "Applied",
+    "bgWarningNotice": "Background generation completed with {{n}} gate issue(s) to review",
+    "cannotLocate": "Paragraph shifted or could not be located; please select and rewrite manually",
+    "counts": "Lexicon {{hard}} · Script {{script}} · Repetition {{repetition}} · Cliche {{cliche}}",
+    "countsWithL2": "Lexicon {{hard}} · Script {{script}} · Repetition {{repetition}} · Cliche {{cliche}} · Contract {{l2}}",
+    "dismiss": "Dismiss",
+    "l2NotReverified": "L1 was reverified after self-heal; L2 plot contract was not re-run",
+    "l2SwitchHint": "Runs a lightweight model check against outline and hard limits (adds slight latency)",
+    "l2SwitchLabel": "Enable L2 contract check",
+    "l2SwitchTooltip": "Off by default. In addition to deterministic L1 checks, checks for missing outline beats, timeline regression, or hard-limit violations",
+    "levelTag": "Gate {{level}}",
+    "paragraphLabel": "Paragraph {{index}}",
+    "passed": "Verification gate passed with no high-severity issues",
+    "quickFix": "Quick Fix",
+    "selfHealPatched": "Auto-patched {{blocks}} block(s) before save (high-severity issues {{before}} -> {{after}})",
+    "selfHealRolledBack": "Auto self-heal did not pass reverification and safely rolled back to the draft ({{reason}})",
+    "severity": {
+      "high": "High",
+      "medium": "Medium"
+    },
+    "source": {
+      "cliche_quota": "Cliche Quota",
+      "contract_l2": "Plot Contract",
+      "lexicon": "Lexicon",
+      "repetition": "Repetition",
+      "script": "Script Purity"
+    },
+    "title": "Chapter Verification Gate",
+    "unsavedHint": "Unsaved edits detected. Save the chapter before using Quick Fix.",
+    "warning": "Detected {{n}} issue(s) to review"
   }
 }
