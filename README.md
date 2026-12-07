@@ -47,26 +47,30 @@
 
 ## ✨ Features
 
-- 🤖 **Multiple AI providers**: OpenAI, Gemini, Claude, and any OpenAI-compatible endpoint (protocol compatibility only; the model you configure still needs a >=900,000 token window).
-- 🧙 **Project creation wizard**: AI generates the outline, characters, and world settings from a short brief, plus custom bookshelf cover uploads.
-- 🗂️ **Volume management**: organize long-form outlines and chapters by volume, inject volume-level arcs, time spans, and boundary constraints into AI context, and prioritize current-volume memories in RAG retrieval.
-- 📖 **Chapter workflow**: create, edit, regenerate (whole chapter or partial), and polish chapters with configurable target length, draft checkpoints, reasoning-budget control, ending-style continuation, world-rule `<hard_limits>` guardrails (across both full-chapter and partial rewrite/continue paths), and structured scene-slot outline compatibility.
-- 📚 **Book deconstruction**: import an existing text and analyze it chapter by chapter, with on-demand career/rank extraction.
-- 🧵 **Foreshadowing tracking**: track plot threads, get reminders about unrecovered ones, and view a foreshadowing timeline.
-- 👥 **Characters and organizations**: character and organization management with survival-status tracking & two-tier calibration, first-class character preferences, a relationship graph, and customizable careers/ranks (cultivation realms, magic levels, and so on).
-- 🌐 **Worldbuilding**: build out story backgrounds, world rules, and hard-limit guardrails.
-- 🛡️ **Lexicon & ban-rule management**: zero-token chapter & whole-book scanning (`chinese-fiction-lexicons` engine) with customizable lexicons, ban rules, project-level exemptions, and script-purity checks (strictly kept out of generation prompts).
-- 💡 **Inspiration mode**: generate creative ideas and directions.
-- ✍️ **Custom writing styles**: define and reuse your own AI writing styles with single-copy high-recency literary style anchors, core-rule recency reminders, and de-slop refinement.
-- 🧩 **Prompt template editing**: visually edit prompt templates in the UI.
-- 🧠 **Story memory and consistency**: long-term story memories per project, plus a data-consistency check and repair.
-- 🛠️ **Skills and MCP plugins**: bundled writing skills (scan, analyze, write, deslop) and MCP plugin management.
-- 🧭 **Plan runner**: approve a multi-step plan, then the server runs it. See [plan runner semantics](docs/plan-runner-semantics.md).
-- 🔍 **Memory search**: semantic search across a project's story memories.
-- 🌍 **Internationalization**: zh/en UI, with `content_language` controlling the language of AI output.
-- 🔐 **Login**: local account or LinuxDO OAuth (with automatic account creation).
-- 📦 **Import / export**: project data (including volumes) plus character and organization cards, for cross-project sharing.
-- 💾 **Deployment & versioning**: a single-port build served by the backend on 8008 with SQLite as the only database; `frontend/package.json` acts as the single version source (see [releasing guide](docs/releasing.md)).
+### Planning & Multi-Volume Architecture
+- 🧙 **Project creation wizard & bookshelf**: generate initial outlines, characters, and worldbuilding from a short brief, brainstorm in **Inspiration** mode, and organize works on the bookshelf with custom cover uploads.
+- 🗂️ **Outlines & multi-volume management**: support both **1-to-1** and **1-to-many** outline modes plus structured scene-slot outlines; organize outlines and chapters by volume (with volume-grouped views), inject volume-level arcs, time spans, and boundary constraints into AI context, prioritize current-volume memories in RAG retrieval, and import/export outlines.
+- 🌐 **Worldbuilding & hard limits**: build story backgrounds, evidence-grounded atomic world facts, and world-rule `<hard_limits>` guardrails injected across full-chapter, continuation, and partial-rewrite paths.
+
+### Chapter Generation, Style & Batch Workflow
+- 📖 **Chapter workflow, batch engine & reader**: write via streaming, background tasks, or resilient batch generation (write-lock isolation, heartbeat watchdog, independent analysis retry, and prerequisite-gate hints); support whole-chapter/partial regeneration and polishing, capability-driven output budgets, draft checkpoints, reasoning-budget control, ending-style continuation, established-name lists with per-chapter new-name budgets, and a built-in chapter reader.
+- ✍️ **Writing Style Profile v2 & de-slop**: measure whole-corpus quantitative metrics, identify author signature words and rare AI artifacts, apply single-copy high-recency literary style anchors and style spec tails, and run post-generation style-consistency checks.
+- 🧩 **Custom styles & prompt workshop**: manage reusable writing styles and visually customize system prompt templates in the UI.
+
+### Zero-Token QA, Lexicons & Deterministic Verify Gate
+- 🛡️ **Lexicon & ban-rule management (`/lexicons` & project `/lexicon-config`)**: powered by `chinese-fiction-lexicons` (`cfl`), supporting built-in and copy-on-write custom lexicons, DAG ban rules, project-level overrides and exemptions, interactive test scanning, single-chapter/whole-book zero-token scans, and simplified/traditional script-purity checks (strictly kept out of generation prompts).
+- 🚦 **Deterministic Verify Gate (`ChapterVerifyGate` L1)**: zero-token, millisecond-level post-generation gate combining project `cfl` lexicon/script scanning, dual-threshold (count + per-10k density) cliche & structural-AI-marker alerts with automatic author signature-word exemption, and cross-chapter Chinese/English N-gram repetition detection (exempting character, alias, organization, and location names) to emit paragraph-level `PatchTarget` reports in background and batch generation.
+- 🔎 **Chapter analysis & constraint check (`/chapter-analysis`)**: upgraded hard-audit dimensions combining `cfl` scans, read-only world-rule `<hard_limits>` checks, and plot analysis.
+
+### World Entities, Book Import & Story Memory
+- 👥 **Characters, organizations & careers**: unified character/organization management with evidence-grounded profile facts (provenance), incremental profile sync, persistent read-only survival-status badges & two-tier calibration, first-class character preferences, relationship tables & visual relationship graph, and customizable career/rank systems.
+- 📚 **Book deconstruction & foreshadowing**: import existing manuscripts for chapter-by-chapter analysis (with on-demand career/rank extraction), and track plot threads with unrecovered reminders and a foreshadowing timeline.
+- 🧠 **Story memory & semantic search**: per-project long-term memory backed by ChromaDB and local ONNX embeddings, with semantic search and data-consistency check/repair.
+
+### Project Agent, Extensibility & Deployment
+- 🧭 **Project Agent & Plan Runner**: conversational project assistant with preflight dry-run validation, multi-step plan approval, server-side execution, and cancellation controls (see [plan runner semantics](docs/plan-runner-semantics.md)).
+- 🛠️ **Writing skills & MCP plugins**: bundled writing skills (scan, analyze, write, deslop), skill chat & management, and MCP plugin integration.
+- 🤖 **Multiple AI providers, i18n & lightweight deployment**: OpenAI, Gemini, Claude, and any OpenAI-compatible endpoint (protocol compatibility only; the model you configure still needs a >=900,000 token window); zh/en UI with `content_language` control; local, email, or LinuxDO OAuth login; project (including volumes) and character/organization card import/export; SQLite-only single-port (8008) deployment with `frontend/package.json` as the single version source (see [releasing guide](docs/releasing.md)).
 
 ## 📸 Project Preview
 
@@ -165,13 +169,15 @@ SESSION_COOKIE_SECURE=true                   # set false for plain-HTTP login co
 ```
 AIFictionForge/
 ├── backend/                 # FastAPI service
+│   ├── alembic/            # SQLite schema migrations
 │   ├── app/                # api/, models/, services/, skills/, middleware/
 │   ├── embedding/onnx/     # Local ONNX embedding model files
+│   ├── tests/              # Backend unit & integration test suite
 │   └── requirements.txt
 ├── frontend/               # React + TypeScript app
 │   ├── src/                # pages/, components/, services/, store/, locales/
 │   └── package.json        # Single source of truth for app version
-├── docs/                   # Contributor, model, plan-runner, and release guides
+├── docs/                   # Contributor, i18n, model, plan-runner, and release guides
 ├── scripts/                # Version consistency checker and release scripts
 ├── aistoryforge.sh         # Local backend/frontend dev service manager
 ├── CHANGELOG.md
@@ -180,18 +186,18 @@ AIFictionForge/
 
 ## 🛠️ Tech Stack
 
-**Backend**: FastAPI • SQLite • SQLAlchemy • ChromaDB • ONNX Runtime • OpenAI / Anthropic / OpenAI-compatible SDK
+**Backend**: FastAPI • SQLite • SQLAlchemy • Alembic • ChromaDB • ONNX Runtime • `chinese-fiction-lexicons` (`cfl`) • OpenAI / Anthropic / OpenAI-compatible SDK
 
-**Frontend**: React 18 • TypeScript • Ant Design • Zustand • Vite
+**Frontend**: React 18 • TypeScript • Ant Design • Zustand • i18next • Vite
 
 ## 📖 Usage Guide
 
-1. **Sign in** with a local account or a LinuxDO account.
-2. **Create a project**, using "Create with Wizard" to have the AI draft the outline, characters, and world settings (and optionally upload a custom cover).
-3. **Refine the setting & volumes**: manage characters, organizations, relationships, careers/ranks, worldbuilding, and narrative volumes.
-4. **Generate and edit chapters**, regenerate or polish them, set a target length, and customize writing styles.
-5. **Analyze**: run book deconstruction, chapter analysis, and consistency checks; track foreshadowing.
-6. **Extend**: install writing skills, connect MCP plugins, or approve a multi-step plan for the agent runner.
+1. **Sign in & configure model**: sign in with a local, email, or LinuxDO account, then add a >=900,000-token model in **Settings** (probed against your endpoint on save).
+2. **Create or import a project**: use **Create with Wizard** to draft initial settings (with optional custom cover), or use **Book Deconstruction** to import and analyze an existing manuscript.
+3. **Plan volumes, outlines & worldbuilding**: organize outlines and chapters into volumes (1-to-1 or 1-to-many), refine characters (survival status, preferences), organizations, relationships, careers/ranks, and world rules (`<hard_limits>`).
+4. **Configure writing style & lexicons**: extract a **Writing Style Profile v2** with literary anchors, and customize lexicons, ban rules, exemptions, and script-purity settings under **Lexicons** or project **Lexicon Config**.
+5. **Generate, batch-write & read**: generate single chapters or run batch generation with target length and reasoning-budget controls, then review in the built-in chapter reader.
+6. **Audit & iterate**: inspect **Chapter Analysis**, zero-token `cfl` scans, and `ChapterVerifyGate` L1 reports (ban hits, cliche density, cross-chapter repetitions), track foreshadowing, or collaborate via **Project Agent**, writing skills, and MCP plugins.
 
 ### API Documentation
 
