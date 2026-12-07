@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "package_version": "1.0.0",
-  "generated_at": "2026-12-05T09:28:52Z",
+  "generated_at": "2026-12-07T13:28:58Z",
   "lexicons": {
     "lexicon:gamelit": {
       "path": "lexicons/gamelit.json",
@@ -13,19 +13,19 @@
     },
     "lexicon:historical": {
       "path": "lexicons/historical.json",
-      "version": "1.0.0",
+      "version": "1.1.1",
       "lexicon_type": "domain",
       "name": "历史古风词库",
-      "term_count": 118,
-      "sha256": "c456265531570e2c498fc9f2471240d20d1ac1929ca1ed69de21f761864c9e81"
+      "term_count": 242,
+      "sha256": "03403ffc4a43e79151c183730b71a1d5088b3fff66ddda8828ba038a8f4f7167"
     },
     "lexicon:scifi": {
       "path": "lexicons/scifi.json",
-      "version": "1.0.0",
+      "version": "1.1.1",
       "lexicon_type": "domain",
       "name": "科幻词库",
-      "term_count": 118,
-      "sha256": "a977a7c62985f7d51d0cbde5414c06ac34b06bbd613164881dc6005a83ed1bf9"
+      "term_count": 171,
+      "sha256": "feb3d5e4b9a486e1fc103b223d308b57813d36a9ddc333a7d61a93ddc80b2827"
     },
     "lexicon:style_warnings": {
       "path": "lexicons/style_warnings.json",
@@ -35,37 +35,45 @@
       "term_count": 90,
       "sha256": "7042d68099d0855172b5e0278282b6b447ca90e57f33722e7e00934c3ecbd014"
     },
-    "lexicon:urban_modern": {
-      "path": "lexicons/urban_modern.json",
+    "lexicon:tcm": {
+      "path": "lexicons/tcm.json",
       "version": "1.0.0",
       "lexicon_type": "domain",
+      "name": "中医中药词库",
+      "term_count": 3495,
+      "sha256": "8552f2494a4755f9c15681dba71c36e5e9c21dd2f9602e08faa566540d616c6e"
+    },
+    "lexicon:urban_modern": {
+      "path": "lexicons/urban_modern.json",
+      "version": "1.1.1",
+      "lexicon_type": "domain",
       "name": "都市现代词库",
-      "term_count": 130,
-      "sha256": "048c1916fdc8097a21976643237b5954764fd530de5c3df7df6d5001c0a3ec89"
+      "term_count": 219,
+      "sha256": "88f724b1a39b084b8ed0330c5d9b6048480cb9299a67f79fe9f18ee73498c449"
     },
     "lexicon:wuxia": {
       "path": "lexicons/wuxia.json",
-      "version": "1.0.0",
+      "version": "1.1.1",
       "lexicon_type": "domain",
       "name": "武侠词库",
-      "term_count": 114,
-      "sha256": "e39bdeb962b21faaebf97b25049b80f9f37d48842344736a236c10b96ef80871"
+      "term_count": 149,
+      "sha256": "64be1aa68e1262b99dc925091df5250d8157535e28ee75745f4c792fde2d3d04"
     },
     "lexicon:xianxia": {
       "path": "lexicons/xianxia.json",
-      "version": "1.0.0",
+      "version": "1.1.1",
       "lexicon_type": "domain",
       "name": "修仙/仙侠词库",
-      "term_count": 122,
-      "sha256": "bb64169c83e2f64c9688265144c979a2c325151e76afba160faf1b5276ffb808"
+      "term_count": 168,
+      "sha256": "47276c930490a23a284b6a8ca25e236a42edb79a39ada42f53bed6e5017a59b7"
     },
     "lexicon:xuanhuan": {
       "path": "lexicons/xuanhuan.json",
-      "version": "1.0.0",
+      "version": "1.1.1",
       "lexicon_type": "domain",
       "name": "玄幻/西幻词库",
-      "term_count": 113,
-      "sha256": "f8ce1d8b010a811e307e9987120705c7778d46e8f304b0d586d38cab5ab90cfa"
+      "term_count": 148,
+      "sha256": "a73ae41560d716ba6d5847c148dd7f424ad8f82359e3c31dd94f32e93f5aba5e"
     }
   },
   "rules": {
@@ -73,36 +81,43 @@
       "path": "rules/historical.json",
       "version": "1.0.0",
       "name": "历史禁词规则",
-      "ref_count": 7,
-      "sha256": "efc7b39cc28b982ff5e8a9c2c0143ede6848b900abdedd69e99949fd73b5e56d"
+      "ref_count": 8,
+      "sha256": "35086d0655c4e74de49fa451c0883962784b280a915cfc110cd1425f3d4b6223"
     },
     "rule:scifi": {
       "path": "rules/scifi.json",
       "version": "1.0.0",
       "name": "科幻禁词规则",
-      "ref_count": 7,
-      "sha256": "16d78a37f1451bf5985adc2f0b102d1ca76c4a56e821c7e601a64c07f466509f"
+      "ref_count": 8,
+      "sha256": "fd7f660a9790311a299f552d85e849df6a137004354ea63a97ce37439057040e"
+    },
+    "rule:tcm": {
+      "path": "rules/tcm.json",
+      "version": "1.0.0",
+      "name": "中医中药禁词规则",
+      "ref_count": 8,
+      "sha256": "14a538df0c3be17b8d3c6044cd0eaeaf6cd54c3876cdcc5a7e1295e46d14fbdc"
     },
     "rule:urban": {
       "path": "rules/urban.json",
       "version": "1.0.0",
       "name": "都市禁词规则",
-      "ref_count": 7,
-      "sha256": "60e6ec495b404fda8d0bd8fc7d54287c4840aa47d330e5714fb26aab6930d7b3"
+      "ref_count": 8,
+      "sha256": "eefd399b12bb75103e50713934c4f0a1ee65f4d87065fbf57d1934a9a1f945ac"
     },
     "rule:wuxia": {
       "path": "rules/wuxia.json",
       "version": "1.0.0",
       "name": "武侠禁词规则",
-      "ref_count": 7,
-      "sha256": "275b12e797424ce941ada38e0642d83b4dbae5fb3e46182b4b123a89a4fe60b2"
+      "ref_count": 8,
+      "sha256": "9f4f7d933c90323ed41ded981fd779a3c395cdc569df7dc4dcde6fcc1f3fdd95"
     },
     "rule:xianxia": {
       "path": "rules/xianxia.json",
       "version": "1.0.0",
       "name": "修仙禁词规则",
-      "ref_count": 7,
-      "sha256": "b3919e8a7df258896aac13b94974c293ae9490513480c13630256c29ce32c13c"
+      "ref_count": 8,
+      "sha256": "53836089944f931d0eb6c5e65014fc6ed25142eeddee7eab93a0b91c508238eb"
     }
   },
   "common": {
@@ -121,6 +136,12 @@
       "version": "1.1.0",
       "word_count": 4270,
       "sha256": "43e2234068843bee63077e72a47d7edacbbe488151f2ad24d898dc7af1a27ef0"
+    },
+    "zh_boundary_dict": {
+      "path": "common/zh_boundary_dict.txt",
+      "version": "1.0.0",
+      "word_count": 40000,
+      "sha256": "442509e6523a19971de01db2c8722d10522949e015353e018608312ffbdba795"
     }
   }
 }

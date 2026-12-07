@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -38,6 +39,7 @@ from app.services.lexicon_service import (
     invalidate_lexicon_caches,
     load_base_registry,
     load_effective_script_maps,
+    load_effective_segmenter,
     reset_user_lexicon,
     reset_user_rule,
     resolve_project_scanner,
@@ -47,11 +49,22 @@ from app.services.lexicon_service import (
     validate_custom_lexicon_key,
     validate_custom_rule_key,
 )
+from app.services.constraint_checker import DEFAULT_BOUNDARY_DICT_PATH
 from cfl.ac_automaton import normalize_text_1to1
 from cfl.models import LexiconEntry
+from cfl.resolver import load_lexicon_file
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 BASE_LEXICON_DIR = BACKEND_DIR / "app" / "data" / "lexicons"
+
+
+def _xianxia_snapshot_term_count() -> int:
+    """读取内置快照中 ``lexicon:xianxia`` 的实际词条数（避免上游扩词脆断）。"""
+
+    pack = load_lexicon_file(BASE_LEXICON_DIR / "lexicons" / "xianxia.json")
+    count = len(pack.entries)
+    assert count >= 122
+    return count
 
 USER_ID = "user-lexicon-service"
 PROJECT_ID = "proj-lexicon-service"
@@ -105,7 +118,7 @@ async def test_cow_edit_reset_zero_orphans_and_cache_invalidation(tmp_path):
             override_dir=empty_override,
         )
         await db.commit()
-        assert lexicon.term_count == 122
+        assert lexicon.term_count == _xianxia_snapshot_term_count()
         assert lexicon.content_hash
 
         # 追加新词后重新解析，必须命中新词（带内容哈希的缓存键需失效）。
@@ -138,7 +151,7 @@ async def test_cow_edit_reset_zero_orphans_and_cache_invalidation(tmp_path):
         )
         assert await _count(db, Lexicon, Lexicon.id == lexicon.id) == 0
 
-        # 缓存已失效：回退到 122 词内置快照，不再命中新词。
+        # 缓存已失效：回退到内置快照词条集，不再命中新词。
         scanner2, _script_mode2, _meta2 = await resolve_project_scanner(
             USER_ID, project, db, override_dir=empty_override
         )
@@ -165,7 +178,9 @@ def test_corrupt_override_file_falls_back_to_base(tmp_path):
 
     assert len(fingerprint) == 64
     assert "lexicon:xianxia" in registry.lexicons
-    assert len(registry.lexicons["lexicon:xianxia"].entries) == 122
+    assert len(registry.lexicons["lexicon:xianxia"].entries) == (
+        _xianxia_snapshot_term_count()
+    )
 
     # 来源徽标仍标记为内置 system（未被损坏文件污染）。
     sources = get_base_asset_sources(override_dir=override)
@@ -897,3 +912,104 @@ async def test_rule_cow_and_reset_with_custom_roundtrip(tmp_path):
             )
             is False
         )
+
+
+# ---------------------------------------------------------------------------
+# 8. 词边界词典：内置加载、热更新层覆盖与坏文件回退
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_boundary_dict_hot_override_and_corrupt_fallback(
+    tmp_path, caplog
+):
+    invalidate_lexicon_caches()
+    override = tmp_path / "upstream"
+    (override / "common").mkdir(parents=True)
+
+    builtin_fp = hashlib.sha256(
+        DEFAULT_BOUNDARY_DICT_PATH.read_bytes()
+    ).hexdigest()
+
+    # 1) 热更新层无词典时回退内置 zh_boundary_dict.txt。
+    segmenter, fingerprint = load_effective_segmenter(override_dir=override)
+    assert segmenter is not None
+    assert fingerprint == builtin_fp
+
+    async with _db(tmp_path) as db:
+        project = Project(
+            id=PROJECT_ID, user_id=USER_ID, title="占位项目", genre="都市"
+        )
+        lexicon = Lexicon(
+            user_id=USER_ID,
+            lexicon_key="custom:boundary",
+            lexicon_type="domain",
+            name="占位边界词库",
+            term_count=1,
+        )
+        db.add_all([project, lexicon])
+        await db.flush()
+        db.add(
+            LexiconTerm(
+                lexicon_id=lexicon.id,
+                term="测试词",
+                term_norm=normalize_text_1to1("测试词"),
+            )
+        )
+        db.add(
+            LexiconBanRule(
+                user_id=USER_ID,
+                rule_key="custom:boundary_rule",
+                name="占位边界规则",
+                match_genres=["都市"],
+                ban_refs=[
+                    {"lexicon_key": "custom:boundary", "mode": "hard_ban"}
+                ],
+            )
+        )
+        await db.commit()
+
+        scanner_before, _mode_before, _meta_before = (
+            await resolve_project_scanner(
+                USER_ID, project, db, override_dir=override
+            )
+        )
+        _registry_before, fp_before = await build_user_registry(
+            USER_ID, db, override_dir=override
+        )
+
+        # 2) 热更新层覆盖合法词典：指纹改变，扫描器缓存随之失效。
+        (override / "common" / "zh_boundary_dict.txt").write_text(
+            "# 占位词边界词典\n测试词甲\n", encoding="utf-8"
+        )
+        segmenter_override, fingerprint_override = load_effective_segmenter(
+            override_dir=override
+        )
+        assert segmenter_override is not None
+        assert fingerprint_override != fingerprint
+
+        scanner_after, _mode_after, _meta_after = (
+            await resolve_project_scanner(
+                USER_ID, project, db, override_dir=override
+            )
+        )
+        _registry_after, fp_after = await build_user_registry(
+            USER_ID, db, override_dir=override
+        )
+
+    assert fp_after != fp_before
+    assert scanner_after is not scanner_before
+
+    # 3) 坏字节（非 UTF-8）词典：记录 warning 并安全回退内置快照，不抛异常。
+    caplog.set_level(logging.WARNING)
+    (override / "common" / "zh_boundary_dict.txt").write_bytes(
+        b"\xff\xfe\x00\x00"
+    )
+    segmenter_bad, fingerprint_bad = load_effective_segmenter(
+        override_dir=override
+    )
+    assert segmenter_bad is not None
+    assert fingerprint_bad == builtin_fp
+    assert any(
+        "词边界词典" in record.getMessage() for record in caplog.records
+    )

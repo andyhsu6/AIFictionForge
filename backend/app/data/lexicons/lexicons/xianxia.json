@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "lexicon_key": "lexicon:xianxia",
   "lexicon_type": "domain",
   "name": "修仙/仙侠词库",
@@ -217,12 +217,89 @@
       "enabled": true
     },
     {
+      "term": "散仙",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "未入仙班的散居仙人，可改为“闲云仙人”“散居修道者”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "地仙",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "居留人间的仙人，可改为“人间仙人”“陆居仙者”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "人仙",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "五仙之一，可改为“凡身仙人”“下位仙人”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "丹修",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "以炼丹入道的修行者，可改为“丹道入道者”“以丹入道者”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "双修",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 2,
+      "note": "阴阳互济的修炼法门，可改为“合修”“同修之法”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "道基",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "修行的根基，可改为“道行根本”“修行底子”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "仙缘",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "与仙道的缘分，可改为“仙道缘分”“修行际遇”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "道果",
+      "match_mode": "literal",
+      "category": "灵气境界",
+      "min_occurrences": 1,
+      "note": "修行的果位，可改为“修行果位”“道行果报”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
       "term": "法宝",
       "match_mode": "literal",
       "category": "法宝丹药",
       "min_occurrences": 1,
       "note": "改用器具、器物",
-      "exemptions": [],
+      "exemptions": [
+        "制胜法宝",
+        "传家法宝",
+        "镇店法宝",
+        "营销法宝"
+      ],
       "enabled": true
     },
     {
@@ -467,6 +544,138 @@
       "category": "法宝丹药",
       "min_occurrences": 1,
       "note": "改用木偶、机关人",
+      "exemptions": [
+        "傀儡政权",
+        "傀儡政府",
+        "提线傀儡",
+        "木偶傀儡",
+        "傀儡戏"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "灵草",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 2,
+      "note": "含灵气的草药，可改为“灵性药草”“仙草”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵液",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 2,
+      "note": "灵泉凝成的液体，可改为“玉液琼浆”“灵性玉液”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵泉",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 2,
+      "note": "含灵气的泉眼，可改为“灵性泉眼”“仙泉”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵田",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "种植灵植的田地，可改为“灵性田地”“药田”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "丹火",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "炼丹之火，可改为“丹炉之火”“炉火”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "真火",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "修炼所成的火，可改为“内炼之火”“纯阳之火”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "三昧真火",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "道家三昧之火，可改为“纯阳神火”“内炼神焰”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "符笔",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "绘制符箓的笔，可改为“墨笔”“画笔”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "阵旗",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "布阵用的旗帜，可改为“阵幡”“布阵之旗”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "法器",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 2,
+      "note": "施法器具，可改为“法具”“运使之器”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵宝",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 2,
+      "note": "有灵性的宝物，可改为“灵性宝物”“仙家宝物”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "洞天福地",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "神仙居所与灵秀之地，可改为“仙家福地”“灵秀之地”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "内丹",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 2,
+      "note": "修炼凝聚的丹元，可改为“丹元”“内炼之丹”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "丹房",
+      "match_mode": "literal",
+      "category": "法宝丹药",
+      "min_occurrences": 1,
+      "note": "炼丹之所，可改为“丹室”“药室”",
       "exemptions": [],
       "enabled": true
     },
@@ -647,7 +856,13 @@
       "category": "宗门秘境",
       "min_occurrences": 1,
       "note": "改用险地、封锁区",
-      "exemptions": [],
+      "exemptions": [
+        "商业禁地",
+        "情感禁地",
+        "生命禁地",
+        "感情禁地",
+        "话题禁地"
+      ],
       "enabled": true
     },
     {
@@ -683,6 +898,42 @@
       "category": "宗门秘境",
       "min_occurrences": 1,
       "note": "改用机关、布局",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "山门",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 2,
+      "note": "宗门正门，可改为“正门”“门户”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "执法堂",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "掌管戒律的堂口，可改为“掌刑堂”“监察堂”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "戒律堂",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 1,
+      "note": "执掌戒律的堂口，可改为“掌戒堂”“律法堂”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "贡献点",
+      "match_mode": "literal",
+      "category": "宗门秘境",
+      "min_occurrences": 2,
+      "note": "宗门贡献计量，可改为“功勋点”“贡献值”",
       "exemptions": [],
       "enabled": true
     },
@@ -848,7 +1099,12 @@
       "category": "术法神通",
       "min_occurrences": 1,
       "note": "改用心理阴影、执念",
-      "exemptions": [],
+      "exemptions": [
+        "克服心魔",
+        "战胜心魔",
+        "打破心魔",
+        "走出心魔"
+      ],
       "enabled": true
     },
     {
@@ -924,6 +1180,69 @@
       "enabled": true
     },
     {
+      "term": "禁制",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 2,
+      "note": "设下的术法限制，可改为“封印限制”“禁锁之术”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "困阵",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "困敌的阵法，可改为“困敌之阵”“围困之局”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "结界",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 2,
+      "note": "隔绝内外的屏障，可改为“隔绝屏障”“法障”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "幻阵",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "制造幻象的阵，可改为“幻象之阵”“迷幻之局”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "杀阵",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "以杀伤为目的的阵，可改为“杀伐之阵”“绝杀之局”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "阵眼",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 1,
+      "note": "阵法的枢纽，可改为“枢纽”“阵心”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "参悟",
+      "match_mode": "literal",
+      "category": "术法神通",
+      "min_occurrences": 2,
+      "note": "领悟玄机，可改为“领悟”“体悟”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
       "term": "天劫",
       "match_mode": "literal",
       "category": "天劫大道",
@@ -995,7 +1314,21 @@
       "exemptions": [
         "康庄大道",
         "大道至简",
-        "大道之行"
+        "大道之行",
+        "林荫大道",
+        "星光大道",
+        "阳光大道",
+        "滨江大道",
+        "世纪大道",
+        "人民大道",
+        "长安大道",
+        "迎宾大道",
+        "中山大道",
+        "解放大道",
+        "和平大道",
+        "复兴大道",
+        "花园大道",
+        "中央大道"
       ],
       "enabled": true
     },
@@ -1032,11 +1365,13 @@
       "term": "功德",
       "match_mode": "literal",
       "category": "天劫大道",
-      "min_occurrences": 1,
+      "min_occurrences": 2,
       "note": "改用善行、功绩",
       "exemptions": [
         "功德无量",
-        "功德圆满"
+        "功德圆满",
+        "功德箱",
+        "功德碑"
       ],
       "enabled": true
     },
@@ -1044,11 +1379,15 @@
       "term": "因果",
       "match_mode": "literal",
       "category": "天劫大道",
-      "min_occurrences": 1,
+      "min_occurrences": 2,
       "note": "改用前因后果、关联",
       "exemptions": [
         "因果关系",
-        "因果报应"
+        "因果报应",
+        "因果推断",
+        "因果分析",
+        "因果链",
+        "因果倒置"
       ],
       "enabled": true
     },
@@ -1121,6 +1460,123 @@
       "category": "天劫大道",
       "min_occurrences": 1,
       "note": "改用仙女、天人",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "天雷",
+      "match_mode": "literal",
+      "category": "天劫大道",
+      "min_occurrences": 2,
+      "note": "天降之雷，可改为“天降雷霆”“九天神雷”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "妖兽",
+      "match_mode": "literal",
+      "category": "妖灵精怪",
+      "min_occurrences": 1,
+      "note": "修炼成精的野兽，可改为“妖化野兽”“异化野兽”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵兽",
+      "match_mode": "literal",
+      "category": "妖灵精怪",
+      "min_occurrences": 1,
+      "note": "有灵性的兽类，可改为“灵性兽类”“仙兽”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "灵禽",
+      "match_mode": "literal",
+      "category": "妖灵精怪",
+      "min_occurrences": 1,
+      "note": "有灵性的禽鸟，可改为“灵性禽鸟”“仙禽”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "妖王",
+      "match_mode": "literal",
+      "category": "妖灵精怪",
+      "min_occurrences": 1,
+      "note": "群妖首领，可改为“群妖之首”“妖众头领”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "妖物",
+      "match_mode": "literal",
+      "category": "妖灵精怪",
+      "min_occurrences": 1,
+      "note": "成精的异物，可改为“异类精魅”“成精之物”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "兽王",
+      "match_mode": "literal",
+      "category": "妖灵精怪",
+      "min_occurrences": 1,
+      "note": "兽群首领，可改为“群兽之首”“兽群头领”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "妖气",
+      "match_mode": "literal",
+      "category": "妖灵精怪",
+      "min_occurrences": 1,
+      "note": "妖怪的气息，可改为“妖异气息”“邪祟之气”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "魔气",
+      "match_mode": "literal",
+      "category": "妖灵精怪",
+      "min_occurrences": 1,
+      "note": "魔道气息，可改为“邪祟气息”“浊恶之气”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "煞气",
+      "match_mode": "literal",
+      "category": "妖灵精怪",
+      "min_occurrences": 2,
+      "note": "凶煞之气，可改为“凶戾之气”“戾气”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "阴气",
+      "match_mode": "literal",
+      "category": "妖灵精怪",
+      "min_occurrences": 2,
+      "note": "阴寒之气，可改为“幽寒之气”“阴冷气息”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "精怪",
+      "match_mode": "literal",
+      "category": "妖灵精怪",
+      "min_occurrences": 2,
+      "note": "草木鸟兽所化之灵，可改为“精魅”“物怪”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "山精",
+      "match_mode": "literal",
+      "category": "妖灵精怪",
+      "min_occurrences": 1,
+      "note": "山中的精怪，可改为“山魅”“山中精魅”",
       "exemptions": [],
       "enabled": true
     }

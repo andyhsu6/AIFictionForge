@@ -49,6 +49,7 @@ from cfl.resolver import (
 )
 from cfl.scanner import CompiledScanner
 from cfl.script_purity import ScriptPurityMaps, load_script_purity_maps
+from cfl.segmenter import Segmenter
 from sqlalchemy import delete, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -62,7 +63,11 @@ from app.models.lexicon import (
     ProjectLexiconConfig,
 )
 from app.models.project import Project
-from app.services.constraint_checker import DEFAULT_LEXICON_ROOT
+from app.services.constraint_checker import (
+    DEFAULT_BOUNDARY_DICT_PATH,
+    DEFAULT_LEXICON_ROOT,
+    load_segmenter_from_candidates,
+)
 
 logger = get_logger(__name__)
 
@@ -75,6 +80,7 @@ __all__ = [
     "validate_ban_rule_dag",
     "load_base_registry",
     "load_effective_script_maps",
+    "load_effective_segmenter",
     "get_base_asset_sources",
     "invalidate_lexicon_caches",
     "build_user_registry",
@@ -344,6 +350,9 @@ def _asset_files(directory: Path) -> list[Path]:
     script_path = directory / "common" / "script_purity.json"
     if script_path.is_file():
         paths.append(script_path)
+    boundary_path = directory / "common" / "zh_boundary_dict.txt"
+    if boundary_path.is_file():
+        paths.append(boundary_path)
     return paths
 
 
@@ -477,6 +486,21 @@ def load_effective_script_maps(
         return maps, hashlib.sha256(path.read_bytes()).hexdigest()
 
     return load_script_purity_maps(), "default"
+
+
+def load_effective_segmenter(
+    base_dir: Optional[Path] = None,
+    override_dir: Optional[Path] = None,
+) -> tuple[Optional[Segmenter], str]:
+    """优先热更新层词边界词典，缺失/损坏逐级回退，最终回退 ``(None, "off")``。"""
+
+    base, override = _resolve_dirs(base_dir, override_dir)
+    candidates: list[Path] = []
+    if override is not None:
+        candidates.append(Path(override) / "common" / "zh_boundary_dict.txt")
+    candidates.append(Path(base) / "common" / "zh_boundary_dict.txt")
+    candidates.append(DEFAULT_BOUNDARY_DICT_PATH)
+    return load_segmenter_from_candidates(candidates)
 
 
 def invalidate_lexicon_caches() -> None:
@@ -1068,11 +1092,19 @@ async def resolve_project_scanner(
             base_dir, override_dir
         )
 
+    segmenter, _boundary_fp = load_effective_segmenter(base_dir, override_dir)
+    boundary_kwargs: dict[str, Any] = (
+        {"segmenter": segmenter}
+        if segmenter is not None
+        else {"zh_boundary_mode": "off"}
+    )
+
     scanner = CompiledScanner.from_plan(
         plan,
         include_style_warnings=enable_style_warnings,
         script_mode=script_mode,
         script_maps=script_maps,
+        **boundary_kwargs,
     )
 
     resolved_meta: dict[str, Any] = {

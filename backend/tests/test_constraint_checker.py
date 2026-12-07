@@ -139,7 +139,7 @@ def test_script_purity_zh_hans_detects_traditional_and_suggests():
 def test_script_purity_zh_hant_detects_simplified_and_folds_terms():
     scanner = get_compiled_scanner(genre="武侠", script_mode="zh-Hant")
     report = scanner.scan_text(
-        "他放出神識，吸納天地靈氣，手中长剑泛着气机。",
+        "他收斂神識，吸納天地靈氣，手中长剑泛着气机。",
         label="繁中混简",
     )
 
@@ -197,11 +197,11 @@ def test_format_scan_report_supports_single_and_sequence():
     single = format_scan_report(dirty)
     assert "跨题材" in single
     assert "星舰" in single
-    assert "太空舰船" in single  # 替换建议 note
+    assert "太空舰" in single  # 替换建议 note
 
     combined = format_scan_report([clean, dirty, warned])
     assert "共 3 篇" in combined
-    assert "太空舰船" in combined
+    assert "太空舰" in combined
     assert "仅供参考" in combined
     assert "合并对话标签" in combined
 
@@ -209,7 +209,7 @@ def test_format_scan_report_supports_single_and_sequence():
 def test_scan_chapter_with_cfl_reuses_supplied_scanner():
     scanner = get_compiled_scanner(genre="武侠", script_mode="off")
     report = scan_chapter_with_cfl(
-        "他放出神识。", label="复用扫描器", genre="都市", scanner=scanner
+        "他收敛神识。", label="复用扫描器", genre="都市", scanner=scanner
     )
     assert report.label == "复用扫描器"
     assert report.genre == "武侠"
@@ -486,3 +486,132 @@ def test_explicit_root_snapshot_copy_scans_independently(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "星舰" in out
     assert "劍 -> 剑" in out
+
+
+# ---------------------------------------------------------------------------
+# 中文词边界消歧（默认启用内置 zh_boundary_dict.txt）
+# ---------------------------------------------------------------------------
+
+
+def _build_placeholder_boundary_snapshot(root):
+    """构建仅含 2 字占位禁词「老百」的极简快照（无 common/ 子目录）。"""
+    _write_json(
+        root / "lexicons" / "placeholder.json",
+        {
+            "schema_version": "1.0",
+            "version": "1.0.0",
+            "lexicon_key": "lexicon:placeholder",
+            "lexicon_type": "domain",
+            "name": "占位词库",
+            "exemptions": [],
+            "entries": [
+                {
+                    "term": "老百",
+                    "match_mode": "literal",
+                    "category": "占位",
+                    "min_occurrences": 1,
+                    "note": "",
+                    "exemptions": [],
+                    "enabled": True,
+                }
+            ],
+        },
+    )
+    _write_json(
+        root / "rules" / "placeholder.json",
+        {
+            "schema_version": "1.0",
+            "version": "1.0.0",
+            "rule_key": "rule:placeholder",
+            "name": "占位规则",
+            "match_genres": ["占位"],
+            "ban_refs": [
+                {"lexicon_key": "lexicon:placeholder", "mode": "hard_ban"}
+            ],
+            "allow_refs": [],
+            "extra_terms": [],
+            "scale_patterns": [],
+            "exemptions": [],
+        },
+    )
+
+
+def test_default_scanner_uses_zh_boundary_disambiguation(tmp_path):
+    root = tmp_path / "snapshot"
+    _build_placeholder_boundary_snapshot(root)
+
+    # 快照缺 common/zh_boundary_dict.txt 时回退内置词边界词典。
+    scanner = get_compiled_scanner(
+        genre="占位", root_dir=root, script_mode="off"
+    )
+    assert scanner.applied_rules == ("rule:placeholder",)
+
+    # 「老百」嵌在合法 3 字复合词「老百姓」内，跨边界不误报。
+    compound = scanner.scan_text("他遇见老百姓在街边。", label="复合词")
+    assert all(hit.term != "老百" for hit in compound.hits)
+
+    # 独立出现该 2 字禁词时必须精准命中。
+    standalone = scanner.scan_text("他说老百来了。", label="独立词")
+    assert any(hit.term == "老百" for hit in standalone.hits)
+
+
+def test_corrupt_root_boundary_dict_falls_back_to_default(tmp_path):
+    root = tmp_path / "corrupt_snapshot"
+    _build_placeholder_boundary_snapshot(root)
+    corrupt_path = root / "common" / "zh_boundary_dict.txt"
+    corrupt_path.parent.mkdir(parents=True, exist_ok=True)
+    corrupt_path.write_bytes(b"\xff\xfe\x00\x00")
+
+    # 非 UTF-8 的损坏词典不得抛出 UnicodeDecodeError，须安全回退内置词典。
+    scanner = get_compiled_scanner(
+        genre="占位", root_dir=root, script_mode="off"
+    )
+    assert scanner.applied_rules == ("rule:placeholder",)
+
+    # 回退后的内置词典仍能正确切词：复合词内跨边界不误报。
+    compound = scanner.scan_text("他遇见老百姓在街边。", label="复合词")
+    assert all(hit.term != "老百" for hit in compound.hits)
+
+    # 独立出现该 2 字禁词时仍精准命中，证明词边界消歧确实生效。
+    standalone = scanner.scan_text("他说老百来了。", label="独立词")
+    assert any(hit.term == "老百" for hit in standalone.hits)
+
+
+@pytest.mark.parametrize(
+    "empty_payload",
+    [b"", b"# version: 1.0.0\n# comment only\n   \n"],
+)
+def test_empty_or_comment_only_boundary_dict_falls_back_to_default(
+    tmp_path, empty_payload
+):
+    root = tmp_path / "empty_boundary_snapshot"
+    _build_placeholder_boundary_snapshot(root)
+    empty_path = root / "common" / "zh_boundary_dict.txt"
+    empty_path.parent.mkdir(parents=True, exist_ok=True)
+    empty_path.write_bytes(empty_payload)
+
+    # 0 字节或纯注释词典视作不可用，须回退内置词边界词典，不得静默退化放行误报。
+    scanner = get_compiled_scanner(
+        genre="占位", root_dir=root, script_mode="off"
+    )
+    compound = scanner.scan_text("他遇见老百姓在街边。", label="复合词")
+    assert all(hit.term != "老百" for hit in compound.hits)
+
+    standalone = scanner.scan_text("他说老百来了。", label="独立词")
+    assert any(hit.term == "老百" for hit in standalone.hits)
+
+
+def test_zh_boundary_known_straddle_tradeoff_documented():
+    """显式记录上游 cfl@683b423 最大匹配词边界消歧的已知取舍（Issue #361）。
+
+    内置 zh_boundary_dict 含合法词条「出神」，因此「他放出神识。」会被切分为
+    ``他 | 放 | 出神 | 识``，2 字禁词「神识」跨边界而被抑制；在无跨词粘连的
+    「他收敛神识。」中仍精准命中。该语义由上游 cfl 分词词典决定，后续如需调整
+    在上游 chinese-fiction-lexicons 仓库演进。
+    """
+    scanner = get_compiled_scanner(genre="武侠", script_mode="zh-Hans")
+    straddled = scanner.scan_text("他放出神识。", label="已知跨词边界取舍")
+    assert all(hit.term != "神识" for hit in straddled.hits)
+
+    clean = scanner.scan_text("他收敛神识。", label="无粘连命中")
+    assert any(hit.term == "神识" for hit in clean.hits)
