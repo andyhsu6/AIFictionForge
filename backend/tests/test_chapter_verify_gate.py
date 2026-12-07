@@ -26,6 +26,7 @@ from app.api.chapters import (  # noqa: E402
     _run_chapter_generation_bg,
     generate_single_chapter_for_batch,
 )
+from app.schemas.chapter import BatchGenerateRequest, ChapterGenerateRequest  # noqa: E402
 from app.database import Base
 from app.models.chapter import Chapter
 from app.models.character import Character
@@ -242,7 +243,22 @@ def test_gate_thresholds_defaults():
     assert cfg.cliche_min_per_10k == 8.0
     assert cfg.structural_marker_min_count == 3
     assert cfg.structural_marker_min_per_10k == 6.0
+    assert cfg.em_dash_min_count == 8
+    assert cfg.em_dash_min_per_10k == 20.0
     assert cfg.recent_chapter_window == 10
+
+
+def test_source_priority_exported_with_contract_l2_before_cliche():
+    assert "SOURCE_PRIORITY" in gate.__all__
+    assert gate.SOURCE_PRIORITY["contract_l2"] < gate.SOURCE_PRIORITY["cliche_quota"]
+    assert gate.SOURCE_PRIORITY == {
+        "lexicon": 0,
+        "script": 1,
+        "repetition": 2,
+        "contract_l2": 3,
+        "cliche_quota": 4,
+    }
+    assert gate._SOURCE_PRIORITY == gate.SOURCE_PRIORITY
 
 
 def test_patch_target_to_dict_copies_source_chapters():
@@ -313,6 +329,54 @@ def test_structural_marker_thresholds_are_independent():
 
     below = evaluate_chapter_l1("他瞳孔一缩。她瞳孔一缩。")
     assert below.cliche_alert_count == 0
+
+
+def test_em_dash_five_times_in_3500_chars_passes_while_eight_triggers_alert():
+    # 约 3,500 字中性正文出现 5 次「——」不应触发 cliche_quota
+    base_paragraph = _PIECE * 58  # 696 字
+    five_dash_content = "\n\n".join(
+        f"{base_paragraph}他说到一半——又停住了。" for _ in range(5)
+    )
+    effective_five = len("".join(five_dash_content.split()))
+    assert 3400 <= effective_five <= 3700
+    assert five_dash_content.count("——") == 5
+
+    five_report = evaluate_chapter_l1(five_dash_content)
+    assert five_report.cliche_alert_count == 0
+    assert five_report.passed is True
+
+    # 约 3,500 字中性正文出现 8 次「——」（密度 >= 20/万字）应触发 medium 级别 cliche_quota
+    base_eight = _PIECE * 36  # 432 字
+    eight_dash_content = "\n\n".join(
+        f"{base_eight}他说到一半——又停住了。" for _ in range(8)
+    )
+    effective_eight = len("".join(eight_dash_content.split()))
+    assert 3400 <= effective_eight <= 3700
+    assert eight_dash_content.count("——") == 8
+    assert 8 / effective_eight * 10000.0 >= 20.0
+
+    eight_report = evaluate_chapter_l1(eight_dash_content)
+    assert eight_report.cliche_alert_count == 1
+    assert eight_report.passed is False
+    assert len(eight_report.patch_targets) == 1
+    assert eight_report.patch_targets[0].source == "cliche_quota"
+    assert eight_report.patch_targets[0].severity == "medium"
+    assert eight_report.patch_targets[0].matched_text == "——"
+
+
+def test_em_dash_calibration_preserves_text_structural_marker_thresholds():
+    # 其余文字类 STRUCTURAL_AI_MARKERS（如「顿了顿」）3 次且密度 >= 6/万字仍正常报警
+    filler = _PIECE * 90  # 1,080 字，3 段共约 3,270 字，3/3270*10000 ≈ 9.2 >= 6.0
+    content = "\n\n".join(f"{filler}他顿了顿，继续往前。" for _ in range(3))
+    effective = len("".join(content.split()))
+    assert 3 / effective * 10000.0 >= 6.0
+
+    report = evaluate_chapter_l1(content)
+    assert report.cliche_alert_count == 1
+    assert report.passed is False
+    assert report.patch_targets[0].source == "cliche_quota"
+    assert report.patch_targets[0].severity == "medium"
+    assert report.patch_targets[0].matched_text == "顿了顿"
 
 
 def test_overlapping_phrase_is_counted_once_in_structural_group():
@@ -915,3 +979,482 @@ async def test_generation_gate_failure_degrades_without_breaking_save(
     assert batch_report["patch_targets"] == []
     assert batch_report["error"] == "RuntimeError"
     assert _EXPECTED_CONTENT_MARKER in saved_batch.content
+
+
+# ---------------------------------------------------------------------------
+# 7. Task 4 集成测试：Schema 开关、落库前自愈、可选 L2 与流式 SSE gate_result
+# ---------------------------------------------------------------------------
+
+
+class _HardBanTermScanner:
+    """只对指定占位禁词产出 hard_ban 命中的扫描器替身。"""
+
+    def __init__(self, term: str = "占位禁词甲") -> None:
+        self.term = term
+        self.calls: list[str] = []
+
+    def scan_text(self, text: str, *, label: str = "") -> ScanReport:
+        self.calls.append(text)
+        if self.term in text:
+            return ScanReport(hits=[_hard_hit(self.term, text)])
+        return ScanReport()
+
+
+class _SelfHealRecordingAI(_RecordingAIService):
+    """支持流式初稿与非流式自愈/L2 调用的 AI 替身。"""
+
+    base_url = "https://api.example.com/v1"
+
+    def __init__(self, chunks=None, *, heal_handler=None):
+        super().__init__(chunks=chunks)
+        self.heal_handler = heal_handler
+        self.generate_text_calls: list[dict] = []
+
+    async def resolve_effective_window_tokens(self, model=None) -> int:
+        return 1_048_576
+
+    async def generate_text(self, *, prompt, **kwargs):
+        self.generate_text_calls.append({"prompt": prompt, **kwargs})
+        if self.heal_handler is not None:
+            return await self.heal_handler(prompt=prompt, **kwargs)
+        return {"content": "第二段：他提起常规代称的旧事，随后安静下来。"}
+
+
+def test_schema_enable_contract_l2_defaults_and_override():
+    gen_default = ChapterGenerateRequest(content_language="zh")
+    batch_default = BatchGenerateRequest(
+        start_chapter_number=1, count=1, content_language="zh"
+    )
+    assert gen_default.enable_contract_l2 is False
+    assert batch_default.enable_contract_l2 is False
+
+    gen_enabled = ChapterGenerateRequest(
+        content_language="zh", enable_contract_l2=True
+    )
+    batch_enabled = BatchGenerateRequest(
+        start_chapter_number=1,
+        count=1,
+        content_language="zh",
+        enable_contract_l2=True,
+    )
+    assert gen_enabled.enable_contract_l2 is True
+    assert batch_enabled.enable_contract_l2 is True
+
+
+@pytest.mark.anyio
+async def test_background_generation_self_heal_before_commit_and_outside_write_lock(
+    tmp_path, monkeypatch, generation_stubs
+):
+    scanner = _HardBanTermScanner("占位禁词甲")
+    _patch_scanner(monkeypatch, scanner)
+
+    draft_chunks = [
+        "第一段：河岸灯火在暮色里微亮。\n\n",
+        "第二段：他提起占位禁词甲的旧事，随后停住脚步。\n\n",
+        "第三段：夜风吹过木桥，众人各自散去。",
+    ]
+
+    async def _heal(*, prompt, **kwargs):
+        return {"content": "第二段：他提起常规代称的旧事，随后停住脚步。"}
+
+    ai = _SelfHealRecordingAI(chunks=draft_chunks, heal_handler=_heal)
+    lock = asyncio.Lock()
+
+    async def _fake_get_lock(_user_id: str):
+        return lock
+
+    monkeypatch.setattr(chapters_module, "get_db_write_lock", _fake_get_lock)
+
+    real_heal = chapters_module.run_surgical_self_heal
+    observed: dict = {}
+
+    async def _spy_heal(db, **kwargs):
+        observed["locked"] = lock.locked()
+        existing = await _fetch_chapter(db, kwargs["chapter"].id)
+        observed["db_content_before_heal"] = existing.content
+        return await real_heal(db, **kwargs)
+
+    monkeypatch.setattr(chapters_module, "run_surgical_self_heal", _spy_heal)
+
+    async with _db(tmp_path, "bg_self_heal.db") as db:
+        _project, _ch1, chapter_two = await _seed_generation_project(
+            db, "proj-bg-heal"
+        )
+        tracker = _RecordingTracker()
+        await _run_chapter_generation_bg(
+            task_input={"chapter_id": chapter_two.id, "target_word_count": 10},
+            db=db,
+            ai_service=ai,
+            tracker=tracker,
+            user_id=USER_ID,
+            task_id="task-bg-heal",
+        )
+        saved = await _fetch_chapter(db, chapter_two.id)
+
+    assert tracker.errors == []
+    assert observed["locked"] is False, "局部自愈必须在 write_lock 之外执行"
+    assert observed["db_content_before_heal"] == "", "自愈必须发生在落库前"
+    assert "占位禁词甲" not in saved.content
+    assert "常规代称" in saved.content
+    assert saved.word_count == len(saved.content)
+
+    gate_report = tracker.results[0]["gate_report"]
+    assert gate_report["passed"] is True
+    assert gate_report["self_heal"]["attempted"] is True
+    assert gate_report["self_heal"]["rolled_back"] is False
+    assert gate_report["self_heal"]["patched_blocks"] == 1
+
+
+@pytest.mark.anyio
+async def test_batch_generation_self_heal_and_rollback_preserves_draft(
+    tmp_path, monkeypatch, generation_stubs
+):
+    scanner = _HardBanTermScanner("占位禁词甲")
+    _patch_scanner(monkeypatch, scanner)
+
+    draft_chunks = [
+        "第一段：河岸灯火在暮色里微亮。\n\n",
+        "第二段：他提起占位禁词甲的旧事，随后停住脚步。\n\n",
+        "第三段：夜风吹过木桥，众人各自散去。",
+    ]
+    original_draft = "".join(draft_chunks)
+
+    # 1) 成功自愈并落库终稿（写锁外）
+    async def _heal_ok(*, prompt, **kwargs):
+        return {"content": "第二段：他提起常规代称的旧事，随后停住脚步。"}
+
+    real_heal = chapters_module.run_surgical_self_heal
+    observed: dict = {}
+
+    async def _spy_heal(db, **kwargs):
+        observed["locked"] = lock.locked()
+        existing = await _fetch_chapter(db, kwargs["chapter"].id)
+        observed["db_content_before_heal"] = existing.content
+        return await real_heal(db, **kwargs)
+
+    monkeypatch.setattr(chapters_module, "run_surgical_self_heal", _spy_heal)
+
+    async with _db(tmp_path, "batch_self_heal_ok.db") as db:
+        _project, _ch1, chapter_two = await _seed_generation_project(
+            db, "proj-batch-heal-ok"
+        )
+        lock = asyncio.Lock()
+        result_ok = await generate_single_chapter_for_batch(
+            db_session=db,
+            chapter=chapter_two,
+            user_id=USER_ID,
+            style_id=None,
+            target_word_count=10,
+            ai_service=_SelfHealRecordingAI(chunks=draft_chunks, heal_handler=_heal_ok),
+            write_lock=lock,
+        )
+        saved_ok = await _fetch_chapter(db, chapter_two.id)
+
+    assert observed["locked"] is False, "批量自愈必须在 write_lock 之外执行"
+    assert observed["db_content_before_heal"] == "", "批量自愈必须发生在落库前"
+    assert "占位禁词甲" not in saved_ok.content
+    assert "常规代称" in saved_ok.content
+    assert saved_ok.word_count == len(saved_ok.content)
+    assert result_ok["gate_report"]["passed"] is True
+    assert result_ok["gate_report"]["self_heal"]["attempted"] is True
+    assert result_ok["gate_report"]["self_heal"]["rolled_back"] is False
+
+    # 2) 自愈模型失败 -> 安全回退，初稿完整落库、不丢稿
+    monkeypatch.setattr(chapters_module, "run_surgical_self_heal", real_heal)
+
+    async def _heal_boom(*, prompt, **kwargs):
+        raise RuntimeError("模拟模型故障")
+
+    async with _db(tmp_path, "batch_self_heal_err.db") as db:
+        _project, _ch1, chapter_two = await _seed_generation_project(
+            db, "proj-batch-heal-err"
+        )
+        result_err = await generate_single_chapter_for_batch(
+            db_session=db,
+            chapter=chapter_two,
+            user_id=USER_ID,
+            style_id=None,
+            target_word_count=10,
+            ai_service=_SelfHealRecordingAI(chunks=draft_chunks, heal_handler=_heal_boom),
+            write_lock=asyncio.Lock(),
+        )
+        saved_err = await _fetch_chapter(db, chapter_two.id)
+
+    assert saved_err.content == original_draft
+    assert saved_err.word_count == len(original_draft)
+    assert result_err["gate_report"]["self_heal"]["attempted"] is True
+    assert result_err["gate_report"]["self_heal"]["rolled_back"] is True
+
+    # 3) 自愈后指标退化（仍含禁词且新增复读或错误） -> 安全回退，不丢稿
+    async def _heal_regress(*, prompt, **kwargs):
+        return {
+            "content": "第二段：他提起占位禁词甲的旧事，远处的钟声在夜色里缓缓回荡，随后停住脚步。"
+        }
+
+    async with _db(tmp_path, "batch_self_heal_reg.db") as db:
+        _project, _ch1, chapter_two = await _seed_generation_project(
+            db, "proj-batch-heal-reg"
+        )
+        result_reg = await generate_single_chapter_for_batch(
+            db_session=db,
+            chapter=chapter_two,
+            user_id=USER_ID,
+            style_id=None,
+            target_word_count=10,
+            ai_service=_SelfHealRecordingAI(
+                chunks=draft_chunks, heal_handler=_heal_regress
+            ),
+            write_lock=asyncio.Lock(),
+        )
+        saved_reg = await _fetch_chapter(db, chapter_two.id)
+
+    assert saved_reg.content == original_draft
+    assert saved_reg.word_count == len(original_draft)
+    assert result_reg["gate_report"]["self_heal"]["attempted"] is True
+    assert result_reg["gate_report"]["self_heal"]["rolled_back"] is True
+
+
+@pytest.mark.anyio
+async def test_optional_contract_l2_flag_controls_l2_and_pre_commit_self_heal(
+    tmp_path, monkeypatch, generation_stubs
+):
+    scanner = _StubScanner()
+    _patch_scanner(monkeypatch, scanner)
+
+    draft_chunks = [
+        "第一段：黎明前他沿着河堤行走。\n\n",
+        "第二段：他在正午时分直接跳过前置约定离开。\n\n",
+        "第三段：城门外风声渐起。",
+    ]
+
+    l2_calls: list[dict] = []
+
+    async def _fake_l2(**kwargs):
+        l2_calls.append(kwargs)
+        return [
+            PatchTarget(
+                paragraph_index=1,
+                source="contract_l2",
+                severity="high",
+                reason="与大纲时间线矛盾",
+                fix_hint="改写为黎明前按约定交接后离开",
+            ).to_dict()
+        ]
+
+    monkeypatch.setattr(chapters_module, "run_contract_check_l2", _fake_l2)
+
+    async def _heal_l2(*, prompt, **kwargs):
+        return {"content": "第二段：他在黎明前按约定交接完毕后才缓缓离开。"}
+
+    # 默认 enable_contract_l2=False：不触发 L2
+    async with _db(tmp_path, "bg_l2_off.db") as db:
+        _project, _ch1, chapter_two = await _seed_generation_project(
+            db, "proj-l2-off"
+        )
+        tracker_off = _RecordingTracker()
+        await _run_chapter_generation_bg(
+            task_input={"chapter_id": chapter_two.id, "target_word_count": 10},
+            db=db,
+            ai_service=_SelfHealRecordingAI(chunks=draft_chunks, heal_handler=_heal_l2),
+            tracker=tracker_off,
+            user_id=USER_ID,
+            task_id="task-l2-off",
+        )
+
+    assert l2_calls == []
+    report_off = tracker_off.results[0]["gate_report"]
+    assert report_off["level"] == "L1"
+    assert report_off["self_heal"]["attempted"] is False
+
+    # 显式开启 enable_contract_l2=True：触发 L2、合并为 L1+L2 并参与落库前自愈
+    real_heal = chapters_module.run_surgical_self_heal
+    captured_input_gate: dict = {}
+
+    async def _spy_heal(db, **kwargs):
+        captured_input_gate.update(kwargs["gate_report"])
+        return await real_heal(db, **kwargs)
+
+    monkeypatch.setattr(chapters_module, "run_surgical_self_heal", _spy_heal)
+
+    async with _db(tmp_path, "bg_l2_on.db") as db:
+        _project, _ch1, chapter_two = await _seed_generation_project(
+            db, "proj-l2-on"
+        )
+        tracker_on = _RecordingTracker()
+        await _run_chapter_generation_bg(
+            task_input={
+                "chapter_id": chapter_two.id,
+                "target_word_count": 10,
+                "enable_contract_l2": True,
+            },
+            db=db,
+            ai_service=_SelfHealRecordingAI(chunks=draft_chunks, heal_handler=_heal_l2),
+            tracker=tracker_on,
+            user_id=USER_ID,
+            task_id="task-l2-on",
+        )
+        saved_on = await _fetch_chapter(db, chapter_two.id)
+
+    assert len(l2_calls) == 1
+    assert captured_input_gate["level"] == "L1+L2"
+    assert captured_input_gate["contract_l2_hit_count"] == 1
+    assert "黎明前按约定交接完毕" in saved_on.content
+    assert saved_on.word_count == len(saved_on.content)
+
+    report_on = tracker_on.results[0]["gate_report"]
+    assert report_on["self_heal"]["attempted"] is True
+    assert report_on["self_heal"]["rolled_back"] is False
+    assert report_on["self_heal"]["l2_reverified"] is False
+
+
+def _parse_sse_events(body: str) -> list[tuple[str | None, dict]]:
+    events: list[tuple[str | None, dict]] = []
+    for block in body.split("\n\n"):
+        lines = [ln for ln in block.splitlines() if ln.strip() and not ln.startswith(":")]
+        if not lines:
+            continue
+        event_name: str | None = None
+        data_lines: list[str] = []
+        for ln in lines:
+            if ln.startswith("event:"):
+                event_name = ln.split(":", 1)[1].strip()
+            elif ln.startswith("data:"):
+                data_lines.append(ln.split(":", 1)[1].strip())
+        if data_lines:
+            events.append((event_name, json.loads("\n".join(data_lines))))
+    return events
+
+
+def test_stream_generation_emits_gate_result_before_done_and_supports_contract_l2(
+    tmp_path, monkeypatch, generation_stubs
+):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+
+    from app.api.settings import get_user_ai_service
+    from app.core.errors import register_exception_handlers
+
+    scanner = _HardBanTermScanner("占位禁词甲")
+    _patch_scanner(monkeypatch, scanner)
+
+    db_path = tmp_path / "stream_gate.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    draft_chunks = [
+        f"第一段：{_PIECE * 22}\n\n",
+        f"第二段：他提起占位禁词甲的旧事，{_PIECE * 22}",
+    ]
+    expected_draft = "".join(draft_chunks)
+
+    async def _setup():
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with session_factory() as session:
+            proj1 = _make_project("proj-stream-gate-1")
+            proj1.outline_mode = "one-to-many"
+            ch_l1 = _make_chapter("proj-stream-gate-ch1", proj1.id, 1, "")
+
+            proj2 = _make_project("proj-stream-gate-2")
+            proj2.outline_mode = "one-to-many"
+            ch_l2 = _make_chapter("proj-stream-gate-ch2", proj2.id, 1, "")
+            session.add_all([proj1, ch_l1, proj2, ch_l2])
+            await session.commit()
+
+    asyncio.run(_setup())
+
+    async def _fake_get_db(_request: Request):
+        async with session_factory() as session:
+            yield session
+
+    monkeypatch.setattr(chapters_module, "get_db", _fake_get_db)
+
+    async def _forbid_self_heal(*args, **kwargs):
+        raise AssertionError("流式生成不应执行自动自愈")
+
+    monkeypatch.setattr(chapters_module, "run_surgical_self_heal", _forbid_self_heal)
+
+    async def _fake_l2(**kwargs):
+        return [
+            {
+                "paragraph_index": 0,
+                "source": "contract_l2",
+                "severity": "high",
+                "reason": "剧情契约偏移",
+                "fix_hint": "补充大纲核心交接动作",
+                "matched_text": "",
+                "source_chapters": [],
+            }
+        ]
+
+    monkeypatch.setattr(chapters_module, "run_contract_check_l2", _fake_l2)
+
+    fake_ai = _SelfHealRecordingAI(chunks=draft_chunks)
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(chapters_module.router)
+    app.dependency_overrides[get_user_ai_service] = lambda: fake_ai
+
+    @app.middleware("http")
+    async def _fake_auth(request: Request, call_next):
+        request.state.user_id = USER_ID
+        return await call_next(request)
+
+    try:
+        client = TestClient(app, raise_server_exceptions=False)
+
+        # 1) 默认 L1：gate_result 严格位于 done 之前，流式正文不被覆盖
+        resp_l1 = client.post(
+            "/chapters/proj-stream-gate-ch1/generate-stream",
+            json={"target_word_count": 500, "content_language": "zh"},
+        )
+        assert resp_l1.status_code == 200
+        events_l1 = _parse_sse_events(resp_l1.text)
+        gate_idx = [i for i, (ev, _) in enumerate(events_l1) if ev == "gate_result"]
+        done_idx = [
+            i for i, (ev, data) in enumerate(events_l1) if ev is None and data.get("type") == "done"
+        ]
+        assert len(gate_idx) == 1
+        assert len(done_idx) == 1
+        assert gate_idx[0] < done_idx[0]
+
+        gate_payload = events_l1[gate_idx[0]][1]
+        assert gate_payload["available"] is True
+        assert gate_payload["passed"] is False
+        assert gate_payload["level"] == "L1"
+        assert "patch_targets" in gate_payload and len(gate_payload["patch_targets"]) >= 1
+
+        async def _load_ch(cid: str) -> Chapter:
+            async with session_factory() as session:
+                return await _fetch_chapter(session, cid)
+
+        saved_ch1 = asyncio.run(_load_ch("proj-stream-gate-ch1"))
+        assert saved_ch1.content == expected_draft
+
+        # 2) 开启 enable_contract_l2=True：触发 L2 并推送 level="L1+L2"
+        resp_l2 = client.post(
+            "/chapters/proj-stream-gate-ch2/generate-stream",
+            json={
+                "target_word_count": 500,
+                "content_language": "zh",
+                "enable_contract_l2": True,
+            },
+        )
+        assert resp_l2.status_code == 200
+        events_l2 = _parse_sse_events(resp_l2.text)
+        gate_idx_2 = [i for i, (ev, _) in enumerate(events_l2) if ev == "gate_result"]
+        done_idx_2 = [
+            i for i, (ev, data) in enumerate(events_l2) if ev is None and data.get("type") == "done"
+        ]
+        assert len(gate_idx_2) == 1
+        assert gate_idx_2[0] < done_idx_2[0]
+        gate_payload_2 = events_l2[gate_idx_2[0]][1]
+        assert gate_payload_2["level"] == "L1+L2"
+        assert gate_payload_2["contract_l2_hit_count"] == 1
+        assert any(
+            t["source"] == "contract_l2" for t in gate_payload_2["patch_targets"]
+        )
+    finally:
+        app.dependency_overrides.clear()
+        asyncio.run(engine.dispose())
+

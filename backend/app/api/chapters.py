@@ -29,7 +29,6 @@ from app.services.chapter_generation_guard import (
     ChapterCheckpointer,
     build_continuation_block,
     build_resume_plan,
-    length_guidance_range,
     needs_top_up,
     restore_before_top_up,
     top_up_max_tokens,
@@ -58,17 +57,20 @@ from app.models.batch_generation_task import BatchGenerationTask
 from app.models.regeneration_task import RegenerationTask
 from app.models.background_task import BackgroundTask
 from app.services.cascade_cleanup import delete_chapter_children
-from app.services.style_anchors import ANCHOR_HEADER, append_project_style_anchors
-from app.services.style_profile import (
-    extract_rendered_do_items,
-    extract_rendered_ending_habits,
-    extract_rendered_impression,
-    extract_rendered_metrics,
-    extract_rendered_rare_markers,
-    extract_rendered_signature_words,
-    profile_preset_id,
-    render_style_tail_block,
-    style_content_language,
+from app.services.style_anchors import append_project_style_anchors
+from app.services.style_profile import profile_preset_id
+from app.services.partial_rewrite_helpers import (
+    CONTINUE_PREFIXES_TO_REMOVE,
+    STYLE_CORE_RULES_HEADER,
+    _append_hard_limits_tail,
+    _append_partial_tail_blocks,
+    _append_style_tail,
+    _clean_partial_generated_text,
+    _extract_anchor_block,
+    _length_floor_note,
+    build_partial_rewrite_prompt,
+    extract_style_core_rules,
+    strip_anchor_block,
 )
 from app.services.style_volumes import parse_volume_preset_id, resolve_volume_for_chapter
 from app.schemas.chapter import (
@@ -115,6 +117,11 @@ from app.services.chapter_regenerator import (
     STYLE_CHECK_UNAVAILABLE,
     compute_style_check_safely,
 )
+from app.services.chapter_contract_l2 import (
+    merge_l2_targets_into_gate_report,
+    run_contract_check_l2,
+)
+from app.services.chapter_surgical_patcher import run_surgical_self_heal
 from app.services.chapter_verify_gate import run_chapter_verify_gate_l1
 from app.services.language_resolver import resolve_user_generation_language
 from app.logger import get_logger
@@ -579,94 +586,6 @@ def _log_budget_capability_failure(exc: BaseException, *, model: Optional[str], 
         )
 
 
-STYLE_CORE_RULES_HEADER = "【核心文风】"
-
-
-def strip_anchor_block(text: Optional[str]) -> str:
-    """从风格文本中剥离语感锚点段（仅保留风格规则本体），避免在 System Prompt 中重复注入。"""
-    body = text or ""
-    index = body.find(ANCHOR_HEADER)
-    if index < 0:
-        return body.strip()
-    return body[:index].strip()
-
-
-def extract_style_core_rules(
-    style_content: Optional[str],
-    *,
-    max_chars: int = 150,
-) -> str:
-    """从无结构化画像的自由文本风格中确定性提取 `【核心文风】` 节（超限截断并告警）。"""
-    body = strip_anchor_block(style_content)
-    if not body:
-        return ""
-    index = body.find(STYLE_CORE_RULES_HEADER)
-    if index < 0:
-        return ""
-    after = body[index + len(STYLE_CORE_RULES_HEADER):]
-    next_section = after.find("\n【")
-    section = (after[:next_section] if next_section >= 0 else after).strip()
-    if not section:
-        return ""
-    if max_chars > 0 and len(section) > max_chars:
-        logger.warning(
-            f"⚠️ 【核心文风】内容长度 {len(section)} 字超过上限 {max_chars} 字，已确定性截断"
-        )
-        return section[:max_chars].rstrip()
-    return section
-
-
-def _extract_anchor_block(text: str) -> str:
-    """从风格内容里取出「原文语感锚点」段（没有则空串）。
-
-    匹配的是 `style_anchors.ANCHOR_HEADER`（标题的唯一来源，全串匹配）。定位不到却
-    见到"语感锚点"字样时留 warning：那说明渲染头被改过而这里没同步，锚点会静默消失。
-    """
-    body = text or ""
-    index = body.find(ANCHOR_HEADER)
-    if index < 0:
-        if "语感锚点" in body:
-            logger.warning(
-                "⚠️ 风格内容里出现「语感锚点」但无法按渲染头定位，原文样本未注入"
-                "（检查 style_anchors.ANCHOR_HEADER 是否被改过而这里没同步）"
-            )
-        return ""
-    block = body[index:].strip()
-    if "\n【" in block:
-        logger.warning(
-            "⚠️ 原文锚点段之后还有其它【…】小节，已被一并当作样本复制进尾块"
-            "（锚点应为 style_content 的最后一块）"
-        )
-    return block
-
-
-def _length_floor_note(target_chars: Optional[int], language: str) -> str:
-    """生成「篇幅引导」近因尾注（target ± 15%，不做硬限）；无目标字数时返回空串。
-
-    这段文本贴在 User Prompt 最末尾（最强近因位置），必须与
-    ``chapter_generation_guard.length_guidance_range`` 同源：模板里即使残留旧口径，
-    模型最后读到的仍是这里的区间。
-    """
-    guidance = length_guidance_range(target_chars)
-    if not guidance:
-        return ""
-    low, high = guidance
-    target = int(target_chars)
-    if (language or "").lower().startswith("en"):
-        return (
-            f"\n\n【Length guidance】Target about {target} characters for this chapter "
-            f"(acceptable range {low}–{high}). Close the chapter naturally once it is met: "
-            "do not pad with filler, do not cut off a scene mid-way, and do not write this "
-            "chapter's ending into the next chapter's plot. Start writing now."
-        )
-    return (
-        f"\n\n【篇幅引导】本章目标约 {target} 字，可接受区间约 {low}–{high} 字"
-        f"（明显低于 {low} 视为偏短，高于 {high} 视为偏长）。"
-        "达标即可自然收束：不要为凑字数注水，也不要在情节未完成时草草收尾，"
-        "更不要抢写下一章大纲中的情节。现在开始创作本章正文。"
-    )
-
-
 def _build_generation_system_prompt(
     style_content: Optional[str],
     skill_key: Optional[str],
@@ -729,65 +648,6 @@ def _build_generation_system_prompt(
     return "\n\n".join(parts) if parts else None
 
 
-def _append_style_tail(
-    prompt: str,
-    style_content: Optional[str],
-    target_chars: Optional[int] = None,
-) -> str:
-    """把实测「写作规格」+ 语感锚点贴在用户提示词末尾（近因位置）。"""
-    text = style_content or ""
-    metrics = extract_rendered_metrics(text)
-    language = style_content_language(text)
-    impression = extract_rendered_impression(text)
-    rare_markers = extract_rendered_rare_markers(text)
-    signature_words = extract_rendered_signature_words(text)
-    do_items = extract_rendered_do_items(text)
-    ending_habits = extract_rendered_ending_habits(text)
-    block = render_style_tail_block(
-        metrics,
-        language=language,
-        impression=impression,
-        rare_markers=rare_markers,
-        signature_words=signature_words,
-        do_items=do_items,
-        ending_habits=ending_habits,
-    )
-    if not block and ("文笔画像" in text or "style profile" in text.lower()):
-        # 有画像却取不到指标 = 渲染措辞与正则脱节，尾块会静默消失（回到被上下文稀释的
-        # 原始缺陷）。这里必须留痕，不能静默退化。
-        logger.warning("⚠️ 画像量化指标解析失败，写作规格尾块未注入（检查渲染措辞与正则是否一致）")
-
-    if not block:
-        core_rules = extract_style_core_rules(text)
-        if core_rules:
-            block = f"【核心文风（近因提醒）】\n{core_rules}"
-
-    anchor = _extract_anchor_block(text)
-    if anchor and anchor not in block:
-        sample_hint = "以下为本书原文语感样本：只模仿句法与叙述节奏，禁止复述、改写或引用其中内容。"
-        block = f"{block}\n\n{sample_hint}\n{anchor}" if block else f"{sample_hint}\n{anchor}"
-    floor_note = _length_floor_note(target_chars, language)
-    if floor_note:
-        # 篇幅软提倡对"有没有画像"都成立：它参考的是篇幅，不是文风。
-        block = f"{block}{floor_note}" if block else floor_note.strip()
-    return f"{prompt}\n{block}" if block else prompt
-
-
-def _append_hard_limits_tail(prompt: str, hard_limits: Optional[str]) -> str:
-    """把从 world_rules【硬红线】提取的硬边界追加在风格尾块之前（P0 近因位置）。"""
-    text = (hard_limits or "").strip()
-    if not text:
-        return prompt
-    return (
-        prompt
-        + "\n\n<hard_limits priority=\"P0\">\n"
-        + "【世界规则硬红线 - 严禁突破】\n"
-        + "（以下硬红线属幕后隐性护栏：严禁突破，亦严禁原句照抄进正文或机械报数字/报境界）\n"
-        + text
-        + "\n</hard_limits>"
-    )
-
-
 def _append_generation_context_blocks(
     prompt: str,
     chapter_context: Any,
@@ -822,49 +682,6 @@ def _append_generation_tail_blocks(
     prompt = _append_hard_limits_tail(prompt, extract_world_hard_limits(world_rules))
     prompt = _append_style_tail(prompt, style_content, target_chars)
     return prompt
-
-
-def _append_partial_tail_blocks(
-    prompt: str,
-    *,
-    world_rules: Optional[str] = None,
-    style_content: Optional[str] = None,
-) -> str:
-    """统一装配局部重写 / 续写路径的近因尾块（hard_limits → 无篇幅下限的 style_tail）。"""
-    prompt = _append_hard_limits_tail(prompt, extract_world_hard_limits(world_rules))
-    prompt = _append_style_tail(prompt, style_content)
-    return prompt
-
-
-def build_partial_rewrite_prompt(
-    *,
-    template: str,
-    context_before: str,
-    selected_text: str,
-    context_after: str,
-    user_instructions: str,
-    length_requirement: str,
-    style_content: Optional[str] = None,
-    world_rules: Optional[str] = None,
-    content_language: Optional[str] = None,
-) -> str:
-    """构建局部重写完整 Prompt（纯函数，供 HTTP 局部重写与后续自动定向修复共用）。"""
-    prompt = PromptService.format_prompt(
-        template,
-        context_before=context_before if context_before else "（这是章节开头）",
-        original_word_count=len(selected_text),
-        selected_text=selected_text,
-        context_after=context_after if context_after else "（这是章节结尾）",
-        user_instructions=user_instructions,
-        length_requirement=length_requirement,
-        style_content=style_content if style_content else "保持与原文一致的叙事风格",
-        content_language=content_language,
-    )
-    return _append_partial_tail_blocks(
-        prompt,
-        world_rules=world_rules,
-        style_content=style_content,
-    )
 
 
 def _extract_chapter_numbers(message: str) -> set[int]:
@@ -2645,6 +2462,7 @@ async def generate_chapter_content_stream(
     custom_model = generate_request.model if hasattr(generate_request, 'model') else None
     temp_narrative_perspective = generate_request.narrative_perspective if hasattr(generate_request, 'narrative_perspective') else None
     skill_key = generate_request.skill_key if hasattr(generate_request, 'skill_key') else None
+    enable_contract_l2 = bool(getattr(generate_request, "enable_contract_l2", False))
     # 预先验证章节存在性（使用临时会话）
     async for temp_db in get_db(request):
         try:
@@ -3229,6 +3047,25 @@ async def generate_chapter_content_stream(
                 style_check = await compute_style_check_safely(
                     db_session, project, full_content
                 )
+
+                # 确定性门禁（只读、非阻塞）：推送 gate_result SSE 事件，不修改流式正文
+                gate_report = await _run_verify_gate_safely(
+                    db_session,
+                    user_id=current_user_id,
+                    project=project,
+                    chapter=current_chapter,
+                    content=full_content,
+                    style_content=style_content,
+                    ai_service=user_ai_service,
+                    enable_contract_l2=enable_contract_l2,
+                    chapter_outline=getattr(chapter_context, "chapter_outline", None) or "",
+                    world_hard_limits=extract_world_hard_limits(getattr(project, "world_rules", None)),
+                    characters_info=getattr(chapter_context, "chapter_characters", None) or "",
+                    previous_ending=getattr(chapter_context, "continuation_point", None) or "",
+                    content_language=generation_language or "zh",
+                    model=custom_model,
+                    log_prefix="流式生成 - ",
+                )
                 
                 # === 完成阶段 ===
                 yield await tracker.complete("创作完成！", code="progress.done")
@@ -3247,6 +3084,12 @@ async def generate_chapter_content_stream(
                         'task_id': task_id,
                         'message': '章节分析已开始'
                     }
+                )
+
+                # 推送门禁结果事件（必须在 done 之前）
+                yield await SSEResponse.send_event(
+                    event="gate_result",
+                    data=gate_report,
                 )
                 
                 # 发送完成信号
@@ -3325,6 +3168,7 @@ async def generate_chapter_content_background(
             "style_anchor_chars": generate_request.style_anchor_chars,
             "style_anchor_count": generate_request.style_anchor_count,
             "reasoning_effort": generate_request.reasoning_effort,
+            "enable_contract_l2": generate_request.enable_contract_l2,
         },
         db=db
     )
@@ -3360,6 +3204,7 @@ async def generate_chapter_content_background(
                         "style_anchor_chars": generate_request.style_anchor_chars,
                         "style_anchor_count": generate_request.style_anchor_count,
                         "reasoning_effort": generate_request.reasoning_effort,
+                        "enable_contract_l2": generate_request.enable_contract_l2,
                     },
                     db=bg_db,
                     ai_service=bg_ai_service,
@@ -3726,6 +3571,125 @@ async def _run_verify_gate_l1_safely(
     return gate_report
 
 
+async def _run_verify_gate_safely(
+    db,
+    *,
+    user_id: str,
+    project,
+    chapter,
+    content: str,
+    style_content=None,
+    ai_service=None,
+    enable_contract_l2: bool = False,
+    chapter_outline: str = "",
+    world_hard_limits: str = "",
+    characters_info: str = "",
+    previous_ending: str = "",
+    content_language: str = "zh",
+    model: Optional[str] = None,
+    log_prefix: str = "",
+) -> dict:
+    """执行 ChapterVerifyGate L1（及可选 L2）；任何异常都安全降级，绝不阻断落库或任务成功。"""
+    gate_report = await _run_verify_gate_l1_safely(
+        db,
+        user_id=user_id,
+        project=project,
+        chapter=chapter,
+        content=content,
+        style_content=style_content,
+        log_prefix=log_prefix,
+    )
+    if (
+        enable_contract_l2
+        and gate_report.get("available", True)
+        and ai_service is not None
+    ):
+        try:
+            l2_targets = await run_contract_check_l2(
+                ai_service=ai_service,
+                content=content,
+                chapter_outline=chapter_outline,
+                world_hard_limits=world_hard_limits,
+                characters_info=characters_info,
+                previous_ending=previous_ending,
+                language=content_language or "zh",
+                model=model,
+            )
+            gate_report = merge_l2_targets_into_gate_report(gate_report, l2_targets)
+        except Exception as exc:  # noqa: BLE001 - L2 失败必须降级
+            logger.warning(
+                f"🛡️ {log_prefix}章节门禁 L2 执行失败（已忽略）: {type(exc).__name__}"
+            )
+    return gate_report
+
+
+async def _run_pre_commit_gate_and_self_heal(
+    db,
+    *,
+    ai_service,
+    user_id: str,
+    project,
+    chapter,
+    content: str,
+    style_content=None,
+    enable_contract_l2: bool = False,
+    chapter_outline: str = "",
+    world_hard_limits: str = "",
+    characters_info: str = "",
+    previous_ending: str = "",
+    content_language: str = "zh",
+    model: Optional[str] = None,
+    log_prefix: str = "",
+) -> tuple[str, dict]:
+    """落库前在写锁之外执行门禁评估与局部外科自愈；任何异常均安全回退初稿。"""
+    gate_report = await _run_verify_gate_safely(
+        db,
+        user_id=user_id,
+        project=project,
+        chapter=chapter,
+        content=content,
+        style_content=style_content,
+        ai_service=ai_service,
+        enable_contract_l2=enable_contract_l2,
+        chapter_outline=chapter_outline,
+        world_hard_limits=world_hard_limits,
+        characters_info=characters_info,
+        previous_ending=previous_ending,
+        content_language=content_language,
+        model=model,
+        log_prefix=log_prefix,
+    )
+    try:
+        healed_content, updated_report = await run_surgical_self_heal(
+            db,
+            ai_service=ai_service,
+            user_id=user_id,
+            project=project,
+            chapter=chapter,
+            content=content,
+            gate_report=gate_report,
+            style_content=style_content,
+            content_language=content_language or "zh",
+            model=model,
+        )
+    except Exception as exc:  # noqa: BLE001 - 自愈异常绝不丢稿
+        logger.warning(
+            f"🩹 {log_prefix}章节局部自愈执行异常（已保留初稿）: {type(exc).__name__}"
+        )
+        return content, gate_report
+
+    self_heal_info = updated_report.get("self_heal") or {}
+    if self_heal_info.get("attempted"):
+        chapter_number = getattr(chapter, "chapter_number", None)
+        logger.info(
+            f"🩹 {log_prefix}第{chapter_number}章局部自愈: "
+            f"patched_blocks={self_heal_info.get('patched_blocks', 0)} "
+            f"rolled_back={self_heal_info.get('rolled_back', False)} "
+            f"rollback_reason={self_heal_info.get('rollback_reason')}"
+        )
+    return healed_content, updated_report
+
+
 async def _run_chapter_generation_bg(
     task_input: dict,
     db: AsyncSession,
@@ -3748,6 +3712,7 @@ async def _run_chapter_generation_bg(
     enable_mcp = task_input.get("enable_mcp", True)
     reasoning_effort = task_input.get("reasoning_effort")
     skill_key = task_input.get("skill_key")
+    enable_contract_l2 = bool(task_input.get("enable_contract_l2", False))
     write_lock = await get_db_write_lock(user_id)
 
     # === 加载阶段 ===
@@ -4129,6 +4094,31 @@ async def _run_chapter_generation_bg(
                 f"{type(exc).__name__}: {exc}"
             )
 
+    if await tracker.check_cancelled():
+        return
+
+    # 落库前门禁与局部外科自愈（严格置于 write_lock 之外，异常安全回退初稿）
+    full_content, gate_report = await _run_pre_commit_gate_and_self_heal(
+        db,
+        ai_service=ai_service,
+        user_id=user_id,
+        project=project,
+        chapter=current_chapter,
+        content=full_content,
+        style_content=style_content,
+        enable_contract_l2=enable_contract_l2,
+        chapter_outline=getattr(chapter_context, "chapter_outline", None) or "",
+        world_hard_limits=extract_world_hard_limits(getattr(project, "world_rules", None)),
+        characters_info=getattr(chapter_context, "chapter_characters", None) or "",
+        previous_ending=getattr(chapter_context, "continuation_point", None) or "",
+        content_language=generation_language or "zh",
+        model=custom_model,
+        log_prefix="后台生成 - ",
+    )
+
+    if await tracker.check_cancelled():
+        return
+
     # === 保存阶段 ===
     await tracker.saving("正在保存章节...", 0.3)
 
@@ -4200,17 +4190,6 @@ async def _run_chapter_generation_bg(
 
     # issue #254 P2：生成后文笔一致性自检（只读，失败降级为 available=False）
     style_check = await compute_style_check_safely(db, project, full_content)
-
-    # 确定性门禁 L1：只读、非阻塞，严格置于落库写锁之外（不中断任务）
-    gate_report = await _run_verify_gate_l1_safely(
-        db,
-        user_id=user_id,
-        project=project,
-        chapter=current_chapter,
-        content=full_content,
-        style_content=style_content,
-        log_prefix="后台生成 - ",
-    )
 
     await tracker.set_result({
         "chapter_id": chapter_id,
@@ -4990,6 +4969,7 @@ async def batch_generate_chapters_in_order(
             narrative_perspective=batch_request.narrative_perspective,
             content_language=batch_request.content_language,
             reasoning_effort=batch_request.reasoning_effort,
+            enable_contract_l2=batch_request.enable_contract_l2,
         ),
         batch_id=batch_id,
         user_id=user_id,
@@ -5212,6 +5192,7 @@ async def execute_batch_generation_in_order(
     narrative_perspective: Optional[str] = None,
     content_language: Optional[str] = None,
     reasoning_effort: Optional[str] = None,
+    enable_contract_l2: bool = False,
 ):
     """
     按顺序执行批量生成任务（后台任务）
@@ -5430,6 +5411,7 @@ async def execute_batch_generation_in_order(
                             content_language=content_language,
                             anchor_override=task.anchor_settings,
                             reasoning_effort=reasoning_effort,
+                            enable_contract_l2=enable_contract_l2,
                         ) or {}
 
                         # issue #254 P2：批量生成后的文笔一致性自检结果
@@ -5788,6 +5770,7 @@ async def generate_single_chapter_for_batch(
     content_language: Optional[str] = None,
     anchor_override: Optional[dict] = None,
     reasoning_effort: Optional[str] = None,
+    enable_contract_l2: bool = False,
 ) -> dict:
     """
     为批量生成执行单个章节的生成（非流式）
@@ -6170,6 +6153,29 @@ async def generate_single_chapter_for_batch(
     if await _is_batch_cancelled():
         logger.info(f"🛑 批量生成保存前被取消: batch={batch_id}, chapter={chapter.id}")
         raise Exception("批量生成任务已取消")
+
+    # 落库前门禁与局部外科自愈（严格置于 write_lock 之外，异常安全回退初稿）
+    full_content, gate_report = await _run_pre_commit_gate_and_self_heal(
+        db_session,
+        ai_service=ai_service,
+        user_id=user_id,
+        project=project,
+        chapter=chapter,
+        content=full_content,
+        style_content=style_content,
+        enable_contract_l2=enable_contract_l2,
+        chapter_outline=getattr(chapter_context, "chapter_outline", None) or "",
+        world_hard_limits=extract_world_hard_limits(getattr(project, "world_rules", None)),
+        characters_info=getattr(chapter_context, "chapter_characters", None) or "",
+        previous_ending=getattr(chapter_context, "continuation_point", None) or "",
+        content_language=generation_language or "zh",
+        model=custom_model,
+        log_prefix="批量生成 - ",
+    )
+
+    if await _is_batch_cancelled():
+        logger.info(f"🛑 批量生成自愈后被取消: batch={batch_id}, chapter={chapter.id}")
+        raise Exception("批量生成任务已取消")
     
     # 更新章节内容到数据库（issue #327：重试整个写单元，失败前先保住正文）
     new_word_count = await _save_batch_chapter_content(
@@ -6188,17 +6194,6 @@ async def generate_single_chapter_for_batch(
 
     # issue #254 P2：生成后文笔一致性自检（只读，失败降级为 available=False）
     style_check = await compute_style_check_safely(db_session, project, full_content)
-
-    # 确定性门禁 L1：只读、非阻塞，严格置于落库写锁之外（不中断任务）
-    gate_report = await _run_verify_gate_l1_safely(
-        db_session,
-        user_id=user_id,
-        project=project,
-        chapter=chapter,
-        content=full_content,
-        style_content=style_content,
-        log_prefix="批量生成 - ",
-    )
 
     # 🔮 批量生成后自动标记计划在本章埋入的伏笔
     try:
@@ -6694,28 +6689,6 @@ async def update_chapter_expansion_plan(
 
 
 # ==================== 局部重写相关API ====================
-
-CONTINUE_PREFIXES_TO_REMOVE = [
-    "重写后：", "重写后:", "改写后：", "改写后:",
-    "以下是重写后的内容：", "以下是重写后的内容:",
-    "重写内容：", "重写内容:"
-]
-
-
-def _clean_partial_generated_text(text: str) -> str:
-    """清理生成输出：strip → 常见AI前缀 → 首尾引号（rewrite/continue 共用）。"""
-    text = text.strip()
-    for prefix in CONTINUE_PREFIXES_TO_REMOVE:
-        if text.startswith(prefix):
-            text = text[len(prefix):].strip()
-            break
-    if (text.startswith('"') and text.endswith('"')) or \
-       (text.startswith("'") and text.endswith("'")):
-        text = text[1:-1]
-    if (text.startswith('「') and text.endswith('」')) or \
-       (text.startswith('『') and text.endswith('』')):
-        text = text[1:-1]
-    return text
 
 
 def _strip_anchor_echo(text: str, anchor_text: str) -> str:
