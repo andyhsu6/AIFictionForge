@@ -344,3 +344,24 @@ def test_performance_hot_path_verbatim_multi_paragraph_under_50ms() -> None:
 
     assert elapsed < 0.05, f"热路径耗时 {elapsed * 1000:.1f}ms，超过 50ms 上限"
     assert len(hits) >= 30
+
+
+def test_phase_shifted_self_repeat_finds_true_longest_match() -> None:
+    # 历史章内部存在同一 8 字前缀的两次出现：第一处后断掉（10 字），
+    # 第二处从偏移 +1 开始延续出完整 20 字最长复读，不能被 covered_end 剪枝漏报。
+    prefix = "甲乙丙丁戊己庚辛"  # 8 字
+    longest = "乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌"  # 20 字，从 prefix[1:] 延续
+    current = "甲" + longest  # 21 字，前 10 字匹配历史第一处，后 20 字匹配历史第二处
+    recent = [
+        {
+            "chapter_number": 1,
+            "content": prefix + "壬癸" + "无关阻隔词。" + longest,
+        }
+    ]
+
+    hits = detect_cross_chapter_repetitions(current, recent)
+
+    matched_texts = [hit.matched_text for hit in hits]
+    assert longest in matched_texts
+    for hit in hits:
+        assert hit.matched_text in recent[0]["content"]

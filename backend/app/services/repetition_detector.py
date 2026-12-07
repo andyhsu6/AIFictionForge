@@ -280,13 +280,17 @@ def _detect_cjk(
         return []
 
     index: dict[str, int] = {}
+    multi_occ_grams: set[str] = set()
     for recent_index, (_number, _original, masked) in enumerate(recent):
         bit = 1 << recent_index
         for run_match in _CJK_RUN_RE.finditer(masked):
             run = run_match.group()
             for offset in range(len(run) - cjk_min_len + 1):
                 gram = run[offset : offset + cjk_min_len]
-                index[gram] = index.get(gram, 0) | bit
+                prev_mask = index.get(gram, 0)
+                if prev_mask & bit:
+                    multi_occ_grams.add(gram)
+                index[gram] = prev_mask | bit
 
     if not index:
         return []
@@ -300,6 +304,7 @@ def _detect_cjk(
             run_start = run_match.start()
             intervals: list[tuple[int, int, set[int]]] = []
             covered_end: dict[int, int] = {}
+            covered_diag_end: dict[tuple[int, int], int] = {}
             run_len = len(run)
 
             for offset in range(run_len - cjk_min_len + 1):
@@ -309,18 +314,23 @@ def _detect_cjk(
                     continue
 
                 base_end = offset + cjk_min_len
+                is_multi = gram in multi_occ_grams
                 remaining = mask
                 while remaining:
                     lowbit = remaining & -remaining
                     cid = lowbit.bit_length() - 1
                     remaining ^= lowbit
-                    if covered_end.get(cid, -1) >= base_end:
+                    if not is_multi and covered_end.get(cid, -1) >= base_end:
                         continue
                     recent_text = recent[cid][2]
                     recent_len = len(recent_text)
-                    best_end = base_end
+                    best_end = -1
                     pos = recent_text.find(gram)
                     while pos != -1:
+                        diag_key = (cid, pos - offset)
+                        if covered_diag_end.get(diag_key, -1) >= base_end:
+                            pos = recent_text.find(gram, pos + 1)
+                            continue
                         cur_run = base_end
                         cur_rec = pos + cjk_min_len
                         while (
@@ -330,13 +340,16 @@ def _detect_cjk(
                         ):
                             cur_run += 1
                             cur_rec += 1
+                        covered_diag_end[diag_key] = cur_run
                         if cur_run > best_end:
                             best_end = cur_run
                             if best_end == run_len:
                                 break
                         pos = recent_text.find(gram, pos + 1)
-                    covered_end[cid] = best_end
-                    intervals.append((offset, best_end, {cid}))
+                    if best_end > 0:
+                        if best_end > covered_end.get(cid, -1):
+                            covered_end[cid] = best_end
+                        intervals.append((offset, best_end, {cid}))
 
             for start, end, chapter_ids in _merge_intervals(
                 intervals,

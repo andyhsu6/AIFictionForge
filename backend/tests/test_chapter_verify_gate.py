@@ -644,12 +644,14 @@ async def test_gate_is_genre_agnostic_across_multiple_genres(tmp_path, monkeypat
     assert english_report["repetition_hit_count"] == 0
     assert english_report["patch_targets"] == []
 
-    # 零硬编码守卫：门禁模块不得出现任何题材名。
-    source = (BACKEND_DIR / "app/services/chapter_verify_gate.py").read_text(
-        encoding="utf-8"
-    )
-    for genre_token in ("武侠", "科幻", "历史", "玄幻", "都市", "仙侠"):
-        assert genre_token not in source
+    # 零硬编码守卫：门禁与复读检测模块均不得出现任何题材名。
+    for rel_path in (
+        "app/services/chapter_verify_gate.py",
+        "app/services/repetition_detector.py",
+    ):
+        source = (BACKEND_DIR / rel_path).read_text(encoding="utf-8")
+        for genre_token in ("武侠", "科幻", "历史", "玄幻", "都市", "仙侠"):
+            assert genre_token not in source
 
 
 def test_cross_group_substring_phrase_is_not_double_reported():

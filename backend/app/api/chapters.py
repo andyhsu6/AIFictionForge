@@ -3666,6 +3666,21 @@ async def generate_chapter_content_background_legacy(
     }
 
 
+def _degraded_gate_report(error: str) -> dict:
+    return {
+        "available": False,
+        "passed": True,
+        "level": "L1",
+        "hard_hit_count": 0,
+        "script_hit_count": 0,
+        "cliche_alert_count": 0,
+        "repetition_hit_count": 0,
+        "patch_targets": [],
+        "elapsed_ms": 0.0,
+        "error": error,
+    }
+
+
 async def _run_verify_gate_l1_safely(
     db,
     *,
@@ -3691,34 +3706,12 @@ async def _run_verify_gate_l1_safely(
             style_content=style_content,
         )
         if not isinstance(gate_report, dict):
-            return {
-                "available": False,
-                "passed": True,
-                "level": "L1",
-                "hard_hit_count": 0,
-                "script_hit_count": 0,
-                "cliche_alert_count": 0,
-                "repetition_hit_count": 0,
-                "patch_targets": [],
-                "elapsed_ms": 0.0,
-                "error": "InvalidGateReport",
-            }
+            return _degraded_gate_report("InvalidGateReport")
     except Exception as exc:  # noqa: BLE001 - 门禁失败必须降级
         logger.warning(
             f"🛡️ {log_prefix}章节门禁 L1 执行失败（已忽略）: {type(exc).__name__}"
         )
-        return {
-            "available": False,
-            "passed": True,
-            "level": "L1",
-            "hard_hit_count": 0,
-            "script_hit_count": 0,
-            "cliche_alert_count": 0,
-            "repetition_hit_count": 0,
-            "patch_targets": [],
-            "elapsed_ms": 0.0,
-            "error": type(exc).__name__,
-        }
+        return _degraded_gate_report(type(exc).__name__)
 
     if not gate_report.get("passed", True):
         chapter_number = getattr(chapter, "chapter_number", None)

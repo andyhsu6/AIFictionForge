@@ -612,7 +612,7 @@ async def _collect_exempt_entities(db: Any, project_id: Any) -> list[str]:
         if not isinstance(value, str):
             return
         text = value.strip()
-        if not text or text in seen:
+        if len(text) < 2 or text in seen:
             return
         seen.add(text)
         entities.append(text)
