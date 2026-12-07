@@ -628,6 +628,46 @@ export interface ChapterUpdate {
 export interface ChapterGenerateRequest {
   style_id?: number;
   target_word_count?: number;
+  enable_contract_l2?: boolean;
+}
+
+// 门禁（Gate）补丁目标：后端 GateReport.patch_targets 的单项结构
+export interface GatePatchTarget {
+  paragraph_index: number;
+  source: 'lexicon' | 'script' | 'repetition' | 'cliche_quota' | 'contract_l2' | string;
+  severity: 'high' | 'medium' | string;
+  reason: string;
+  fix_hint: string;
+  matched_text?: string;
+  source_chapters?: number[];
+}
+
+// 门禁自愈摘要：后端 GateReport.self_heal 结构
+export interface GateSelfHealSummary {
+  attempted: boolean;
+  patched_blocks: number;
+  patched_paragraphs: number[];
+  rolled_back: boolean;
+  rollback_reason?: string | null;
+  before_high_hits: number;
+  after_high_hits: number;
+  l2_reverified?: boolean | null;
+}
+
+// 门禁报告：SSE `gate_result` 事件顶层结构
+export interface GateReport {
+  available: boolean;
+  passed: boolean;
+  level: string;
+  hard_hit_count: number;
+  script_hit_count: number;
+  cliche_alert_count: number;
+  repetition_hit_count: number;
+  contract_l2_hit_count?: number;
+  patch_targets: GatePatchTarget[];
+  elapsed_ms: number;
+  error?: string | null;
+  self_heal?: GateSelfHealSummary;
 }
 
 // 章节生成检查响应

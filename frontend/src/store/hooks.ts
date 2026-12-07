@@ -27,6 +27,7 @@ import type {
   StyleCheckResult,
   Volume,
   VolumeListResponse,
+  GateReport,
 } from '../types';
 
 /**
@@ -300,7 +301,8 @@ export function useChapterSync() {
     model?: string,
     narrativePerspective?: string,
     skillKey?: string,
-    contentLanguage?: ContentLanguage
+    contentLanguage?: ContentLanguage,
+    enableContractL2?: boolean
   ) => {
     try {
       // 使用fetch处理流式响应
@@ -316,7 +318,8 @@ export function useChapterSync() {
           narrative_perspective: narrativePerspective,
           skill_key: skillKey,
           // AI 生成内容语言（todo16：后端仅接受并存储，注入行为在 todo17/19 接入）
-          content_language: contentLanguage
+          content_language: contentLanguage,
+          enable_contract_l2: Boolean(enableContractL2)
         }),
       });
 
@@ -351,24 +354,56 @@ export function useChapterSync() {
       let analysisTaskId: string | undefined;
       let styleCheck: StyleCheckResult | undefined;
       let hasResult = false;
+      let gateReport: GateReport | undefined;
 
-      const processSSEBlock = async (line: string) => {
-        if (line.trim() === '' || line.startsWith(':')) {
+      const processSSEBlock = async (block: string) => {
+        if (!block || block.trim() === '') {
           return;
         }
 
-        const dataMatch = line.match(/^data:\s*(.+)$/m);
-        if (!dataMatch) {
+        let eventName = '';
+        const dataLines: string[] = [];
+
+        for (const rawLine of block.split(/\r?\n/)) {
+          if (rawLine.trim() === '' || rawLine.startsWith(':')) {
+            continue;
+          }
+          if (rawLine.startsWith('event:')) {
+            eventName = rawLine.slice('event:'.length).trim();
+          } else if (rawLine.startsWith('data:')) {
+            // 支持多行 data:，按行以 \n 拼接
+            dataLines.push(rawLine.slice('data:'.length).replace(/^ /, ''));
+          }
+        }
+
+        if (dataLines.length === 0) {
           return;
         }
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         let message: any;
         try {
-          message = JSON.parse(dataMatch[1]);
+          message = JSON.parse(dataLines.join('\n'));
         } catch (parseError) {
           console.error('解析SSE消息失败:', parseError);
           return;
+        }
+
+        if (eventName === 'gate_result' && message && typeof message === 'object' && message.type !== 'error') {
+          // 后端 SSEResponse.send_event(event="gate_result", data=gate_report)
+          // 发出的 JSON 顶层即 GateReport，无 type、无 .data 包装
+          gateReport = message as GateReport;
+        } else if (message && typeof message === 'object' && message.type === 'gate_result') {
+          gateReport = (message.data ?? message) as GateReport;
+        }
+
+        if (eventName === 'analysis_started' || message.type === 'analysis_started') {
+          analysisTaskId = message.task_id ?? message.data?.task_id;
+          if (onProgressUpdate) {
+            onProgressUpdate('章节分析已开始...', 100);
+          }
+        } else if (eventName === 'analysis_queued' || message.type === 'analysis_queued') {
+          analysisTaskId = message.task_id ?? message.data?.task_id;
         }
 
         if (message.type === 'start') {
@@ -403,13 +438,6 @@ export function useChapterSync() {
           }
         } else if (message.type === 'done') {
           await refreshChapters();
-        } else if (message.type === 'analysis_started') {
-          analysisTaskId = message.task_id;
-          if (onProgressUpdate) {
-            onProgressUpdate('章节分析已开始...', 100);
-          }
-        } else if (message.type === 'analysis_queued') {
-          analysisTaskId = message.task_id;
         }
       };
 
@@ -425,12 +453,12 @@ export function useChapterSync() {
 
         buffer += decoder.decode(value, { stream: true });
 
-        // 处理缓冲区中的完整消息
-        const lines = buffer.split('\n\n');
-        buffer = lines.pop() || '';
+        // 处理缓冲区中的完整消息块（兼容代理层 CRLF 换行）
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop() || '';
 
-        for (const line of lines) {
-          await processSSEBlock(line);
+        for (const block of blocks) {
+          await processSSEBlock(block);
         }
       }
 
@@ -441,7 +469,8 @@ export function useChapterSync() {
       return {
         content: fullContent,
         analysis_task_id: analysisTaskId,
-        style_check: styleCheck
+        style_check: styleCheck,
+        gate_report: gateReport
       };
     } catch (error) {
       console.error('AI流式生成章节内容失败:', error);
