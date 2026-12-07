@@ -115,6 +115,7 @@ from app.services.chapter_regenerator import (
     STYLE_CHECK_UNAVAILABLE,
     compute_style_check_safely,
 )
+from app.services.chapter_verify_gate import run_chapter_verify_gate_l1
 from app.services.language_resolver import resolve_user_generation_language
 from app.logger import get_logger
 from app.api.settings import get_user_ai_service, get_user_ai_service_from_db_by_usage
@@ -3665,6 +3666,73 @@ async def generate_chapter_content_background_legacy(
     }
 
 
+async def _run_verify_gate_l1_safely(
+    db,
+    *,
+    user_id: str,
+    project,
+    chapter,
+    content: str,
+    style_content=None,
+    log_prefix: str = "",
+) -> dict:
+    """只读执行 ChapterVerifyGate L1；任何异常都安全降级，绝不阻断落库或任务成功。
+
+    写锁隔离：调用方必须在落库写锁之外调用本函数（门禁内部只做只读查询）。
+    日志只记录章号与各项计数，绝不打印正文。
+    """
+    try:
+        gate_report = await run_chapter_verify_gate_l1(
+            db,
+            user_id=user_id,
+            project=project,
+            chapter=chapter,
+            content=content,
+            style_content=style_content,
+        )
+        if not isinstance(gate_report, dict):
+            return {
+                "available": False,
+                "passed": True,
+                "level": "L1",
+                "hard_hit_count": 0,
+                "script_hit_count": 0,
+                "cliche_alert_count": 0,
+                "repetition_hit_count": 0,
+                "patch_targets": [],
+                "elapsed_ms": 0.0,
+                "error": "InvalidGateReport",
+            }
+    except Exception as exc:  # noqa: BLE001 - 门禁失败必须降级
+        logger.warning(
+            f"🛡️ {log_prefix}章节门禁 L1 执行失败（已忽略）: {type(exc).__name__}"
+        )
+        return {
+            "available": False,
+            "passed": True,
+            "level": "L1",
+            "hard_hit_count": 0,
+            "script_hit_count": 0,
+            "cliche_alert_count": 0,
+            "repetition_hit_count": 0,
+            "patch_targets": [],
+            "elapsed_ms": 0.0,
+            "error": type(exc).__name__,
+        }
+
+    if not gate_report.get("passed", True):
+        chapter_number = getattr(chapter, "chapter_number", None)
+        logger.warning(
+            f"🛡️ {log_prefix}章节门禁 L1 未通过: 第{chapter_number}章 "
+            f"hard={gate_report.get('hard_hit_count', 0)} "
+            f"script={gate_report.get('script_hit_count', 0)} "
+            f"cliche={gate_report.get('cliche_alert_count', 0)} "
+            f"repetition={gate_report.get('repetition_hit_count', 0)} "
+            f"targets={len(gate_report.get('patch_targets') or [])}"
+        )
+    return gate_report
+
+
 async def _run_chapter_generation_bg(
     task_input: dict,
     db: AsyncSession,
@@ -4140,11 +4208,23 @@ async def _run_chapter_generation_bg(
     # issue #254 P2：生成后文笔一致性自检（只读，失败降级为 available=False）
     style_check = await compute_style_check_safely(db, project, full_content)
 
+    # 确定性门禁 L1：只读、非阻塞，严格置于落库写锁之外（不中断任务）
+    gate_report = await _run_verify_gate_l1_safely(
+        db,
+        user_id=user_id,
+        project=project,
+        chapter=current_chapter,
+        content=full_content,
+        style_content=style_content,
+        log_prefix="后台生成 - ",
+    )
+
     await tracker.set_result({
         "chapter_id": chapter_id,
         "word_count": new_word_count,
         "analysis_task_id": analysis_task.id,
         "style_check": style_check,
+        "gate_report": gate_report,
     })
     await tracker.analyzing(0, "章节创作完成，准备分析...")
 
@@ -5721,7 +5801,8 @@ async def generate_single_chapter_for_batch(
     复用现有生成逻辑的核心部分
     
     Returns:
-        {"summary": 生成章节的摘要（前200字）, "style_check": 文笔一致性自检结果}
+        {"summary": 生成章节的摘要（前200字）, "style_check": 文笔一致性自检结果,
+         "gate_report": 确定性门禁 L1 只读报告}
     """
     # 获取项目信息
     project_result = await db_session.execute(
@@ -6114,7 +6195,18 @@ async def generate_single_chapter_for_batch(
 
     # issue #254 P2：生成后文笔一致性自检（只读，失败降级为 available=False）
     style_check = await compute_style_check_safely(db_session, project, full_content)
-    
+
+    # 确定性门禁 L1：只读、非阻塞，严格置于落库写锁之外（不中断任务）
+    gate_report = await _run_verify_gate_l1_safely(
+        db_session,
+        user_id=user_id,
+        project=project,
+        chapter=chapter,
+        content=full_content,
+        style_content=style_content,
+        log_prefix="批量生成 - ",
+    )
+
     # 🔮 批量生成后自动标记计划在本章埋入的伏笔
     try:
         async with write_lock:
@@ -6130,7 +6222,9 @@ async def generate_single_chapter_for_batch(
     except Exception as plant_error:
         logger.warning(f"⚠️ 批量生成 - 自动标记伏笔埋入失败: {str(plant_error)}")
         
-    return {"summary": summary_preview, "style_check": style_check}
+    return {"summary": summary_preview, "style_check": style_check} | {
+        "gate_report": gate_report
+    }
 
 
 

@@ -279,17 +279,14 @@ def _detect_cjk(
     if cjk_min_len <= 0:
         return []
 
-    index: dict[str, set[int]] = {}
+    index: dict[str, int] = {}
     for recent_index, (_number, _original, masked) in enumerate(recent):
+        bit = 1 << recent_index
         for run_match in _CJK_RUN_RE.finditer(masked):
             run = run_match.group()
             for offset in range(len(run) - cjk_min_len + 1):
                 gram = run[offset : offset + cjk_min_len]
-                bucket = index.get(gram)
-                if bucket is None:
-                    index[gram] = {recent_index}
-                else:
-                    bucket.add(recent_index)
+                index[gram] = index.get(gram, 0) | bit
 
     if not index:
         return []
@@ -302,30 +299,44 @@ def _detect_cjk(
             run = run_match.group()
             run_start = run_match.start()
             intervals: list[tuple[int, int, set[int]]] = []
+            covered_end: dict[int, int] = {}
+            run_len = len(run)
 
-            for offset in range(len(run) - cjk_min_len + 1):
+            for offset in range(run_len - cjk_min_len + 1):
                 gram = run[offset : offset + cjk_min_len]
-                chapter_ids = index.get(gram)
-                if not chapter_ids:
+                mask = index.get(gram)
+                if not mask:
                     continue
 
-                end = offset + cjk_min_len
-                limit = min(len(run), offset + cjk_max_len)
-                active_ids = set(chapter_ids)
-                while end < limit:
-                    candidate = run[offset : end + 1]
-                    next_ids = {
-                        chapter_id
-                        for chapter_id in active_ids
-                        if candidate in recent[chapter_id][2]
-                    }
-                    if next_ids:
-                        end += 1
-                        active_ids = next_ids
-                    else:
-                        break
-
-                intervals.append((offset, end, active_ids))
+                base_end = offset + cjk_min_len
+                remaining = mask
+                while remaining:
+                    lowbit = remaining & -remaining
+                    cid = lowbit.bit_length() - 1
+                    remaining ^= lowbit
+                    if covered_end.get(cid, -1) >= base_end:
+                        continue
+                    recent_text = recent[cid][2]
+                    recent_len = len(recent_text)
+                    best_end = base_end
+                    pos = recent_text.find(gram)
+                    while pos != -1:
+                        cur_run = base_end
+                        cur_rec = pos + cjk_min_len
+                        while (
+                            cur_run < run_len
+                            and cur_rec < recent_len
+                            and run[cur_run] == recent_text[cur_rec]
+                        ):
+                            cur_run += 1
+                            cur_rec += 1
+                        if cur_run > best_end:
+                            best_end = cur_run
+                            if best_end == run_len:
+                                break
+                        pos = recent_text.find(gram, pos + 1)
+                    covered_end[cid] = best_end
+                    intervals.append((offset, best_end, {cid}))
 
             for start, end, chapter_ids in _merge_intervals(
                 intervals,

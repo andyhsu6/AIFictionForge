@@ -5,12 +5,15 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 os.environ.setdefault("ONNX_EMBEDDING_OFFLINE", "1")
@@ -18,6 +21,11 @@ os.environ.setdefault("ONNX_EMBEDDING_OFFLINE", "1")
 import app.database  # noqa: E402,F401  固定模型导入顺序
 from cfl.models import MatchHit, ScanReport, ScriptHit
 
+import app.api.chapters as chapters_module  # noqa: E402
+from app.api.chapters import (  # noqa: E402
+    _run_chapter_generation_bg,
+    generate_single_chapter_for_batch,
+)
 from app.database import Base
 from app.models.chapter import Chapter
 from app.models.character import Character
@@ -654,3 +662,254 @@ def test_cross_group_substring_phrase_is_not_double_reported():
     assert report.cliche_alert_count == 1
     assert len(report.patch_targets) == 1
     assert report.patch_targets[0].matched_text == "眼中闪过一丝"
+
+
+# ---------------------------------------------------------------------------
+# 6. 生成路径接入：后台生成 / 批量生成（只读、非阻塞、写锁外）
+# ---------------------------------------------------------------------------
+
+# 生成正文包含与第 1 章相同的 13 字片段，触发真实的跨章复读命中。
+_GENERATED_CHUNKS = [_PIECE, _SHARED, "。"]
+# 降级路径仍应完成落库：正文含中性占位，不含任何敏感原文。
+_EXPECTED_CONTENT_MARKER = _PIECE
+
+
+class _RecordingAIService:
+    """AI 调用边界桩：记录 prompt，绝不触达真实模型或网络。"""
+
+    default_model = "placeholder-model"
+
+    def __init__(self, chunks=None):
+        self.chunks = list(chunks or _GENERATED_CHUNKS)
+        self.prompts: list[str] = []
+        self.stream_kwargs: list[dict] = []
+
+    async def resolve_full_book_budget_chars(self, model=None) -> int:
+        return 600000
+
+    async def generate_text_stream(self, *, prompt, **kwargs):
+        self.prompts.append(prompt)
+        self.stream_kwargs.append(kwargs)
+        for chunk in self.chunks:
+            yield chunk
+
+
+class _RecordingTracker:
+    """后台任务进度追踪桩：记录 set_result / error。"""
+
+    def __init__(self):
+        self.results: list[dict] = []
+        self.errors: list[tuple] = []
+
+    async def loading(self, *args, **kwargs):
+        return None
+
+    async def preparing(self, *args, **kwargs):
+        return None
+
+    async def generating(self, *args, **kwargs):
+        return None
+
+    async def generating_chunk(self, *args, **kwargs):
+        return None
+
+    async def saving(self, *args, **kwargs):
+        return None
+
+    async def analyzing(self, *args, **kwargs):
+        return None
+
+    async def complete(self, *args, **kwargs):
+        return None
+
+    async def set_result(self, result, *args, **kwargs):
+        self.results.append(result)
+
+    async def check_cancelled(self):
+        return False
+
+    async def error(self, *args, **kwargs):
+        self.errors.append((args, kwargs))
+
+
+async def _seed_generation_project(db, project_id: str):
+    """播种 1 个项目和 2 章：第 1 章含共享片段，第 2 章为空。"""
+    project = _make_project(project_id)
+    project.outline_mode = "one-to-many"
+    chapter_one = _make_chapter(
+        f"{project_id}-ch1",
+        project_id,
+        1,
+        f"开场占位段落。\n\n{_SHARED}，随后安静下来。",
+    )
+    chapter_two = _make_chapter(f"{project_id}-ch2", project_id, 2, "")
+    db.add_all([project, chapter_one, chapter_two])
+    await db.commit()
+    return project, chapter_one, chapter_two
+
+
+async def _fetch_chapter(db, chapter_id: str) -> Chapter:
+    return (
+        await db.execute(select(Chapter).where(Chapter.id == chapter_id))
+    ).scalar_one()
+
+
+@pytest.fixture
+def generation_stubs(monkeypatch):
+    """后台/批量生成所需的外围桩：扫描器、分析管线、伏笔自动标记。"""
+    scanner = _StubScanner()
+    _patch_scanner(monkeypatch, scanner)
+
+    async def _noop_analysis(**kwargs):
+        return True
+
+    monkeypatch.setattr(
+        chapters_module, "analyze_chapter_background", _noop_analysis
+    )
+
+    async def _noop_plant(**kwargs):
+        return {"planted_count": 0}
+
+    monkeypatch.setattr(
+        chapters_module.foreshadow_service,
+        "auto_plant_pending_foreshadows",
+        _noop_plant,
+    )
+    return scanner
+
+
+@pytest.mark.anyio
+async def test_background_generation_emits_gate_report_and_warns(
+    tmp_path, monkeypatch, generation_stubs, caplog
+):
+    async with _db(tmp_path, "bg_gate.db") as db:
+        _project, _chapter_one, chapter_two = await _seed_generation_project(
+            db, "proj-bg-gate"
+        )
+        tracker = _RecordingTracker()
+        with caplog.at_level(logging.WARNING, logger="app.api.chapters"):
+            await _run_chapter_generation_bg(
+                task_input={
+                    "chapter_id": chapter_two.id,
+                    "target_word_count": 10,
+                },
+                db=db,
+                ai_service=_RecordingAIService(),
+                tracker=tracker,
+                user_id=USER_ID,
+                task_id="task-bg-gate",
+            )
+        saved = await _fetch_chapter(db, chapter_two.id)
+
+    assert tracker.errors == []
+    assert len(tracker.results) == 1
+    gate_report = tracker.results[0]["gate_report"]
+    assert gate_report["available"] is True
+    assert gate_report["passed"] is False
+    assert gate_report["repetition_hit_count"] >= 1
+    assert gate_report["patch_targets"]
+    assert "elapsed_ms" in gate_report
+    assert _EXPECTED_CONTENT_MARKER in saved.content
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if "章节门禁 L1 未通过" in record.getMessage()
+    ]
+    assert warnings, "未通过的门禁必须输出精简 WARNING"
+    assert all(_SHARED not in message for message in warnings)
+
+
+@pytest.mark.anyio
+async def test_batch_generation_returns_gate_report_outside_write_lock(
+    tmp_path, monkeypatch, generation_stubs
+):
+    real_gate = chapters_module.run_chapter_verify_gate_l1
+    observed: dict = {}
+
+    async def _spy(*args, **kwargs):
+        observed["locked"] = lock.locked()
+        return await real_gate(*args, **kwargs)
+
+    monkeypatch.setattr(chapters_module, "run_chapter_verify_gate_l1", _spy)
+
+    async with _db(tmp_path, "batch_gate.db") as db:
+        _project, _chapter_one, chapter_two = await _seed_generation_project(
+            db, "proj-batch-gate"
+        )
+        lock = asyncio.Lock()
+        result = await generate_single_chapter_for_batch(
+            db_session=db,
+            chapter=chapter_two,
+            user_id=USER_ID,
+            style_id=None,
+            target_word_count=10,
+            ai_service=_RecordingAIService(),
+            write_lock=lock,
+        )
+        saved = await _fetch_chapter(db, chapter_two.id)
+
+    assert observed["locked"] is False, "门禁必须在写锁之外执行"
+    assert {"summary", "style_check", "gate_report"} <= set(result)
+    gate_report = result["gate_report"]
+    assert gate_report["passed"] is False
+    assert gate_report["patch_targets"]
+    assert "elapsed_ms" in gate_report
+    assert _EXPECTED_CONTENT_MARKER in saved.content
+
+
+@pytest.mark.anyio
+async def test_generation_gate_failure_degrades_without_breaking_save(
+    tmp_path, monkeypatch, generation_stubs
+):
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("敏感正文片段不应泄露")
+
+    monkeypatch.setattr(chapters_module, "run_chapter_verify_gate_l1", _boom)
+
+    async with _db(tmp_path, "bg_degrade.db") as db:
+        _project, _chapter_one, chapter_two = await _seed_generation_project(
+            db, "proj-degrade-bg"
+        )
+        tracker = _RecordingTracker()
+        await _run_chapter_generation_bg(
+            task_input={"chapter_id": chapter_two.id, "target_word_count": 10},
+            db=db,
+            ai_service=_RecordingAIService(),
+            tracker=tracker,
+            user_id=USER_ID,
+            task_id="task-bg-degrade",
+        )
+        saved_bg = await _fetch_chapter(db, chapter_two.id)
+
+    assert tracker.errors == []
+    assert len(tracker.results) == 1
+    background_report = tracker.results[0]["gate_report"]
+    assert background_report["available"] is False
+    assert background_report["passed"] is True
+    assert background_report["patch_targets"] == []
+    assert background_report["error"] == "RuntimeError"
+    assert "敏感正文片段" not in background_report["error"]
+    assert _EXPECTED_CONTENT_MARKER in saved_bg.content
+
+    async with _db(tmp_path, "batch_degrade.db") as db:
+        _project, _chapter_one, chapter_two = await _seed_generation_project(
+            db, "proj-degrade-batch"
+        )
+        result = await generate_single_chapter_for_batch(
+            db_session=db,
+            chapter=chapter_two,
+            user_id=USER_ID,
+            style_id=None,
+            target_word_count=10,
+            ai_service=_RecordingAIService(),
+            write_lock=asyncio.Lock(),
+        )
+        saved_batch = await _fetch_chapter(db, chapter_two.id)
+
+    batch_report = result["gate_report"]
+    assert batch_report["available"] is False
+    assert batch_report["passed"] is True
+    assert batch_report["patch_targets"] == []
+    assert batch_report["error"] == "RuntimeError"
+    assert _EXPECTED_CONTENT_MARKER in saved_batch.content
