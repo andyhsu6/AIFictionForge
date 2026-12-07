@@ -179,6 +179,9 @@ def test_malformed_inputs_are_tolerated():
 # --------------------------------------------------------------------------
 
 CHAPTERS_PY = pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "chapters.py"
+PARTIAL_REWRITE_HELPERS_PY = (
+    pathlib.Path(__file__).resolve().parents[1] / "app" / "services" / "partial_rewrite_helpers.py"
+)
 
 #: 「每处调用点必须在调用行及其后 8 行内同时出现这两个关键字参数」的窗口。
 _CALL_ARG_WINDOW = 8
@@ -296,15 +299,21 @@ def test_every_generation_path_appends_the_style_tail_block():
     )
     # 续写/局部重写是分段生成，统一经由 _append_partial_tail_blocks / build_partial_rewrite_prompt
     # 补齐 <hard_limits> 并以两参形式转发 _append_style_tail（不加全章级字数下限）。
+    helpers_source = PARTIAL_REWRITE_HELPERS_PY.read_text(encoding="utf-8")
     segment = "prompt = _append_style_tail(prompt, style_content)"
-    assert source.count(segment) == 1, (
-        "预期 _append_partial_tail_blocks 内部恰 1 处两参转发 _append_style_tail（不带字数下限），"
-        f"实际 {source.count(segment)} 处"
+    assert helpers_source.count(segment) == 1, (
+        "预期 partial_rewrite_helpers._append_partial_tail_blocks 内部恰 1 处两参转发 "
+        f"_append_style_tail（不带字数下限），实际 {helpers_source.count(segment)} 处"
     )
-    partial_tail_calls = source.count("_append_partial_tail_blocks(")
-    assert partial_tail_calls == 3, (
-        "预期 _append_partial_tail_blocks 共有 3 处出现（定义 + build_partial_rewrite_prompt + continue 分支），"
-        f"实际 {partial_tail_calls} 处"
+    helpers_partial_tail_calls = helpers_source.count("_append_partial_tail_blocks(")
+    assert helpers_partial_tail_calls == 2, (
+        "预期 partial_rewrite_helpers._append_partial_tail_blocks 共有 2 处出现"
+        f"（定义 + build_partial_rewrite_prompt），实际 {helpers_partial_tail_calls} 处"
+    )
+    chapters_partial_tail_calls = source.count("_append_partial_tail_blocks(")
+    assert chapters_partial_tail_calls == 1, (
+        "预期 chapters.py 中 _append_partial_tail_blocks 恰有 1 处调用（continue 分支），"
+        f"实际 {chapters_partial_tail_calls} 处"
     )
     assert source.count("prompt = build_partial_rewrite_prompt(") == 1, (
         "预期局部重写分支经由 build_partial_rewrite_prompt 装配提示词，"
