@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "lexicon_key": "lexicon:scifi",
   "lexicon_type": "domain",
   "name": "科幻词库",
@@ -17,7 +17,7 @@
       "match_mode": "literal",
       "category": "星际航行",
       "min_occurrences": 1,
-      "note": "科幻超光速动力装置，可改为“超光速推进装置”“远程跃迁机构”等通用表述",
+      "note": "超光速跃行装置，可改为“跃行推进装置”“折叠动力机”等泛称",
       "exemptions": [],
       "enabled": true
     },
@@ -26,7 +26,7 @@
       "match_mode": "literal",
       "category": "星际航行",
       "min_occurrences": 1,
-      "note": "以时空曲率实现星际航行的设定，可改为“时空折叠推进”“曲率航行”等泛称",
+      "note": "以时空曲率实现星际航行的设定，可改为“时空折叠推进”“空间折跃”等泛称",
       "exemptions": [],
       "enabled": true
     },
@@ -35,7 +35,7 @@
       "match_mode": "literal",
       "category": "星际航行",
       "min_occurrences": 1,
-      "note": "曲率驱动的核心装置，可改为“时空折叠引擎”“曲率推进器”等",
+      "note": "以曲率推进的引擎设定，可改为“折叠推进机”“空间褶皱动力机”",
       "exemptions": [],
       "enabled": true
     },
@@ -62,7 +62,7 @@
       "match_mode": "literal",
       "category": "星际航行",
       "min_occurrences": 1,
-      "note": "大型星际航行载具，可改为“星际飞船”“太空舰船”等",
+      "note": "星际航行的大型舰船，可改为“星际航船”“太空舰”等",
       "exemptions": [],
       "enabled": true
     },
@@ -197,7 +197,7 @@
       "match_mode": "literal",
       "category": "星际航行",
       "min_occurrences": 1,
-      "note": "星际跃迁的固定路线，可改为“跳跃航线”“星际航道”等",
+      "note": "星际跃迁的固定路线，可改为“跳跃航线”“折跃通道”等",
       "exemptions": [],
       "enabled": true
     },
@@ -243,6 +243,134 @@
       "category": "星际航行",
       "min_occurrences": 1,
       "note": "搭载子舰的大型舰船，可改为“旗舰母船”“运载母船”等",
+      "exemptions": [
+        "航空母舰"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "曲率航行",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "以空间弯曲推进的航行方式，可改为“弯曲空间航行”“褶皱跃行”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "星际航道",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "星际间的固定航线，可改为“太空航线”“星际通途”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "星系跳跃",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "跨越星系的瞬时位移，可改为“跨星系跃行”“星系间跳跃”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "星舰引擎",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "星舰的主推进装置，可改为“主推进机”“舰用动力机”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "聚变推进",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "靠核聚变供能的推进方式，可改为“聚变动力推进”“核聚变驱动”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "聚变引擎",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "聚变供能的动力装置，可改为“聚变动力机”“核聚变动力机”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "氦三燃料",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "聚变堆用的氦同位素燃料，可改为“氦同位素燃料”“氦聚变料”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "核脉冲推进",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "靠核爆脉冲推进的方式，可改为“脉冲核推进”“核爆推进”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "光压帆",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "利用光压的推进帆，可改为“光帆”“辐射压帆”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "亚光速飞船",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "低于光速飞行的飞船，可改为“近光速航船”“缓光速舰只”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "星际通信",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "星际间的信息传递，可改为“星际传讯”“跨星系通信”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "量子纠缠通信",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "借量子纠缠传讯的方式，可改为“纠缠传讯”“量子传讯”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "深空中继",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "深空中的信号中继点，可改为“深空转发站”“远空中继”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "星际网络",
+      "match_mode": "literal",
+      "category": "星际航行",
+      "min_occurrences": 1,
+      "note": "覆盖星际的通信网，可改为“星际互联网”“星际传讯网”",
       "exemptions": [],
       "enabled": true
     },
@@ -265,20 +393,11 @@
       "enabled": true
     },
     {
-      "term": "神经网络",
-      "match_mode": "literal",
-      "category": "人工智能与赛博",
-      "min_occurrences": 1,
-      "note": "仿生计算结构，可改为“仿脑网络”“智能算法网络”等",
-      "exemptions": [],
-      "enabled": true
-    },
-    {
       "term": "智脑",
       "match_mode": "literal",
       "category": "人工智能与赛博",
       "min_occurrences": 1,
-      "note": "高智能计算核心，可改为“智能核心”“计算大脑”等",
+      "note": "高智能计算核心，可改为“智能中枢本体”“计算大脑”等",
       "exemptions": [],
       "enabled": true
     },
@@ -287,7 +406,7 @@
       "match_mode": "literal",
       "category": "人工智能与赛博",
       "min_occurrences": 1,
-      "note": "舰船或设施的中枢智能，可改为“中央智能”“主控系统”等",
+      "note": "舰船或设施的中枢智能，可改为“中央智能体”“总控大脑”等",
       "exemptions": [],
       "enabled": true
     },
@@ -323,7 +442,7 @@
       "match_mode": "literal",
       "category": "人工智能与赛博",
       "min_occurrences": 1,
-      "note": "大脑与机器直连装置，可改为“神经直连”“脑机连接”等",
+      "note": "大脑与机器直连装置，可改为“脑机连接”“意念接驳”等",
       "exemptions": [],
       "enabled": true
     },
@@ -440,7 +559,7 @@
       "match_mode": "literal",
       "category": "人工智能与赛博",
       "min_occurrences": 1,
-      "note": "非法侵入系统，可改为“系统入侵”“数据渗透”等",
+      "note": "非法侵入系统，可改为“数据渗透”“越权闯入”等",
       "exemptions": [],
       "enabled": true
     },
@@ -458,7 +577,7 @@
       "match_mode": "literal",
       "category": "人工智能与赛博",
       "min_occurrences": 1,
-      "note": "机械假肢，可改为“机械假肢”“人造肢体”等",
+      "note": "机械假肢，可改为“人造假肢”“机械替肢”等",
       "exemptions": [],
       "enabled": true
     },
@@ -508,6 +627,87 @@
       "enabled": true
     },
     {
+      "term": "神经直连",
+      "match_mode": "literal",
+      "category": "人工智能与赛博",
+      "min_occurrences": 1,
+      "note": "神经与设备直接连接，可改为“神经接入”“直连神经”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "意识备份",
+      "match_mode": "literal",
+      "category": "人工智能与赛博",
+      "min_occurrences": 1,
+      "note": "备份意识的副本，可改为“心智留档”“意识留底件”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "数字分身",
+      "match_mode": "literal",
+      "category": "人工智能与赛博",
+      "min_occurrences": 1,
+      "note": "数字化的分身，可改为“虚拟分身”“数字替身”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "人格备份",
+      "match_mode": "literal",
+      "category": "人工智能与赛博",
+      "min_occurrences": 1,
+      "note": "备份人格数据，可改为“人格留档”“心智留底件”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "记忆植入",
+      "match_mode": "literal",
+      "category": "人工智能与赛博",
+      "min_occurrences": 1,
+      "note": "向脑中植入记忆，可改为“记忆灌注”“植入记忆”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "感官覆盖",
+      "match_mode": "literal",
+      "category": "人工智能与赛博",
+      "min_occurrences": 1,
+      "note": "以信号覆盖真实感官，可改为“感官替换”“知觉覆盖”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "脑控外设",
+      "match_mode": "literal",
+      "category": "人工智能与赛博",
+      "min_occurrences": 1,
+      "note": "由脑信号控制的外设，可改为“意念外设”“脑控装置”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "仿生皮肤",
+      "match_mode": "literal",
+      "category": "人工智能与赛博",
+      "min_occurrences": 1,
+      "note": "仿生的皮肤层，可改为“仿真皮肤”“人造皮肤层”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "合成肌肉",
+      "match_mode": "literal",
+      "category": "人工智能与赛博",
+      "min_occurrences": 1,
+      "note": "人工合成的肌肉组织，可改为“人造肌肉”“合成肌纤维”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
       "term": "反物质",
       "match_mode": "literal",
       "category": "高能武器与机甲",
@@ -548,7 +748,7 @@
       "match_mode": "literal",
       "category": "高能武器与机甲",
       "min_occurrences": 1,
-      "note": "高能粒子流武器，可改为“粒子流”“高能粒子束”等",
+      "note": "高能粒子流武器，可改为“高速粒子流”“粒子流束”等",
       "exemptions": [],
       "enabled": true
     },
@@ -688,6 +888,87 @@
       "enabled": true
     },
     {
+      "term": "舰载主炮",
+      "match_mode": "literal",
+      "category": "高能武器与机甲",
+      "min_occurrences": 1,
+      "note": "星舰的主炮，可改为“舰首主炮”“舰用重炮”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "等离子鱼雷",
+      "match_mode": "literal",
+      "category": "高能武器与机甲",
+      "min_occurrences": 1,
+      "note": "以等离子为战斗部的鱼雷，可改为“等离子雷”“高能鱼雷”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "电磁炮塔",
+      "match_mode": "literal",
+      "category": "高能武器与机甲",
+      "min_occurrences": 1,
+      "note": "电磁发射的炮塔，可改为“轨道炮塔”“电磁炮位”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "定向能武器",
+      "match_mode": "literal",
+      "category": "高能武器与机甲",
+      "min_occurrences": 1,
+      "note": "集中能量束的武器，可改为“聚能武器”“束能兵器”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "相位炮",
+      "match_mode": "literal",
+      "category": "高能武器与机甲",
+      "min_occurrences": 1,
+      "note": "以相位能量攻击的炮，可改为“相位束炮”“相能量炮位”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "动力外骨骼",
+      "match_mode": "literal",
+      "category": "高能武器与机甲",
+      "min_occurrences": 1,
+      "note": "带动力助力的外骨骼，可改为“助力外骨骼”“助力骨架”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "战术外骨骼",
+      "match_mode": "literal",
+      "category": "高能武器与机甲",
+      "min_occurrences": 1,
+      "note": "战术用途的外骨骼，可改为“战术助力装”“作战外骨骼”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "哨戒炮塔",
+      "match_mode": "literal",
+      "category": "高能武器与机甲",
+      "min_occurrences": 1,
+      "note": "自动警戒炮位，可改为“警戒炮位”“自动炮台”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "自律型兵器",
+      "match_mode": "literal",
+      "category": "高能武器与机甲",
+      "min_occurrences": 1,
+      "note": "可自主作战的兵器，可改为“自主兵器”“自主作战装置”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
       "term": "引力透镜",
       "match_mode": "literal",
       "category": "物理与宇宙",
@@ -719,7 +1000,7 @@
       "match_mode": "literal",
       "category": "物理与宇宙",
       "min_occurrences": 1,
-      "note": "时空曲率无限的点，可改为“时空奇点”“临界点”等",
+      "note": "时空曲率无限的点，可改为“时空奇异点”“曲率临界点”",
       "exemptions": [],
       "enabled": true
     },
@@ -823,11 +1104,47 @@
       "enabled": true
     },
     {
+      "term": "时间闭环",
+      "match_mode": "literal",
+      "category": "物理与宇宙",
+      "min_occurrences": 1,
+      "note": "因果首尾相接的时间结构，可改为“时间回路”“闭合时间线”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "时空锚点",
+      "match_mode": "literal",
+      "category": "物理与宇宙",
+      "min_occurrences": 1,
+      "note": "固定时空位置的节点，可改为“时空基点”“锚定坐标”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "维度裂隙",
+      "match_mode": "literal",
+      "category": "物理与宇宙",
+      "min_occurrences": 1,
+      "note": "维度之间的裂口，可改为“维度裂缝”“次元裂隙”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "因果闭环",
+      "match_mode": "literal",
+      "category": "物理与宇宙",
+      "min_occurrences": 1,
+      "note": "时间线上起因与结果首尾相衔的结构，可改为“闭合时间环”“首尾相衔的链条”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
       "term": "空间站",
       "match_mode": "literal",
       "category": "太空设施",
       "min_occurrences": 1,
-      "note": "太空中的驻留设施，可改为“太空驿站”“轨道基地”等",
+      "note": "太空中的驻留设施，可改为“太空驻留站”“轨道驻留设施”等",
       "exemptions": [],
       "enabled": true
     },
@@ -836,7 +1153,7 @@
       "match_mode": "literal",
       "category": "太空设施",
       "min_occurrences": 1,
-      "note": "连接地面与轨道的升降设施，可改为“太空电梯”“天梯”等",
+      "note": "连接地面与轨道的升降设施，可改为“天梯”“轨道升降梯”等",
       "exemptions": [],
       "enabled": true
     },
@@ -881,7 +1198,7 @@
       "match_mode": "literal",
       "category": "太空设施",
       "min_occurrences": 1,
-      "note": "长期冬眠的舱体，可改为“沉睡舱”“长期休眠舱”等",
+      "note": "长期冬眠的舱体，可改为“沉睡舱体”“长眠舱”等",
       "exemptions": [],
       "enabled": true
     },
@@ -917,7 +1234,142 @@
       "match_mode": "literal",
       "category": "太空设施",
       "min_occurrences": 1,
-      "note": "星际航船的停泊港，可改为“星际港口”“星舰码头”等",
+      "note": "星际航船的停泊港，可改为“星际港口”“舰船停泊港”等",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "戴森云",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "围绕恒星的大量集能装置，可改为“恒星集能云”“戴森阵列”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "戴森环",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "环绕恒星的环形结构，可改为“恒星环带”“集能环”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "轨道环",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "环绕行星的环状设施，可改为“行星环城”“环行星构造”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "太空城",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "建于太空的聚居地，可改为“太空都市”“轨道城”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "星际殖民地",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "设于异星的殖民地，可改为“外星定居点”“星际拓殖地”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "外行星基地",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "设在外行星的基地，可改为“远星基地”“外行星前哨”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "小行星采矿",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "在小行星上采掘资源，可改为“星体采掘”“小行星开采”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "冷冻休眠",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "以低温使人休眠，可改为“低温休眠”“冷冻沉睡”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "生命维持系统",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "维持生存的系统，可改为“维生装置”“生存保障装”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "循环生态舱",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "内部循环的生态舱室，可改为“闭环生态舱”“循环生态室”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "人工重力环",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "产生人造重力的环状结构，可改为“人造重力环”“重力环舱”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "离心重力舱",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "靠旋转产生重力的舱室，可改为“离心重力室”“旋转重力舱”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "星际信标",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "标记星际位置的信号源，可改为“星际灯塔”“远程信标”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "外星信号",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "来自外星的信号，可改为“异星信号”“域外讯号”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "深空信号",
+      "match_mode": "literal",
+      "category": "太空设施",
+      "min_occurrences": 1,
+      "note": "来自深空的信号，可改为“远空讯号”“深空讯号”",
       "exemptions": [],
       "enabled": true
     },
@@ -1071,6 +1523,33 @@
       "category": "生物科技",
       "min_occurrences": 1,
       "note": "维持生命的舱体，可改为“生命维持舱”“维生装置”等",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "基因溯源",
+      "match_mode": "literal",
+      "category": "生物科技",
+      "min_occurrences": 1,
+      "note": "追溯基因来源，可改为“基因追踪”“基因谱系追溯”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "表观遗传改造",
+      "match_mode": "literal",
+      "category": "生物科技",
+      "min_occurrences": 1,
+      "note": "改造表观遗传标记，可改为“表观修饰改造”“外遗传改造”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "生物打印器官",
+      "match_mode": "literal",
+      "category": "生物科技",
+      "min_occurrences": 1,
+      "note": "打印出的人造器官，可改为“器官打印件”“生物打印脏器”",
       "exemptions": [],
       "enabled": true
     }

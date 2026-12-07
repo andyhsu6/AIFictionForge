@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "lexicon_key": "lexicon:historical",
   "lexicon_type": "domain",
   "name": "历史古风词库",
@@ -10,7 +10,9 @@
     "菜鸟驿站",
     "高考状元",
     "行行出状元",
-    "社区书院"
+    "社区书院",
+    "太师椅",
+    "八旗子弟"
   ],
   "entries": [
     {
@@ -207,7 +209,7 @@
       "match_mode": "literal",
       "category": "官制朝堂",
       "min_occurrences": 1,
-      "note": "古代跨省军政长官，可改为“大区总督”“总揽大臣”等称谓",
+      "note": "古代跨省军政长官，可改为“地方大员”“方面大员”等称谓",
       "exemptions": [],
       "enabled": true
     },
@@ -225,7 +227,7 @@
       "match_mode": "literal",
       "category": "官制朝堂",
       "min_occurrences": 1,
-      "note": "古代郡级长官，可改为“郡守长”“地方主官”等泛称",
+      "note": "一郡长官，可改为“郡长官”“地方长官”",
       "exemptions": [],
       "enabled": true
     },
@@ -271,6 +273,294 @@
       "category": "官制朝堂",
       "min_occurrences": 1,
       "note": "明代宦官特务机构，可改为“内廷密探”“特务衙门”等虚构组织",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "吏部",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌官吏铨选的官署，可改为“人事衙门”“官吏铨选司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "户部",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌户籍钱粮的官署，可改为“户籍司”“度支司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "礼部",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌典礼科举的官署，可改为“典礼仪制司”“礼制司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "兵部",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌军政武选的官署，可改为“军务司”“武备司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "刑部",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌刑名司法的官署，可改为“刑名司”“法司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "工部",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌营造工程的官署，可改为“营造司”“工造司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "中书令",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "中书省长官，可改为“机要长官”“内史令”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "侍中",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "门下省长官，可改为“近侍长官”“门下长官”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "尚书令",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "尚书省长官，可改为“政务首长”“总揆”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "仆射",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "尚书省副长官，可改为“副相”“尚书副贰”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "参知政事",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "副相职名，可改为“副相”“参政”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "同平章事",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "宰相衔，可改为“执政大臣”“中枢要员”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "御史中丞",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "御史台副长官，可改为“监察副使”“御史副贰”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "都察院",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "明清最高监察机构，可改为“监察总署”“督察院”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "通政司",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌文书通传的官署，可改为“文书通传司”“奏章司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "大理寺卿",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "大理寺长官，可改为“刑狱长官”“断狱卿”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "光禄寺",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌宴飨祭供的官署，可改为“宴飨司”“供膳司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "太仆寺",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌车马厩牧的官署，可改为“车马司”“厩牧司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "太府寺",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌府库财货的官署，可改为“府库司”“财货司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "宗正寺",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌宗室族籍的官署，可改为“宗室司”“族籍司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "钦天监",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌天文历法的官署，可改为“天文历法司”“司天监”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "太医院",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌宫廷医药的官署，可改为“御医署”“太医局”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "军机大臣",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "军机处要员，可改为“军机要员”“枢密大臣”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "布政使",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "一省民政长官，可改为“民政长官”“藩司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "按察使",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "一省司法监察长官，可改为“司法监察长官”“臬司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "都指挥使",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "一省军务长官，可改为“军务长官”“都尉司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "提刑按察使",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌刑狱监察的长官，可改为“刑狱监察长官”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "知县",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "一县长官，可改为“地方主官”“县主官”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "同知",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "府州副长官，可改为“副职”“州丞”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "通判",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "州府监察副职，可改为“监州”“州佐”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "推官",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "掌刑名的属官，可改为“刑名官”“司理参军”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "九卿",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "九位中枢大臣合称，可改为“九位大臣”“诸卿”",
       "exemptions": [],
       "enabled": true
     },
@@ -324,7 +614,7 @@
       "match_mode": "literal",
       "category": "礼法称谓",
       "min_occurrences": 1,
-      "note": "古代官员自称，可改为“我”“本官长”等中性说法",
+      "note": "古代官员自称，可改为“我”“在下”等中性说法",
       "exemptions": [],
       "enabled": true
     },
@@ -333,7 +623,7 @@
       "match_mode": "literal",
       "category": "礼法称谓",
       "min_occurrences": 1,
-      "note": "古代后妃自称，可改为“我”“哀家”等泛称",
+      "note": "古代后妃自称，可改为“我”“本妃”",
       "exemptions": [],
       "enabled": true
     },
@@ -414,7 +704,7 @@
       "match_mode": "literal",
       "category": "礼法称谓",
       "min_occurrences": 1,
-      "note": "古代帝王祭告天地大典，可改为“祭天大典”“登封告天”等说法",
+      "note": "帝王祭天地的典礼，可改为“告成之典”“封拜大典”",
       "exemptions": [],
       "enabled": true
     },
@@ -536,6 +826,276 @@
       "enabled": true
     },
     {
+      "term": "昭仪",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "妃嫔位号，可改为“妃位”“侧妃”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "婕妤",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "妃嫔位号，可改为“妃位”“嫔御”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "淑妃",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "妃嫔位号，可改为“妃位”“侧妃”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "德妃",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "妃嫔位号，可改为“妃位”“侧妃”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "贤妃",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "妃嫔位号，可改为“妃位”“侧妃”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "惠妃",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "妃嫔位号，可改为“妃位”“侧妃”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "亲王",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "宗室最高爵位，可改为“王爵”“宗室王”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "郡王",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "宗室爵位，可改为“王爵”“郡公”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "贝勒",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "清宗室爵位，可改为“宗室爵”“王爵”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "贝子",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "清宗室爵位，可改为“宗室爵”“王爵”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "镇国公",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "清宗室爵位，可改为“国公”“宗室爵”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "辅国公",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "清宗室爵位，可改为“国公”“宗室爵”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "长公主",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "皇帝姊妹封号，可改为“皇姊”“帝女”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "太师",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "三师之首，可改为“帝师”“辅政大臣”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "太傅",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "三师之一，可改为“帝师”“辅政大臣”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "少师",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "三少之一，可改为“辅政大臣”“勋衔”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "少傅",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "三少之一，可改为“辅政大臣”“勋衔”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "少保",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "三少之一，可改为“辅政大臣”“勋衔”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "太庙",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "皇家祖庙，可改为“祖庙”“宗祠”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "宗庙",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "皇家祖庙，可改为“祖庙”“宗祠”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "社稷",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "国家祭祀与政权象征，可改为“国本”“宗社”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "陵寝",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "帝王陵墓，可改为“帝陵”“皇陵”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "丁忧",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "官员守孝制度，可改为“守孝”“居丧”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "夺情",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "夺孝留任，可改为“夺孝起用”“留任守制”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "起复",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "守孝期满复职，可改为“复职”“起用”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "谥号",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "死后追赠称号，可改为“追谥”“谥称”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "玉牒",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "皇族谱牒，可改为“宗室谱册”“族谱”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "朝贡",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "藩属进贡制度，可改为“进贡”“朝献”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "郊祀",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "郊外祭天典礼，可改为“郊野大典”“国之大典”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "册文",
+      "match_mode": "literal",
+      "category": "礼法称谓",
+      "min_occurrences": 1,
+      "note": "册封文书，可改为“封授文书”“封拜诏令”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
       "term": "驿站",
       "match_mode": "literal",
       "category": "古代器物",
@@ -571,8 +1131,11 @@
       "match_mode": "literal",
       "category": "古代器物",
       "min_occurrences": 1,
-      "note": "古代以流沙计时的器具，可改为“计时沙漏”“计时器”等泛称",
-      "exemptions": [],
+      "note": "古代以流沙计时的器具，可改为“流沙计时器”“计时器具”等泛称",
+      "exemptions": [
+        "沙漏图标",
+        "沙漏计时"
+      ],
       "enabled": true
     },
     {
@@ -634,7 +1197,7 @@
       "match_mode": "literal",
       "category": "古代器物",
       "min_occurrences": 1,
-      "note": "古代调兵凭证，可改为“兵符”“调兵令牌”等虚构器物",
+      "note": "古代调兵凭证，可改为“调兵令牌”“军令信物”",
       "exemptions": [],
       "enabled": true
     },
@@ -680,7 +1243,9 @@
       "category": "古代器物",
       "min_occurrences": 1,
       "note": "古代畜力车，可改为“畜力车”“车驾”等通用说法",
-      "exemptions": [],
+      "exemptions": [
+        "三驾马车"
+      ],
       "enabled": true
     },
     {
@@ -792,6 +1357,78 @@
       "enabled": true
     },
     {
+      "term": "蟒袍",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "高官礼袍，可改为“官袍”“礼服”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "顶戴",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "官员冠帽，可改为“官帽”“冠饰”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "花翎",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "官员冠饰，可改为“翎羽冠饰”“冠饰”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "朝珠",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "官员佩珠，可改为“佩珠”“朝饰”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "印绶",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "官印与系带，可改为“印信”“绶带”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "官印",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "官员印信，可改为“印信”“关防”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "朝服",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "朝会礼服，可改为“官服”“礼服”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "卤簿",
+      "match_mode": "literal",
+      "category": "古代器物",
+      "min_occurrences": 1,
+      "note": "帝王仪仗，可改为“仪仗”“銮驾仪仗”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
       "term": "铜钱",
       "match_mode": "literal",
       "category": "货币历法",
@@ -832,7 +1469,7 @@
       "match_mode": "literal",
       "category": "货币历法",
       "min_occurrences": 1,
-      "note": "古代官方铸造的银两，可改为“公帑”“官署银两”等中性说法",
+      "note": "官府银两，可改为“官署银锭”“公帑”",
       "exemptions": [],
       "enabled": true
     },
@@ -927,6 +1564,78 @@
       "enabled": true
     },
     {
+      "term": "宝钞",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "古代纸币，可改为“纸币”“钞券”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "俸禄",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "官员薪给，可改为“薪俸”“官俸”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "粮饷",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "军粮与军饷，可改为“军粮”“军饷”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "银两",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "白银计量，可改为“银子”“白银”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "钱粮",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "赋税钱谷，可改为“税粮”“钱谷”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "赋税",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "田赋与杂税，可改为“税赋”“田赋”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "漕运",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "水路运粮制度，可改为“水运”“粮运”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "盐引",
+      "match_mode": "literal",
+      "category": "货币历法",
+      "min_occurrences": 1,
+      "note": "食盐运销凭证，可改为“盐票”“盐证”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
       "term": "八百里加急",
       "match_mode": "literal",
       "category": "军制刑律",
@@ -968,6 +1677,231 @@
       "category": "军制刑律",
       "min_occurrences": 1,
       "note": "古代将罪犯遣送边地的刑罚，可改为“流放边地”“遣送远方”等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "禁军",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "拱卫京师的军队，可改为“禁卫军”“京营”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "都督",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "军政统帅，可改为“统帅”“总领兵马”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "提督",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "一省军务长官，可改为“军务长官”“提台”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "总兵",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "镇守统兵官，可改为“统兵官”“镇将”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "副将",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "中级武官，可改为“佐将”“副帅”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "参将",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "中级武官，可改为“营将”“中级将官”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "游击将军",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "中级武官，可改为“游击将领”“游骑将”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "千总",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "基层武官，可改为“千夫长”“营官”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "把总",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "基层武官，可改为“百夫长”“队官”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "八旗",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "清代军政编制，可改为“旗营”“旗兵编制”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "绿营",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "清代汉军编制，可改为“汉军营”“绿旗营”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "骁骑营",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "八旗骑兵营，可改为“骑兵营”“骁骑军”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "步军统领",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "掌京师步军的官职，可改为“京营统领”“步军长官”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "神机营",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "掌火器的京营，可改为“火炮营”“枪炮营”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "前锋营",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "八旗前锋营，可改为“先锋营”“前锋军”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "火器营",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "掌火器的军营，可改为“火器军”“枪炮营”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "廷尉",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "秦汉最高司法官，可改为“刑狱长官”“大理卿”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "诏狱",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "奉诏关押的监狱，可改为“钦命监狱”“天牢”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "三法司",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "刑部都察院大理寺合称，可改为“三司会审”“法司”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "廷杖",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "朝堂杖责，可改为“杖刑”“当廷用刑”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "枭首",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "处决后悬首示众，可改为“处决示众”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "充军",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "发配戍边，可改为“发配”“戍边”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "刺配",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "刺字流配，可改为“刺字发配”“流配”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "枷号",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "戴枷示众，可改为“枷示”“当众受枷”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "五刑",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "五种刑罚合称，可改为“五等刑罚”“刑罚”",
       "exemptions": [],
       "enabled": true
     },
@@ -1084,6 +2018,195 @@
       "category": "科举文教",
       "min_occurrences": 1,
       "note": "古代科举固定格式文体，可改为“程式化文章”“应试文”等中性说法",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "童生",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "未入学的读书人，可改为“蒙生”“童蒙”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "院试",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "府州县学录取考试，可改为“入学试”“院考”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "贡院",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "科举考场，可改为“考场”“试院”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "贡士",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "会试中式者，可改为“贡举及第”“中选贡生”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "进士",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "殿试中式者，可改为“及第者”“登科者”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "庶吉士",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "翰林院见习官，可改为“翰林见习”“馆选”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "修撰",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "翰林院史职，可改为“史官”“撰修官”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "解元",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "乡试第一名，可改为“省试榜首”“地方榜首”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "会元",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "会试第一名，可改为“贡举榜首”“京城试榜首”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "学政",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "一省教育长官，可改为“教政长官”“学务主官”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "提学",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "掌一省学务的官员，可改为“教政官”“学务官”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "祭酒",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "国子监长官，可改为“学监”“监学之长”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "司业",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "国子监副长官，可改为“学副”“监事”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "监生",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "国子监学生，可改为“太学生”“监学”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "廪生",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "享受廪膳的生员，可改为“官学生员”“廪膳生”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "私塾",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "民间学塾，可改为“家塾”“蒙馆”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "左丞相",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代中枢高官，现代改用负责人或主事",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "右丞相",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "古代中枢高官，现代改用负责人或主事",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "总督府",
+      "match_mode": "literal",
+      "category": "官制朝堂",
+      "min_occurrences": 1,
+      "note": "明清地方最高官署，现代改用办公大楼或省政府",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "都督府",
+      "match_mode": "literal",
+      "category": "军制刑律",
+      "min_occurrences": 1,
+      "note": "古代军事统帅官署，现代改用指挥部或军区机关",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "武进士",
+      "match_mode": "literal",
+      "category": "科举文教",
+      "min_occurrences": 1,
+      "note": "古代武科最高功名，现代改用散打冠军或武术名家",
       "exemptions": [],
       "enabled": true
     }

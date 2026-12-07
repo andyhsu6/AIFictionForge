@@ -35,6 +35,10 @@
     {
       "lexicon_key": "lexicon:wuxia",
       "mode": "warning_only"
+    },
+    {
+      "lexicon_key": "lexicon:tcm",
+      "mode": "warning_only"
     }
   ],
   "allow_refs": [

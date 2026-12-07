@@ -43,6 +43,7 @@ from app.services.lexicon_service import (
     invalidate_lexicon_caches,
     load_base_registry,
     load_effective_script_maps,
+    load_effective_segmenter,
     reset_user_rule,
     serialize_scan_report,
     to_cfl_lexicon_key,
@@ -496,11 +497,19 @@ async def test_ban_rule(
     if script_mode != "off":
         script_maps, _map_fingerprint = load_effective_script_maps()
 
+    segmenter, _boundary_fp = load_effective_segmenter()
+    boundary_kwargs: dict[str, Any] = (
+        {"segmenter": segmenter}
+        if segmenter is not None
+        else {"zh_boundary_mode": "off"}
+    )
+
     scanner = CompiledScanner.from_plan(
         plan,
         include_style_warnings=body.enable_style_warnings,
         script_mode=script_mode,
         script_maps=script_maps,
+        **boundary_kwargs,
     )
     report = scanner.scan_text(body.text, label="lexicon-rule-test")
 

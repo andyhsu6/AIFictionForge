@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "lexicon_key": "lexicon:wuxia",
   "lexicon_type": "domain",
   "name": "武侠词库",
@@ -35,7 +35,12 @@
       "category": "内功心法",
       "min_occurrences": 1,
       "note": "改写为具体的调息或体魄描写",
-      "exemptions": [],
+      "exemptions": [
+        "苦练内功",
+        "企业修炼内功",
+        "练好内功",
+        "企业内功"
+      ],
       "enabled": true
     },
     {
@@ -224,6 +229,42 @@
       "category": "内功心法",
       "min_occurrences": 1,
       "note": "改用气息顺畅等现实描写",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "功法",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "运功的法门，可改为“修炼法门”“运气之法”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "吐纳",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 2,
+      "note": "呼吸导引之法，可改为“导引呼吸”“调息之法”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "轻身术",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "使身体轻捷的功法，可改为“轻身之法”“纵跃之术”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "传音入密",
+      "match_mode": "literal",
+      "category": "内功心法",
+      "min_occurrences": 1,
+      "note": "以音传声的功夫，可改为“密语传声”“隔空传话”",
       "exemptions": [],
       "enabled": true
     },
@@ -417,12 +458,68 @@
       "enabled": true
     },
     {
+      "term": "剑招",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 2,
+      "note": "剑术动作，可改为“剑式”“剑路”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "刀法",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 2,
+      "note": "用刀技法，可改为“刀术”“刀路”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "剑法",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 2,
+      "note": "用剑技法，可改为“剑术”“剑路”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "身法",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 2,
+      "note": "闪避腾挪的身形技巧，可改为“身形技巧”“腾挪之术”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "步法",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 2,
+      "note": "脚下移动之法，可改为“脚下走位”“移步之法”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "狮子吼",
+      "match_mode": "literal",
+      "category": "招式轻功",
+      "min_occurrences": 2,
+      "note": "以音伤人的武功，可改为“音波武功”“佛门音功”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
       "term": "门派",
       "match_mode": "literal",
       "category": "江湖门派",
       "min_occurrences": 1,
       "note": "改用帮派、团体等中性词",
-      "exemptions": [],
+      "exemptions": [
+        "门派之见"
+      ],
       "enabled": true
     },
     {
@@ -552,6 +649,105 @@
       "enabled": true
     },
     {
+      "term": "护法",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 2,
+      "note": "门派护卫要职，可改为“护门武师”“护卫首领”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "客卿",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "延揽的客座人才，可改为“门客”“客座”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "分舵",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "帮派分支据点，可改为“外派据点”“分支居点”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "总坛",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "帮派总部，可改为“总堂”“帮派本部”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "堂口",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 2,
+      "note": "帮派下属机构，可改为“分堂”“下属据点”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "寨主",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "山寨首领，可改为“山寨头领”“山大王”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "山贼",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "山野劫匪，可改为“劫匪”“山匪”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "师门",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 2,
+      "note": "师徒传承的门户，可改为“师承门户”“本门”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "师尊",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "对授业恩师的尊称，可改为“恩师”“师父”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "关门弟子",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 2,
+      "note": "收山前所收的末徒，可改为“末徒”“收山弟子”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "叛出师门",
+      "match_mode": "literal",
+      "category": "江湖门派",
+      "min_occurrences": 1,
+      "note": "背离本门，可改为“叛离本门”“弃门而去”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
       "term": "暗器",
       "match_mode": "literal",
       "category": "兵器暗器",
@@ -566,7 +762,11 @@
       "category": "兵器暗器",
       "min_occurrences": 1,
       "note": "改用飞刀、掷器等具体器械",
-      "exemptions": [],
+      "exemptions": [
+        "飞镖盘",
+        "飞镖比赛",
+        "飞镖运动"
+      ],
       "enabled": true
     },
     {
@@ -719,6 +919,62 @@
       "category": "兵器暗器",
       "min_occurrences": 1,
       "note": "改用弓弩、短箭等具体器械",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "长剑",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 2,
+      "note": "长柄直刃兵器，可改为“长刀”“直刃剑”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "短剑",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 2,
+      "note": "短刃剑，可改为“短刃”“短兵器”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "软鞭",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "柔韧长鞭，可改为“长鞭”“软索”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "铁扇",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "铁制折扇兵器，可改为“折扇兵器”“铁骨折扇”",
+      "exemptions": [
+        "铁扇公主"
+      ],
+      "enabled": true
+    },
+    {
+      "term": "拂尘",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 2,
+      "note": "拂拭器具，可作兵器，可改为“尘拂”“拂子”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "剑鞘",
+      "match_mode": "literal",
+      "category": "兵器暗器",
+      "min_occurrences": 1,
+      "note": "装剑的鞘，可改为“刀鞘”“剑套”",
       "exemptions": [],
       "enabled": true
     },
@@ -885,6 +1141,33 @@
       "enabled": true
     },
     {
+      "term": "镖行",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "押运行业，可改为“押运行当”“镖局”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "镖客",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "受雇押运的武人，可改为“押镖武师”“护镖人”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "捕快",
+      "match_mode": "literal",
+      "category": "江湖称谓",
+      "min_occurrences": 1,
+      "note": "州县缉捕差役，可改为“差役”“缉捕差官”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
       "term": "江湖道义",
       "match_mode": "literal",
       "category": "江湖规矩",
@@ -1034,6 +1317,51 @@
       "category": "江湖规矩",
       "min_occurrences": 1,
       "note": "改用退隐、收手等中性词",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "走镖",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 2,
+      "note": "押运货物，可改为“押镖”“护镖”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "劫镖",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "拦劫镖货，可改为“劫货”“拦路夺取”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "推宫过血",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 1,
+      "note": "以手法疏通气血，可改为“手法活血”“推按活络”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "金疮药",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 2,
+      "note": "治刀伤的药，可改为“刀伤药”“伤药”",
+      "exemptions": [],
+      "enabled": true
+    },
+    {
+      "term": "英雄帖",
+      "match_mode": "literal",
+      "category": "江湖规矩",
+      "min_occurrences": 2,
+      "note": "邀集江湖人的帖子，可改为“邀帖”“江湖请柬”",
       "exemptions": [],
       "enabled": true
     }

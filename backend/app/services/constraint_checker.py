@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -23,6 +24,11 @@ from cfl.models import ScanReport
 from cfl.resolver import LexiconRegistry, resolve_rules
 from cfl.scanner import CompiledScanner
 from cfl.script_purity import ScriptPurityMaps, load_script_purity_maps
+from cfl.segmenter import Segmenter, get_builtin_segmenter, load_boundary_dict
+
+from app.logger import get_logger
+
+logger = get_logger(__name__)
 
 
 # 高置信度跨题材修仙/玄幻词汇（避免误伤古典武侠常见词如「丹田」「内力」「真气」「剑气」「道长」）
@@ -88,6 +94,7 @@ DEFAULT_SCALE_INFLATION_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
 # 本地词库快照默认根目录（显式加载，绝不依赖 cfl 隐式默认路径）
 DEFAULT_LEXICON_ROOT: Path = Path(__file__).resolve().parent.parent / "data" / "lexicons"
 DEFAULT_SCRIPT_PURITY_PATH: Path = DEFAULT_LEXICON_ROOT / "common" / "script_purity.json"
+DEFAULT_BOUNDARY_DICT_PATH: Path = DEFAULT_LEXICON_ROOT / "common" / "zh_boundary_dict.txt"
 _VALID_SCRIPT_MODES: Tuple[str, ...] = ("zh-Hans", "zh-Hant", "off")
 
 
@@ -221,6 +228,68 @@ def _load_registry_cached(root_str: str, extra_dirs: Tuple[str, ...]) -> Lexicon
     )
 
 
+def _boundary_candidates(root_str: Union[str, Path]) -> List[Path]:
+    """返回显式快照根目录优先、内置快照兜底的词边界词典候选列表。"""
+    return [
+        Path(root_str) / "common" / "zh_boundary_dict.txt",
+        DEFAULT_BOUNDARY_DICT_PATH,
+    ]
+
+
+def _unique_existing_paths(candidates: Sequence[Path]) -> List[Path]:
+    """按 ``resolve()`` 去重并过滤掉不存在（非普通文件）的候选路径。"""
+    unique: List[Path] = []
+    seen: set[str] = set()
+    for path in candidates:
+        resolved = str(path.resolve())
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if not path.is_file():
+            continue
+        unique.append(path)
+    return unique
+
+
+def load_segmenter_from_candidates(
+    candidates: Sequence[Path],
+) -> tuple[Optional[Segmenter], str]:
+    """按顺序加载首个可用且非空的词边界词典，返回 ``(分段器, sha256)``。
+
+    * 候选路径按 ``str(path.resolve())`` 去重，保持调用方给定的优先级；
+    * 跳过不存在、非普通文件或解析后无有效词条（0 字节 / 纯注释）的路径；
+    * 损坏（非 UTF-8 / 无法解析）或空词表词典记 warning 后回退到下一候选；
+    * 全部不可用时返回 ``(None, "off")``，绝不隐式读取 ``cfl`` 默认路径。
+    """
+    for path in _unique_existing_paths(candidates):
+        try:
+            words, _max_word_len = load_boundary_dict(path)
+            if not words:
+                logger.warning("跳过空词边界词典 %s（无有效词条）", path)
+                continue
+            segmenter = get_builtin_segmenter(path)
+            fingerprint = hashlib.sha256(path.read_bytes()).hexdigest()
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            logger.warning("跳过损坏的词边界词典 %s：%s", path, exc)
+            continue
+        return segmenter, fingerprint
+    return None, "off"
+
+
+def _boundary_stat_key(
+    candidates: Sequence[Path],
+) -> Tuple[Tuple[str, int, int], ...]:
+    """返回全部存在候选词典的 ``(resolved_path, st_mtime_ns, st_size)`` 元组作为 LRU 缓存键。"""
+    entries: List[Tuple[str, int, int]] = []
+    for path in _unique_existing_paths(candidates):
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        entries.append((str(path.resolve()), stat.st_mtime_ns, stat.st_size))
+    return tuple(entries)
+
+
 @lru_cache(maxsize=64)
 def _get_compiled_scanner_cached(
     genre: str,
@@ -231,8 +300,13 @@ def _get_compiled_scanner_cached(
     extra_forbidden_terms: Tuple[str, ...],
     exempt_terms: Tuple[str, ...],
     root_str: str,
+    boundary_stat: Tuple[Tuple[str, int, int], ...],
 ) -> CompiledScanner:
-    """构建并缓存一个已编译扫描器（所有数据均按显式快照路径加载）。"""
+    """构建并缓存一个已编译扫描器（所有数据均按显式快照路径加载）。
+
+    ``boundary_stat`` 仅用作 LRU 缓存键的一部分：同路径原地改写词边界词典时，
+    其 ``(st_mtime_ns, st_size)`` 变化会让旧缓存自动失效，避免命中陈旧扫描器。
+    """
     registry = _load_registry_cached(root_str, extra_dirs)
     plan = resolve_rules(
         registry,
@@ -249,11 +323,22 @@ def _get_compiled_scanner_cached(
             script_path = DEFAULT_SCRIPT_PURITY_PATH
         script_maps = _load_script_purity_maps_cached(str(script_path))
 
+    segmenter, _boundary_fingerprint = load_segmenter_from_candidates(
+        _boundary_candidates(root_str)
+    )
+    if segmenter is not None:
+        boundary_kwargs: dict[str, Any] = {"segmenter": segmenter}
+    else:
+        # 隔离目录（如极简测试快照）缺词边界词典时安全降级，绝不隐式读取
+        # ``cfl`` 的 ``site-packages/common/zh_boundary_dict.txt``。
+        boundary_kwargs = {"zh_boundary_mode": "off"}
+
     return CompiledScanner.from_plan(
         plan,
         include_style_warnings=include_style_warnings,
         script_mode=script_mode,
         script_maps=script_maps,
+        **boundary_kwargs,
     )
 
 
@@ -314,6 +399,7 @@ def get_compiled_scanner(
         _normalize_terms(extra_forbidden_terms),
         _normalize_terms(exempt_terms),
         str(root_path),
+        _boundary_stat_key(_boundary_candidates(root_path)),
     )
 
 

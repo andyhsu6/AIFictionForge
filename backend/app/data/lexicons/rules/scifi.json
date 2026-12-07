@@ -31,6 +31,10 @@
     {
       "lexicon_key": "lexicon:gamelit",
       "mode": "warning_only"
+    },
+    {
+      "lexicon_key": "lexicon:tcm",
+      "mode": "warning_only"
     }
   ],
   "allow_refs": [
