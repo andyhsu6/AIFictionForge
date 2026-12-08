@@ -29,8 +29,17 @@ from app.database import Base
 from app.models.chapter import Chapter
 from app.models.outline import Outline
 from app.models.project import Project
+from app.api.outlines import _normalize_character_entries
 from app.services.agent_plan_schema import PlanValidationError, validate_plan
-from app.services.project_agent_extended_tools import ProjectAgentExtendedTools
+from app.services.outline_metadata_service import (
+    normalize_characters,
+    normalize_structure_metadata,
+)
+from app.services.outline_plan_adapter import from_structure
+from app.services.project_agent_extended_tools import (
+    ProjectAgentExtendedTools,
+    normalize_outline_metadata,
+)
 from app.services.project_agent_tools import ProjectAgentToolRegistry
 
 PROJECT_ID = "proj-outline-metadata-1"
@@ -338,4 +347,45 @@ async def test_update_plan_maps_top_level_summary_to_chapter_summary(
 
     await db_session.refresh(seeded_chapter)
     assert seeded_chapter.summary == "placeholder data summary"
+
+
+# --- (g) 跨入口 characters 规范化一致性 ---------------------------------------
+
+RAW_CROSS_PATH_CHARACTERS = [
+    {"name": "RoleA", "type": "character"},
+    {"name": "rolea", "type": "character"},
+    {"name": "RoleA", "type": "organization"},
+    {"name": "ROLEA", "type": "ORGANIZATION"},
+    {"name": "   ", "type": "character"},
+    {"name": "未设定", "type": "character"},
+    {"name": "N/A", "type": "organization"},
+    {"name": "RoleB", "type": "sect"},
+]
+
+EXPECTED_CROSS_PATH_CHARACTERS = [
+    {"name": "RoleA", "type": "character"},
+    {"name": "RoleA", "type": "organization"},
+    {"name": "RoleB", "type": "character"},
+]
+
+
+def test_characters_normalization_consistent_across_all_paths():
+    raw = RAW_CROSS_PATH_CHARACTERS
+    expected = EXPECTED_CROSS_PATH_CHARACTERS
+
+    assert normalize_characters(raw) == expected
+    assert normalize_structure_metadata({"characters": raw})["characters"] == expected
+    assert _normalize_character_entries(raw) == expected
+    assert normalize_outline_metadata({"characters": raw})["characters"] == expected
+
+    plan = from_structure({"characters": raw})
+    assert plan["character_focus"] == ["RoleA", "RoleB"]
+    assert plan["organization_focus"] == ["RoleA"]
+
+
+def test_agent_normalize_outline_metadata_still_rejects_non_list_or_non_dict_characters():
+    with pytest.raises(ValueError):
+        normalize_outline_metadata({"characters": "RoleA"})
+    with pytest.raises(ValueError):
+        normalize_outline_metadata({"characters": ["RoleA"]})
 

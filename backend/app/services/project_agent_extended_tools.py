@@ -28,6 +28,7 @@ from app.services.cascade_cleanup import (
     delete_relationship_links,
 )
 from app.services.profile_facts import drop_org_personality_field
+from app.services.outline_metadata_service import normalize_characters
 from app.services.outline_plan_adapter import to_storage_plan
 from app.services.project_agent_selectors import (
     clean_identifier,
@@ -113,8 +114,9 @@ def normalize_outline_metadata(arguments: dict[str, Any]) -> dict[str, Any]:
     """提取并规范化顶层结构化元数据。
 
     只返回**实际提供**的字段（未提供/null 表示不改动已有值）。类型不合法时
-    抛 `ValueError`，错误信息面向用户。`characters` 的规则：丢弃空 name，
-    type 只接受 character/organization（其余归为 character），按 (name, type) 去重。
+    抛 `ValueError`，错误信息面向用户。`characters` 复用
+    `normalize_characters`，按 `(name.casefold(), entity_type)` 大小写不敏感去重，
+    丢弃空 name，type 只接受 character/organization（其余归为 character）。
     """
     metadata: dict[str, Any] = {}
     for field in _OUTLINE_STRING_LIST_FIELDS:
@@ -135,24 +137,10 @@ def normalize_outline_metadata(arguments: dict[str, Any]) -> dict[str, Any]:
     if characters is not None:
         if not isinstance(characters, list):
             raise ValueError("characters 必须是对象数组，每项包含 name 和 type")
-        normalized_characters: list[dict[str, str]] = []
-        seen: set[tuple[str, str]] = set()
         for index, item in enumerate(characters, start=1):
             if not isinstance(item, dict):
                 raise ValueError(f"characters 第 {index} 项必须是对象，包含 name 和 type")
-            name = str(item.get("name") or "").strip()
-            if not name:
-                continue
-            raw_type = item.get("type")
-            entity_type = raw_type.strip() if isinstance(raw_type, str) else ""
-            if entity_type not in OUTLINE_CHARACTER_TYPES:
-                entity_type = OUTLINE_CHARACTER_TYPES[0]
-            key = (name, entity_type)
-            if key in seen:
-                continue
-            seen.add(key)
-            normalized_characters.append({"name": name, "type": entity_type})
-        metadata["characters"] = normalized_characters
+        metadata["characters"] = normalize_characters(characters)
     for field in ("emotion", "goal"):
         value = arguments.get(field)
         if value is None:
