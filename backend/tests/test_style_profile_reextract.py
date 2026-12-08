@@ -595,3 +595,121 @@ def test_apply_profile_normalizes_source_validates_version_ranges_and_degraded_p
         assert (await profile_rows(db))[0].prompt_content == "【AI 画像】无 source 字段测试"
 
     _run(scenario)
+
+
+def test_reextract_uses_anchor_ranges_and_preserves_metrics_distribution(monkeypatch):
+    from app.schemas.writing_style import ProfileReextractApplyPayload
+
+    metrics_dist = {
+        "avg_sentence_chars": {
+            "p10": 14.0,
+            "p25": 15.0,
+            "p50": 16.0,
+            "p75": 17.0,
+            "p90": 18.0,
+            "n": 2,
+        }
+    }
+    v1_profile_data = {
+        "version": 1,
+        "confidence": 0.82,
+        "source": "model",
+        "metrics": {
+            "avg_sentence_chars": 16.0,
+            "median_sentence_chars": 15.0,
+            "short_sentence_ratio": 0.5,
+            "dialogue_ratio": 0.0,
+            "paragraph_chars_p50": 60,
+        },
+        "narrative": {
+            "pov": "第三人称限制视角",
+            "tense": "过去时",
+            "distance": "贴近人物内心",
+        },
+        "diction": {
+            "register": "口语化白话",
+            "concreteness": "以具体动作与物件为主",
+            "idiom_density": "低",
+        },
+        "dialogue": {
+            "attribution": "多用动作提示，少用说话动词",
+            "tag_density": "每4-6句对话一次",
+        },
+        "rhetoric": ["比喻密度低"],
+        "do": ["平均句长控制在 13–19 字", "对话占比约 0%", "每段不超过 120 字"],
+        "dont": ["避免连续 3 句以上超过 40 字", "避免成语堆砌", "避免全知视角插入评论"],
+        "evidence_chapters": [1, 2],
+        "metrics_distribution": metrics_dist,
+    }
+    patch_extract(
+        monkeypatch,
+        {
+            "skipped": False,
+            "prompt_content": "【文笔画像】平均句长 16 字，句式平实连贯",
+            "description": "样本：第 1-2 章",
+            "degraded": False,
+            "confidence": 0.82,
+            "sample_chars": len(CHAPTER_TEXT) * 2,
+            "profile_data": v1_profile_data,
+            "profile_version": 1,
+            "ranges": [{"chapter": 1, "start": 0, "end": 300}],
+            "anchor_ranges": [{"chapter": 2, "start": 0, "end": 300}],
+        },
+    )
+
+    async def scenario(db):
+        project = await seed_project(db)
+        db.add(
+            Chapter(
+                id="chapter-2",
+                project_id=project.id,
+                chapter_number=2,
+                title="第2章",
+                content=CHAPTER_TEXT,
+            )
+        )
+        await db.commit()
+
+        diff = await reextract_project_profile(
+            project.id,
+            make_request(),
+            db,
+            ProfileReextractRequest(dry_run=True),
+        )
+        assert diff["ranges"] == [{"chapter": 2, "start": 0, "end": 300}]
+
+        saved = await reextract_project_profile(
+            project.id,
+            make_request(),
+            db,
+            ProfileReextractRequest(
+                dry_run=False,
+                apply_profile=ProfileReextractApplyPayload(
+                    new_prompt_content=diff["new_prompt_content"],
+                    new_profile=diff["new_profile"],
+                    description=diff["description"],
+                    confidence=diff["confidence"],
+                    degraded=diff["degraded"],
+                    profile_version=diff["profile_version"],
+                    ranges=diff["ranges"],
+                ),
+            ),
+        )
+        assert saved["updated"] is True
+
+        rows = await profile_rows(db)
+        assert len(rows) == 1
+        saved_profile = json.loads(rows[0].profile_json)
+        assert saved_profile["metrics_distribution"] == metrics_dist
+
+        anchors = (
+            await db.execute(
+                select(ProjectStyleAnchor).where(
+                    ProjectStyleAnchor.project_id == project.id
+                )
+            )
+        ).scalars().all()
+        assert len(anchors) > 0
+        assert all(anchor.chapter_id == "chapter-2" for anchor in anchors)
+
+    _run(scenario)

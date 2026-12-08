@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import uuid
+from types import SimpleNamespace
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -22,7 +23,9 @@ from app.models.project_style_anchor import ProjectStyleAnchor
 from app.models.writing_style import WritingStyle
 from app.schemas.project import ProjectUpdate
 from app.services.style_anchors import (
+    DEFAULT_TAIL_ANCHOR_MAX_CHARS_PER_CHAPTER,
     append_project_style_anchors,
+    build_tail_anchor_ranges,
     create_project_style_anchors,
     load_style_anchor_fragments,
 )
@@ -524,3 +527,243 @@ def test_append_without_style_content_still_injects_anchors():
         assert result.strip()
 
     _run(scenario)
+
+
+# ---------------------------------------------------------------------------
+# issue #282 Part B：尾部加权抽样 / 写侧对话阈值对齐 / 读侧兜底
+# ---------------------------------------------------------------------------
+
+
+def _short_chapter(number: int, marker: str = "") -> SimpleNamespace:
+    return SimpleNamespace(
+        chapter_number=number,
+        content=BASE_NARRATIVE + f"他记住了第{number}章的标记。{marker}",
+    )
+
+
+def test_build_tail_anchor_ranges_takes_last_six_in_ascending_order():
+    chapters = [_short_chapter(number) for number in range(1, 13)]
+    ranges = build_tail_anchor_ranges(chapters)
+
+    numbers = [entry["chapter"] for entry in ranges]
+    assert numbers == [7, 8, 9, 10, 11, 12]
+    for entry in ranges:
+        assert entry["chars"] == entry["end"] - entry["start"]
+
+
+def test_build_tail_anchor_ranges_caps_long_chapter_with_boundaries():
+    segment = "占位文字" * 5 + "。"  # 21 字，句末边界
+    content = segment * 286  # 6006 字 > 单章上限
+    chapter = SimpleNamespace(chapter_number=1, content=content)
+
+    ranges = build_tail_anchor_ranges([chapter], max_chars_per_chapter=4000)
+
+    assert ranges
+    boundaries = "\n。！？…!?；;"
+    assert sum(entry["chars"] for entry in ranges) <= 4000
+    for entry in ranges:
+        start, end = entry["start"], entry["end"]
+        assert entry["chapter"] == 1
+        assert entry["chars"] == end - start
+        assert start == 0 or content[start - 1] in boundaries
+        assert end == len(content) or content[end - 1] in boundaries
+    assert ranges[0]["start"] == 0
+    assert ranges[-1]["end"] == len(content)
+
+
+def test_build_tail_anchor_ranges_skips_invalid_and_empty_chapters():
+    chapters = [
+        SimpleNamespace(chapter_number=1, content=""),
+        SimpleNamespace(chapter_number=2, content="   \n\n"),
+        SimpleNamespace(chapter_number=3, content=None),
+        SimpleNamespace(chapter_number="四", content="占位正文" * 30),
+        SimpleNamespace(chapter_number=True, content="占位正文" * 30),
+        {"chapter_number": 6, "content": "占位正文" * 30},
+    ]
+    ranges = build_tail_anchor_ranges(chapters)
+
+    assert {entry["chapter"] for entry in ranges} == {6}
+    assert ranges[0]["start"] == 0
+    assert ranges[0]["end"] == len("占位正文" * 30)
+
+
+def test_build_tail_anchor_ranges_handles_fewer_than_six():
+    chapters = [_short_chapter(number) for number in (2, 5, 9)]
+    ranges = build_tail_anchor_ranges(chapters)
+
+    assert [entry["chapter"] for entry in ranges] == [2, 5, 9]
+
+
+def test_build_tail_anchor_ranges_returns_empty_for_nonpositive_budget():
+    chapters = [_short_chapter(1)]
+    assert build_tail_anchor_ranges(chapters, tail_chapters=0) == []
+    assert build_tail_anchor_ranges(chapters, max_chars_per_chapter=0) == []
+    assert build_tail_anchor_ranges([]) == []
+
+
+async def _stored_fragments(db, project_id: str) -> list[str]:
+    rows = (
+        await db.execute(
+            select(ProjectStyleAnchor, Chapter)
+            .join(Chapter, Chapter.id == ProjectStyleAnchor.chapter_id)
+            .where(ProjectStyleAnchor.project_id == project_id)
+            .order_by(ProjectStyleAnchor.order_index)
+        )
+    ).all()
+    return [chapter.content[a.start_offset:a.end_offset] for a, chapter in rows]
+
+
+def test_create_anchors_honors_explicit_profile_dialogue_ratio():
+    """显式 profile_dialogue_ratio=0.2 时，0.48 的纯对话段在写入侧即被拒。"""
+
+    async def scenario(db):
+        contents = {
+            1: DIALOGUE_HEAVY_TEXT,
+            2: TEXT_B + "他记住了这个标记。",
+        }
+        project = await seed_project_with(db, contents)
+        ranges = [
+            {"chapter": number, "start": 0, "end": len(text)}
+            for number, text in contents.items()
+        ]
+
+        default_created = await create_project_style_anchors(
+            db, project_id=project.id, ranges=ranges
+        )
+        assert default_created == 2
+
+        created = await create_project_style_anchors(
+            db,
+            project_id=project.id,
+            ranges=ranges,
+            profile_dialogue_ratio=0.2,
+        )
+        assert created == 1
+        fragments = await _stored_fragments(db, project.id)
+        assert all("我们明天再谈" not in fragment for fragment in fragments)
+        assert any(MARKER_B in fragment for fragment in fragments)
+
+    _run(scenario)
+
+
+def test_create_anchors_honors_project_low_dialogue_profile():
+    """项目默认画像 dialogue_ratio=0.2 时，写侧对话阈值对齐到 0.4。"""
+
+    async def scenario(db):
+        contents = {
+            1: DIALOGUE_HEAVY_TEXT,
+            2: TEXT_B + "他记住了这个标记。",
+        }
+        project = await seed_project_with(db, contents)
+        style = WritingStyle(
+            id=1,
+            user_id=USER_ID,
+            name="占位画像",
+            style_type="profile",
+            preset_id=profile_preset_id(project.id),
+            prompt_content="占位画像内容",
+            profile_json=json.dumps({"metrics": {"dialogue_ratio": 0.2}}),
+        )
+        db.add(style)
+        db.add(ProjectDefaultStyle(project_id=project.id, style_id=1))
+        await db.commit()
+
+        created = await create_project_style_anchors(
+            db,
+            project_id=project.id,
+            ranges=[
+                {"chapter": number, "start": 0, "end": len(text)}
+                for number, text in contents.items()
+            ],
+        )
+        assert created == 1
+        fragments = await _stored_fragments(db, project.id)
+        assert all("我们明天再谈" not in fragment for fragment in fragments)
+        assert any(MARKER_B in fragment for fragment in fragments)
+
+    _run(scenario)
+
+
+def test_read_fallback_supplements_from_preceding_window_over_far_chapters():
+    """仅 ch1、ch2 有存量锚点时，生成 ch10 会从 ch9、ch8、ch7 补锚点。"""
+
+    async def scenario(db):
+        contents = {number: _short_chapter(number).content for number in range(1, 10)}
+        project = await seed_project_with(db, contents)
+        await create_anchors_for(db, {1: contents[1], 2: contents[2]})
+
+        fragments = await load_style_anchor_fragments(
+            db, project=project, before_chapter_number=10
+        )
+
+        assert len(fragments) == 3
+        assert "第9章的标记" in fragments[0]
+        assert "第8章的标记" in fragments[1]
+        assert "第7章的标记" in fragments[2]
+
+    _run(scenario)
+
+
+def test_read_fallback_with_zero_stored_anchors():
+    """零存量锚点时，从 [before-6, before-1] 窗口干净补齐。"""
+
+    async def scenario(db):
+        contents = {number: _short_chapter(number).content for number in range(1, 10)}
+        project = await seed_project_with(db, contents)
+
+        fragments = await load_style_anchor_fragments(
+            db, project=project, before_chapter_number=10
+        )
+
+        assert len(fragments) == 3
+        assert "第9章的标记" in fragments[0]
+        assert "第8章的标记" in fragments[1]
+        assert "第7章的标记" in fragments[2]
+
+    _run(scenario)
+
+
+def test_read_fallback_respects_dialogue_and_target_overlap():
+    """兜底同样跳过纯对话段与目标章已写过（重叠）的内容。"""
+
+    async def scenario(db):
+        dialogue_only = "“我们明天再谈这件事。”" * 20
+        contents = {
+            7: TEXT_B + "他记住了第7章的标记。",
+            8: dialogue_only,
+            9: TEXT_A,
+            10: TEXT_A,  # 目标章正文与 ch9 重叠
+        }
+        project = await seed_project_with(db, contents)
+
+        fragments = await load_style_anchor_fragments(
+            db, project=project, before_chapter_number=10
+        )
+
+        assert len(fragments) == 1
+        assert "第7章的标记" in fragments[0]
+        assert all("我们明天再谈" not in fragment for fragment in fragments)
+        assert all(MARKER_A not in fragment for fragment in fragments)
+
+    _run(scenario)
+
+
+def test_read_fallback_does_not_resurrect_hash_mismatched_stored_chapter():
+    """ch1 存量锚点因章节被改而哈希失配时，不能借兜底复活 ch1。"""
+
+    async def scenario(db):
+        project = await seed_project(db, chapters=2)
+        await create_anchors_for(db, {1: TEXT_A})
+
+        chapter = await db.get(Chapter, "chapter-1")
+        chapter.content = "改" + chapter.content
+        await db.commit()
+
+        fragments = await load_style_anchor_fragments(
+            db, project=project, before_chapter_number=2
+        )
+
+        assert fragments == []
+
+    _run(scenario)
+

@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +38,12 @@ LOW_PROFILE_DIALOGUE_RATIO = 0.3
 # 目标章已有正文（续写）时的防复读检测：最近 2000 字，20 字滑窗
 TARGET_CONTEXT_CHARS = 2000
 OVERLAP_WINDOW = 20
+
+# 尾部加权锚点抽样（issue #282 Part B）：取最后 N 章，每章最多保留的字数
+DEFAULT_TAIL_ANCHOR_CHAPTERS = 6
+DEFAULT_TAIL_ANCHOR_MAX_CHARS_PER_CHAPTER = 4000
+# 读取侧兜底：已存锚点不足时，从目标章之前这一窗口内的章节临时补锚点
+READ_FALLBACK_WINDOW_CHAPTERS = 6
 
 _QUOTE_RE = re.compile(r"“[^”]*”|「[^」]*」|\"[^\"]*\"")
 _SENTENCE_END = "。！？…!?；;"
@@ -85,6 +91,98 @@ def _split_fragments(text: str, target: int = 260) -> list[tuple[int, int]]:
             fragments.append((start, end))
         start = end
     return fragments
+
+
+def _snap_cut_near(cuts: list[int], target: int, lo: int, hi: int) -> int:
+    """在 `[lo, hi]` 范围内选取最接近 `target` 的切点；无候选时夹取 target。"""
+    lo = max(0, lo)
+    if hi < lo:
+        hi = lo
+    candidates = [cut for cut in cuts if lo <= cut <= hi]
+    if not candidates:
+        return max(lo, min(target, hi))
+    return min(candidates, key=lambda cut: (abs(cut - target), cut))
+
+
+def _chapter_number_of(chapter: Any) -> Any:
+    if isinstance(chapter, dict):
+        return chapter.get("chapter_number")
+    return getattr(chapter, "chapter_number", None)
+
+
+def _chapter_content_of(chapter: Any) -> Any:
+    if isinstance(chapter, dict):
+        return chapter.get("content")
+    return getattr(chapter, "content", None)
+
+
+def build_tail_anchor_ranges(
+    chapters: Sequence[Any],
+    *,
+    tail_chapters: int = DEFAULT_TAIL_ANCHOR_CHAPTERS,
+    max_chars_per_chapter: int = DEFAULT_TAIL_ANCHOR_MAX_CHARS_PER_CHAPTER,
+) -> list[dict[str, int]]:
+    """尾部加权抽样：取最后 `tail_chapters` 章的正文区间，每章最多 `max_chars_per_chapter` 字。
+
+    章节可以是 ORM 对象 / SimpleNamespace（`.chapter_number`、`.content`）或
+    dict（`"chapter_number"`、`"content"`）。超长章节做「头部 + 尾部」双窗取样，
+    边界对齐到段落/句末，保证每章 `chars` 合计不超过 `max_chars_per_chapter`。
+    """
+    if tail_chapters <= 0 or max_chars_per_chapter <= 0:
+        return []
+
+    valid: list[tuple[int, str]] = []
+    for chapter in chapters:
+        number = _chapter_number_of(chapter)
+        if isinstance(number, bool) or not isinstance(number, int):
+            continue
+        content = str(_chapter_content_of(chapter) or "")
+        if not content.strip():
+            continue
+        valid.append((number, content))
+    if not valid:
+        return []
+
+    valid.sort(key=lambda item: item[0])
+    selected = valid[-tail_chapters:]
+
+    ranges: list[dict[str, int]] = []
+    for number, content in selected:
+        length = len(content)
+        if length <= max_chars_per_chapter:
+            ranges.append(
+                {"chapter": number, "start": 0, "end": length, "chars": length}
+            )
+            continue
+
+        cuts = _cut_positions(content)
+        half = max(1, max_chars_per_chapter // 2)
+        head_end = _snap_cut_near(
+            cuts, half, 1, min(length, max_chars_per_chapter)
+        )
+        remaining = max_chars_per_chapter - head_end
+
+        slices: list[tuple[int, int]] = []
+        if remaining >= ANCHOR_MIN_CHARS and head_end < length:
+            tail_target = max(head_end, length - remaining)
+            tail_start = _snap_cut_near(cuts, tail_target, head_end, length - 1)
+            if length - tail_start > remaining:
+                tail_start = max(head_end, length - remaining)
+            if tail_start <= head_end:
+                slices.append((0, head_end))
+            else:
+                slices.append((0, head_end))
+                slices.append((tail_start, length))
+        else:
+            slices.append((0, head_end))
+
+        for start, end in slices:
+            if end <= start:
+                continue
+            ranges.append(
+                {"chapter": number, "start": start, "end": end, "chars": end - start}
+            )
+    return ranges
 
 
 def _override_int(override: dict[str, Any], key: str) -> Optional[int]:
@@ -169,15 +267,15 @@ def _char_windows(text: str, window: int) -> set[str]:
     return {normalized[index : index + window] for index in range(len(normalized) - window + 1)}
 
 
-async def _profile_dialogue_ratio(
-    db: AsyncSession, project: Project
+async def _profile_dialogue_ratio_by_id(
+    db: AsyncSession, project_id: str
 ) -> Optional[float]:
     """项目默认画像的 metrics.dialogue_ratio；画像缺失/解析失败返回 None。"""
     profile_json = (
         await db.execute(
             select(WritingStyle.profile_json)
             .join(ProjectDefaultStyle, ProjectDefaultStyle.style_id == WritingStyle.id)
-            .where(ProjectDefaultStyle.project_id == project.id)
+            .where(ProjectDefaultStyle.project_id == project_id)
         )
     ).scalar_one_or_none()
     if profile_json is None:
@@ -185,7 +283,7 @@ async def _profile_dialogue_ratio(
         profile_json = (
             await db.execute(
                 select(WritingStyle.profile_json).where(
-                    WritingStyle.preset_id == profile_preset_id(project.id)
+                    WritingStyle.preset_id == profile_preset_id(project_id)
                 )
             )
         ).scalar_one_or_none()
@@ -201,6 +299,12 @@ async def _profile_dialogue_ratio(
     return float(ratio)
 
 
+async def _profile_dialogue_ratio(
+    db: AsyncSession, project: Project
+) -> Optional[float]:
+    return await _profile_dialogue_ratio_by_id(db, project.id)
+
+
 def _dialogue_limit(profile_ratio: Optional[float]) -> float:
     if profile_ratio is not None and profile_ratio < LOW_PROFILE_DIALOGUE_RATIO:
         return LOW_PROFILE_DIALOGUE_LIMIT
@@ -213,12 +317,14 @@ async def create_project_style_anchors(
     project_id: str,
     ranges: list[dict[str, Any]],
     chapter_contents: Optional[dict[int, str]] = None,
+    profile_dialogue_ratio: Optional[float] = None,
 ) -> int:
     """按抽样区间重建项目锚点（幂等：先删后插）。
 
     `ranges` 形如 `[{"chapter": 1, "start": 0, "end": 1800}]`，来自
     `build_style_sample().meta["ranges"]`。`chapter_contents` 可选：提供时按
-    章号取正文，否则从 `Chapter` 表读取。
+    章号取正文，否则从 `Chapter` 表读取。`profile_dialogue_ratio` 可选：提供时
+    直接作为项目画像对话占比用于纯对话阈值，否则按项目默认画像查询。
     """
     chapters = (
         await db.execute(select(Chapter).where(Chapter.project_id == project_id))
@@ -226,6 +332,15 @@ async def create_project_style_anchors(
     chapter_by_number = {chapter.chapter_number: chapter for chapter in chapters}
     if not chapter_by_number:
         return 0
+
+    effective_ratio = (
+        float(profile_dialogue_ratio)
+        if isinstance(profile_dialogue_ratio, (int, float))
+        and not isinstance(profile_dialogue_ratio, bool)
+        else await _profile_dialogue_ratio_by_id(db, project_id)
+    )
+    dialogue_limit = _dialogue_limit(effective_ratio)
+
     # 先清旧锚点再判断：重抽后样本区间可能为空，不能残留上一轮定位
     await db.execute(
         delete(ProjectStyleAnchor).where(ProjectStyleAnchor.project_id == project_id)
@@ -262,7 +377,7 @@ async def create_project_style_anchors(
             if len(fragment.strip()) < 20:
                 continue
             # 纯对话段不作为锚点（避免模型复读对白）
-            if _dialogue_ratio(fragment) > 0.6:
+            if _dialogue_ratio(fragment) > dialogue_limit:
                 continue
             db.add(
                 ProjectStyleAnchor(
@@ -292,6 +407,9 @@ async def load_style_anchor_fragments(
     选择策略（计划 §6.3）：同视角优先（只降权不排除）→ 章节邻近（目标章之前
     越近越前）→ order_index。目标章已有正文时，与最近 2000 字重叠的锚点跳过
     （防复读）。纯对话段阈值随项目画像的 dialogue_ratio 动态化。
+
+    存量锚点在目标章之前窗口内不足 `count` 章时，临时从该窗口内尚未存锚点的
+    章节尾部取样兜底（不改写数据库），让未重抽锚点的旧项目立即受益。
     """
     enabled, char_budget, count = _clamp_settings(project, override)
     if not enabled:
@@ -305,6 +423,9 @@ async def load_style_anchor_fragments(
             .order_by(ProjectStyleAnchor.order_index)
         )
     ).all()
+    stored_anchor_chapter_numbers: set[int] = {
+        chapter.chapter_number for _anchor, chapter in rows
+    }
 
     target_perspective = _normalize_perspective(
         getattr(project, "narrative_perspective", None)
@@ -357,6 +478,65 @@ async def load_style_anchor_fragments(
             and chapter_perspectives[number] == target_perspective
         )
         candidates.append((same_perspective, number, anchor.order_index, fragment))
+
+    if before_chapter_number is not None and before_chapter_number > 1:
+        window_start = max(1, before_chapter_number - READ_FALLBACK_WINDOW_CHAPTERS)
+        stored_window_chapters = {
+            item[1]
+            for item in candidates
+            if window_start <= item[1] < before_chapter_number
+        }
+        if len(stored_window_chapters) < count:
+            fallback_chapters = (
+                await db.execute(
+                    select(Chapter)
+                    .where(
+                        Chapter.project_id == project.id,
+                        Chapter.chapter_number >= window_start,
+                        Chapter.chapter_number < before_chapter_number,
+                    )
+                    .order_by(Chapter.chapter_number.desc())
+                )
+            ).scalars().all()
+            fallback_order = max((item[2] for item in candidates), default=-1) + 1
+            for chapter in fallback_chapters:
+                # 已有存量锚点的章节不再复活（保留哈希失配/重叠跳过语义）
+                if chapter.chapter_number in stored_anchor_chapter_numbers:
+                    continue
+                content = chapter.content or ""
+                if len(content.strip()) < 20:
+                    continue
+                for entry in build_tail_anchor_ranges(
+                    [chapter],
+                    tail_chapters=1,
+                    max_chars_per_chapter=DEFAULT_TAIL_ANCHOR_MAX_CHARS_PER_CHAPTER,
+                ):
+                    start, end = entry["start"], entry["end"]
+                    for frag_start, frag_end in _split_fragments(content[start:end]):
+                        fragment = content[start + frag_start : start + frag_end]
+                        if len(fragment.strip()) < 20:
+                            continue
+                        frag_hash = fragment_hash(fragment)
+                        if frag_hash in seen_hashes:
+                            continue
+                        if _dialogue_ratio(fragment) > dialogue_limit:
+                            continue
+                        if target_windows and (
+                            _char_windows(fragment, OVERLAP_WINDOW) & target_windows
+                        ):
+                            continue
+                        number = chapter.chapter_number
+                        if number not in chapter_perspectives:
+                            chapter_perspectives[number] = _detect_perspective(content)
+                        same_perspective = (
+                            target_perspective is not None
+                            and chapter_perspectives[number] == target_perspective
+                        )
+                        candidates.append(
+                            (same_perspective, number, fallback_order, fragment)
+                        )
+                        fallback_order += 1
+                        seen_hashes.add(frag_hash)
 
     # 同视角分组在前；组内按目标章之前最近→更远；同章按 order_index
     candidates.sort(key=lambda item: (0 if item[0] else 1, -item[1], item[2]))

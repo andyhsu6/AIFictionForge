@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import statistics
 from typing import Any, Optional, Sequence
@@ -49,6 +50,13 @@ OPTIONAL_METRIC_KEYS = ("cliche_density",)
 DEFAULT_TOLERANCE = 0.25
 # 绝对差下限：expected 很小时避免相对偏差放大成噪声
 DEFAULT_ABSOLUTE_TOLERANCE = 0.05
+
+# 分布区间（issue #282）：章节数达到下限才用章节间指标分布代替扁平容差
+DISTRIBUTION_MIN_CHAPTERS = 5
+# 单章去空白字符数达到下限才纳入分布统计
+DISTRIBUTION_MIN_CHAPTER_CHARS = 200
+# 值域天然落在 [0, 1] 的比例类指标（其余指标只需 >= 0）
+RATIO_METRIC_KEYS = frozenset({"short_sentence_ratio", "dialogue_ratio"})
 
 # 短句判定上限（含）：与画像提示词口径一致
 SHORT_SENTENCE_MAX_CHARS = 15
@@ -170,6 +178,126 @@ def compute_text_metrics(
     }
 
 
+def _percentile(sorted_vals: Sequence[float], q: float) -> float:
+    """线性插值分位数；空序列返回 0.0。``sorted_vals`` 必须已升序。"""
+    n = len(sorted_vals)
+    if n == 0:
+        return 0.0
+    if n == 1:
+        return float(sorted_vals[0])
+    idx = q * (n - 1)
+    lo = math.floor(idx)
+    hi = math.ceil(idx)
+    if lo == hi:
+        return float(sorted_vals[lo])
+    frac = idx - lo
+    low_value = float(sorted_vals[lo])
+    high_value = float(sorted_vals[hi])
+    return low_value + (high_value - low_value) * frac
+
+
+def _chapter_text(chapter: Any) -> Optional[str]:
+    """从字符串/字典/ORM 对象中取章节正文；取不到返回 None。"""
+    if isinstance(chapter, str):
+        return chapter
+    if isinstance(chapter, dict):
+        text = chapter.get("content")
+    else:
+        text = getattr(chapter, "content", None)
+    return text if isinstance(text, str) else None
+
+
+def compute_chapter_metric_distribution(
+    chapters: Sequence[Any],
+) -> dict[str, dict[str, Any]]:
+    """按章节正文统计各指标的分位数分布（issue #282）。
+
+    只纳入去空白字符数 ``>= DISTRIBUTION_MIN_CHAPTER_CHARS`` 的章节；无合格章节
+    返回 ``{}``。比例类指标保留 3 位小数，其余指标保留 1 位小数。
+    """
+    values: dict[str, list[float]] = {key: [] for key in METRIC_KEYS}
+    eligible = 0
+    for chapter in chapters:
+        text = _chapter_text(chapter)
+        if text is None:
+            continue
+        if len(_WHITESPACE_RE.sub("", text)) < DISTRIBUTION_MIN_CHAPTER_CHARS:
+            continue
+        eligible += 1
+        metrics = compute_text_metrics(text)
+        for key in METRIC_KEYS:
+            value = metrics.get(key)
+            if _is_number(value):
+                values[key].append(float(value))
+
+    if eligible == 0:
+        return {}
+
+    distribution: dict[str, dict[str, Any]] = {}
+    for key in METRIC_KEYS:
+        sorted_vals = sorted(values[key])
+        if not sorted_vals:
+            continue
+        digits = 3 if key in RATIO_METRIC_KEYS else 1
+        distribution[key] = {
+            "p10": round(_percentile(sorted_vals, 0.10), digits),
+            "p25": round(_percentile(sorted_vals, 0.25), digits),
+            "p50": round(_percentile(sorted_vals, 0.50), digits),
+            "p75": round(_percentile(sorted_vals, 0.75), digits),
+            "p90": round(_percentile(sorted_vals, 0.90), digits),
+            "min": round(sorted_vals[0], digits),
+            "max": round(sorted_vals[-1], digits),
+            "n": len(sorted_vals),
+        }
+    return distribution
+
+
+def _distribution_band(
+    key: str, profile: dict[str, Any]
+) -> Optional[tuple[float, float]]:
+    """画像 ``metrics_distribution`` 给出的接受区间；不可用时返回 None。
+
+    章节数不足、字段缺失或非数值、区间非法（low > high）一律视为不可用，
+    由调用方回退到扁平容差。
+    """
+    if not isinstance(profile, dict):
+        return None
+    dist = profile.get("metrics_distribution")
+    if not isinstance(dist, dict):
+        return None
+    entry = dist.get(key)
+    if not isinstance(entry, dict):
+        return None
+
+    n = entry.get("n")
+    if not isinstance(n, int) or isinstance(n, bool):
+        return None
+    if n < DISTRIBUTION_MIN_CHAPTERS:
+        return None
+
+    p10 = entry.get("p10")
+    p25 = entry.get("p25")
+    p75 = entry.get("p75")
+    p90 = entry.get("p90")
+    if not all(_is_number(value) for value in (p10, p25, p75, p90)):
+        return None
+
+    iqr = max(0.0, float(p75) - float(p25))
+    low = min(float(p10), float(p25) - 1.5 * iqr)
+    high = max(float(p90), float(p75) + 1.5 * iqr)
+
+    if key in RATIO_METRIC_KEYS:
+        low = max(0.0, min(1.0, low))
+        high = max(0.0, min(1.0, high))
+    else:
+        low = max(0.0, low)
+        high = max(0.0, high)
+
+    if low > high:
+        return None
+    return (low, high)
+
+
 def _comparable_keys(profile: dict[str, Any]) -> tuple[str, ...]:
     """可比较的指标键：固定五项 + 画像里显式存在的可选指标。"""
     expected = profile.get("metrics") if isinstance(profile, dict) else None
@@ -183,16 +311,20 @@ def _comparable_keys(profile: dict[str, Any]) -> tuple[str, ...]:
 def _metric_deviations(
     metrics: dict[str, Any],
     profile: dict[str, Any],
-) -> list[tuple[str, float, float, float]]:
+) -> list[tuple[str, float, float, float, Optional[tuple[float, float]]]]:
     """逐项计算相对偏差；缺字段/非数值的指标跳过。
 
-    ``expected == 0`` 时相对偏差无定义：实际也是 0 记 0，否则记 1.0（满偏差）。
+    有可用分布区间时，值落在区间内偏差记 0，区间外按超出量与区间跨度/期望值
+    折算相对偏差；无区间则沿用扁平算法（``expected == 0`` 时实际也是 0 记 0，
+    否则记 1.0 满偏差）。返回元组末项为分布区间（无则 None）。
     """
     expected_metrics = profile.get("metrics") if isinstance(profile, dict) else None
     if not isinstance(expected_metrics, dict) or not isinstance(metrics, dict):
         return []
 
-    deviations: list[tuple[str, float, float, float]] = []
+    deviations: list[
+        tuple[str, float, float, float, Optional[tuple[float, float]]]
+    ] = []
     for key in _comparable_keys(profile):
         expected = expected_metrics.get(key)
         actual = metrics.get(key)
@@ -201,11 +333,27 @@ def _metric_deviations(
 
         expected_f = float(expected)
         actual_f = float(actual)
+        band = _distribution_band(key, profile)
+        if band is not None:
+            low, high = band
+            if low <= actual_f <= high:
+                deviation = 0.0
+            else:
+                excess = (low - actual_f) if actual_f < low else (actual_f - high)
+                denom = (
+                    abs(expected_f)
+                    if expected_f != 0
+                    else max(abs(high - low), 1.0)
+                )
+                deviation = excess / denom if denom else 0.0
+            deviations.append((key, expected_f, actual_f, deviation, band))
+            continue
+
         if expected_f == 0:
             deviation = 0.0 if actual_f == 0 else 1.0
         else:
             deviation = abs(actual_f - expected_f) / abs(expected_f)
-        deviations.append((key, expected_f, actual_f, deviation))
+        deviations.append((key, expected_f, actual_f, deviation, None))
     return deviations
 
 
@@ -218,11 +366,32 @@ def compare_with_profile(
 ) -> list[dict[str, Any]]:
     """比较指标与画像目标，返回超容差的告警列表（不抛）。
 
-    同时要求相对偏差与绝对差都超阈值：避免 expected 很小时（如 0.04）
-    一个微小波动就被放大成噪声告警。
+    有分布区间（``DISTRIBUTION_MIN_CHAPTERS`` 章以上）时按区间判定：区间内不告警，
+    区间外仅当超出量超过 ``absolute_tolerance`` 才告警，并附带 ``band``。
+    无区间时沿用扁平判定：相对偏差与绝对差都要超阈值，避免 expected 很小时
+    （如 0.04）一个微小波动就被放大成噪声告警。
     """
     alerts: list[dict[str, Any]] = []
-    for key, expected, actual, deviation in _metric_deviations(metrics, profile):
+    for key, expected, actual, deviation, band in _metric_deviations(metrics, profile):
+        if band is not None:
+            low, high = band
+            if low <= actual <= high:
+                continue
+            excess = (low - actual) if actual < low else (actual - high)
+            if excess <= absolute_tolerance:
+                continue
+            alerts.append(
+                {
+                    "metric": key,
+                    "expected": expected,
+                    "actual": actual,
+                    "deviation": round(deviation, 3),
+                    "level": "warning",
+                    "band": [round(low, 3), round(high, 3)],
+                }
+            )
+            continue
+
         if deviation <= tolerance:
             continue
         if abs(actual - expected) <= absolute_tolerance:
@@ -249,7 +418,8 @@ def check_text_against_profile(
     """一次性完成统计 + 比较。
 
     返回 ``{"metrics", "alerts", "score", "ok", "compared_metrics"}``；``score`` 为
-    ``1 - 平均相对偏差``（夹在 0–1）。无可比较项（空文本/空画像）时
+    ``1 - 平均相对偏差``（夹在 0–1），相对偏差随分布区间感知：落在区间内记 0，
+    因而全项在区间内时 ``score = 1.0``。无可比较项（空文本/空画像）时
     ``alerts=[]``、``score=1.0``、``ok=True``、``compared_metrics=0``——调用方
     不应把该结果当作"文本与画像一致"的正向证据。
     """
