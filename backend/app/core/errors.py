@@ -59,6 +59,7 @@ ERROR_REGISTRY: Dict[str, Tuple[str, int]] = {
     "conflict.agent_plan_running": ("本会话已有正在执行的计划，请等待完成或先取消", 409),
     "conflict.agent_preview_stale": ("数据已发生变化，差异预览已刷新，请重新确认", 409),
     "conflict.agent_tool_unavailable": ("工具已不再可用", 409),
+    "conflict.batch_generation_running": ("该项目已有正在进行的批量生成任务，请等待完成或先取消", 409),
     "conflict.career_in_use": ("该职业被{{usage_count}}个角色使用，无法删除。请先移除角色的职业关联。", 400),
     "conflict.chapter_order_exists": ("第{{order_index}}章已存在，不能重复创建", 400),
     "conflict.cover_exists": ("当前项目已存在封面，如需覆盖请传入 overwrite=true", 400),

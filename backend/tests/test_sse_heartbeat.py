@@ -125,3 +125,70 @@ async def test_consumer_close_cancels_pending_task_without_leak():
     await asyncio.sleep(0)
     leaked = set(asyncio.all_tasks()) - base_tasks
     assert leaked == set()
+
+
+# ---------------------------------------------------------------------------
+# #365 回归测试：消费者提前 aclose 时必须显式关闭底层异步迭代器
+# ---------------------------------------------------------------------------
+
+class _ClosableAsyncIter:
+    """自定义异步迭代器，记录 aclose 是否被显式调用。"""
+
+    def __init__(self, second):
+        self._second = second
+        self._index = 0
+        self.closed = False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        self._index += 1
+        if self._index == 1:
+            return "A"
+        if self._index == 2:
+            return await self._second()
+        raise StopAsyncIteration
+
+    async def aclose(self):
+        self.closed = True
+
+
+async def test_consumer_close_between_items_explicitly_closes_underlying_stream():
+    """Given 消费者在两个 item 之间 aclose（pending 为 None）/ Then 底层流被显式关闭。
+
+    #365 精准命中窗口：首个 item 已返回、pending 已重置为 None、消费者尚未请求
+    第二个 item 就 aclose。旧实现的 finally 只处理 pending 取消分支，底层
+    aclose 永不执行（stream.closed 保持 False）→ 本测试失败。
+    """
+    async def second():
+        return "B"
+
+    stream = _ClosableAsyncIter(second)
+    wrapped = wrap_stream_with_heartbeat(stream, heartbeat_interval=_INTERVAL)
+
+    assert await wrapped.__anext__() == "A"
+    await wrapped.aclose()
+
+    assert stream.closed is True
+
+
+async def test_consumer_close_while_waiting_heartbeat_cancels_and_closes_stream():
+    """Given 消费者在等待底层停顿数据时 aclose / Then 无泄漏 task 且底层流被关闭。"""
+    async def second():
+        await asyncio.sleep(_LONG_PAUSE)
+        return "B"  # pragma: no cover
+
+    base_tasks = set(asyncio.all_tasks())
+    stream = _ClosableAsyncIter(second)
+    wrapped = wrap_stream_with_heartbeat(stream, heartbeat_interval=_INTERVAL)
+
+    assert await wrapped.__anext__() == "A"
+    # 进入等待第二个 item 的状态，先拿到一个心跳确认 pending 中
+    assert await wrapped.__anext__() is HEARTBEAT
+
+    await wrapped.aclose()
+    await asyncio.sleep(0)
+    leaked = set(asyncio.all_tasks()) - base_tasks
+    assert leaked == set()
+    assert stream.closed is True

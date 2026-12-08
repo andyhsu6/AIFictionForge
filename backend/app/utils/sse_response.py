@@ -584,9 +584,16 @@ async def wrap_stream_with_heartbeat(
         # 消费者提前退出（GeneratorExit/取消）时清理挂起的 __anext__ task，避免泄漏
         if pending is not None and not pending.done():
             pending.cancel()
+            # gather(return_exceptions=True) 吞掉取消/停止/底层异常，
+            # 避免阻断后续显式 aclose() 或掩盖外层 GeneratorExit
+            await asyncio.gather(pending, return_exceptions=True)
+        # 显式关闭底层异步迭代器（#365）：消费者在两个 item 之间 aclose（pending 为 None）
+        # 时不会经过上面的取消分支，若不显式关闭，底层流的 finally/资源释放永不执行。
+        close = getattr(ait, "aclose", None)
+        if callable(close):
             try:
-                await pending
-            except (asyncio.CancelledError, StopAsyncIteration):
+                await close()
+            except (GeneratorExit, asyncio.CancelledError, Exception):
                 pass
 
 
