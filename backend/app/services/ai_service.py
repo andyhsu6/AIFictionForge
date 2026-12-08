@@ -119,12 +119,16 @@ def plan_generic_output_budget(
 
     规则：
     1. 调用方显式传入 requested → 原样使用（尊重显式意图）；
-    2. 未显式传入 → 按调用类型分档由实测上下文窗口派生：
-       ``clamp(round(window * ratio), min_tokens, max_tokens)``；
-       无实测窗口（未绑定诊断/测试实例）时退回该档 ``fallback_tokens``；
-    3. 若用户显式配置的 ``default`` 高于档位目标，保留用户高预算不降级；
-    4. 最终受限于网关已报出的实测输出上限（``resolve_output_ceiling``）与窗口剩余空间
-       （``context_window - input_tokens - 2048``），且不低于 ``_OUTPUT_BUDGET_MIN_TOKENS``。
+    2. 有实测窗口时按调用类型分档派生并严格遵守该档上限：
+       ``clamp(round(window * ratio), min_tokens, max_tokens)``；若用户显式配置的
+       ``default`` 更高，可抬高到 ``default``，但**绝不超过该档 ``max_tokens`` 上限**；
+    3. 无实测窗口（未绑定用户/会话的诊断或测试实例）时安全回退 ``default``；
+       仅当 ``default`` 无效或非正时退回该档 ``fallback_tokens``，绝不按模型名分支；
+    4. 窗口剩余空间在 ``context_window`` 有效（``> 0``）时始终计算为
+       ``context_window - max(0, input_tokens) - 2048``（``input_tokens`` 为
+       ``0`` 或 ``None`` 时按 ``0`` 计），使小窗口下不会返回超过窗口的 ``max_tokens``；
+    5. 最终受限于网关已报出的实测输出上限（``resolve_output_ceiling``）与上述窗口
+       剩余空间，且不低于 ``_OUTPUT_BUDGET_MIN_TOKENS``。
     """
     if requested is not None:
         return requested
@@ -135,17 +139,24 @@ def plan_generic_output_budget(
     window = _coerce_int(context_window)
     used = _coerce_int(input_tokens)
     context_room: Optional[int] = None
-    if window is not None and used is not None and window > 0 and used > 0:
-        context_room = window - used - _OUTPUT_BUDGET_CONTEXT_MARGIN
-
     if window is not None and window > 0:
-        derived = round(window * float(tier["ratio"]))
-        tier_target = max(int(tier["min_tokens"]), min(int(tier["max_tokens"]), derived))
-    else:
-        tier_target = int(tier["fallback_tokens"])
+        used_tokens = max(0, used) if used is not None else 0
+        context_room = window - used_tokens - _OUTPUT_BUDGET_CONTEXT_MARGIN
 
     default_int = _coerce_int(default)
-    desired = max(tier_target, default_int) if (default_int and default_int > 0) else tier_target
+    if window is not None and window > 0:
+        derived = round(window * float(tier["ratio"]))
+        tier_ceiling = int(tier["max_tokens"])
+        tier_target = max(int(tier["min_tokens"]), min(tier_ceiling, derived))
+        desired = (
+            min(tier_ceiling, max(tier_target, default_int))
+            if (default_int and default_int > 0)
+            else tier_target
+        )
+    else:
+        # 未绑定用户/会话的诊断或测试实例（无实测窗口）安全回退 default_max_tokens；
+        # 仅在 default 无效/非正时退回档位 fallback_tokens，绝不按模型名分支。
+        desired = default_int if (default_int and default_int > 0) else int(tier["fallback_tokens"])
 
     limits = [desired]
     measured = resolve_output_ceiling(base_url, model)
@@ -548,8 +559,10 @@ class AIService:
         """通用调用路径的窗口派生输出预算（issue #278）。
 
         调用方已先经 `_require_model(model, provider)` 完成门禁与补测，
-        这里按同一 `_dispatch_endpoint(provider)` 三元组从缓存读取实测窗口，
-        未绑定用户/会话的诊断或测试实例则以 `context_window=None` 回退档位默认上限。
+        这里按同一 `_dispatch_endpoint(provider)` 三元组从缓存读取实测窗口。
+        有实测窗口时严格遵守调用类型分档上限；未绑定用户/会话的诊断或测试实例
+        （``context_window=None``）安全回退 ``default_max_tokens``，仅当该值无效或非正时
+        退回档位 ``fallback_tokens``，绝不按模型名分支。
         """
         if requested is not None:
             return requested
@@ -930,8 +943,9 @@ class AIService:
                 # certify 的是另一家网关（需求 #55 审核项）。
                 next_model = await self._require_model(kwargs.get("model"), next_provider)
                 next_system_prompt = kwargs.get("system_prompt") or self.default_system_prompt
+                next_tools = None if tool_choice == "none" else self._cached_tools
                 next_max_tokens = await self._resolve_generic_output_budget(
-                    call_type="tool_round",
+                    call_type="tool_round" if next_tools else "text_generation",
                     requested=kwargs.get("max_tokens"),
                     model=next_model,
                     provider=next_provider,
@@ -944,7 +958,7 @@ class AIService:
                     temperature=kwargs.get("temperature") or self.default_temperature,
                     max_tokens=next_max_tokens,
                     system_prompt=next_system_prompt,
-                    tools=None if tool_choice == "none" else self._cached_tools,
+                    tools=next_tools,
                     tool_choice=tool_choice,
                 )
                 tool_metrics.usage.add(TokenUsage.from_response(next_response))

@@ -90,10 +90,27 @@ def clear_required_tool_choice_memo() -> None:
     _REQUIRED_TOOL_CHOICE_UNSUPPORTED.clear()
 
 
-def _mentions_unsupported_tool_choice(error_text: str) -> bool:
-    """400 的 body 是否在抱怨 tool_choice 不受支持。"""
+def mentions_unsupported_tool_choice(error_text: str) -> bool:
+    """400 的 body 是否在抱怨 tool_choice=required/any 不受支持或与思考模式冲突。"""
     text = (error_text or "").lower()
-    return "tool_choice" in text or "tool choice" in text
+    if "tool_choice" not in text and "tool choice" not in text:
+        return False
+    return any(
+        hint in text
+        for hint in (
+            "not support",
+            "unsupported",
+            "does not",
+            "not allow",
+            "cannot",
+            "can't",
+            "thinking",
+            "invalid",
+            "required",
+            "force",
+            "any",
+        )
+    )
 
 
 # 网关拒绝 max_tokens 但不报具体上限时（实测 gpt-6-luna：
@@ -236,6 +253,26 @@ class OpenAIClient(BaseAIClient):
                 payload["tool_choice"] = effective_tool_choice
         return payload
 
+    def _adapt_payload_on_400(
+        self, payload: Dict[str, Any], error_text: str
+    ) -> Optional[Dict[str, Any]]:
+        if (
+            payload.get("tool_choice") == "required"
+            and mentions_unsupported_tool_choice(error_text)
+        ):
+            model = payload.get("model")
+            mark_required_tool_choice_unsupported(self.base_url, model)
+            logger.warning(
+                "网关/模型不接受 tool_choice=required，降级为 auto 重试一次: "
+                "model=%s, status=400, body=%s",
+                model,
+                (error_text or "")[:200],
+            )
+            retry_payload = {**payload, "tool_choice": "auto"}
+            _log_request_summary(retry_payload)
+            return retry_payload
+        return None
+
     async def chat_completion(
         self,
         messages: list,
@@ -255,8 +292,9 @@ class OpenAIClient(BaseAIClient):
             status_code = getattr(e.response, "status_code", None)
             if (
                 payload.get("tool_choice") == "required"
+                and required_tool_choice_supported(self.base_url, model)
                 and status_code == 400
-                and _mentions_unsupported_tool_choice(str(e))
+                and mentions_unsupported_tool_choice(str(e))
             ):
                 mark_required_tool_choice_unsupported(self.base_url, model)
                 logger.warning(
@@ -406,7 +444,7 @@ class OpenAIClient(BaseAIClient):
                     elif (
                         payload.get("tool_choice") == "required"
                         and status_code == 400
-                        and _mentions_unsupported_tool_choice(str(enriched))
+                        and mentions_unsupported_tool_choice(str(enriched))
                     ):
                         # 网关/模型不接受 tool_choice=required：记忆到 (base_url, model)
                         # 并降级为 auto 原地重试一次（递归有界：重试时 tool_choice="auto"）。

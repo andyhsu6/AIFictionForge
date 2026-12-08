@@ -45,7 +45,7 @@ async def test_stream_full_returns_content_dict():
     )
 
     assert result["content"] == "你好，我是创作助手。"
-    assert rec.calls[0]["max_tokens"] == 32000  # 非思考型模型不提升
+    assert rec.calls[0]["max_tokens"] == 32000  # 未绑定实例无实测窗口，安全回退 default_max_tokens
 
 
 @pytest.mark.anyio
