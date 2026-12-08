@@ -626,9 +626,11 @@ export default interface Resources {
   "chapters": {
     "batch": {
       "alertMsg": "批量生成说明：严格按序生成 | 统一风格字数 | 任一失败则终止",
+      "analysisPendingListTitle": "以下 {{count}} 章正文已保存，后置分析待重试",
       "cancel": "取消",
       "cancelConfirmContent": "确定要取消批量生成吗？已生成的章节将保留。",
       "cancelTask": "取消任务",
+      "closeSummary": "关闭",
       "confirmCancelContent": "批量生成正在进行中，确定要取消吗？",
       "confirmCancelTitle": "确认取消",
       "contentLanguage": {
@@ -638,6 +640,7 @@ export default interface Resources {
         "zh": "简体中文"
       },
       "countOption": "{{n}}章",
+      "failedListTitle": "以下 {{count}} 章正文生成失败",
       "keepGenerating": "继续生成",
       "labelCount": "生成数量",
       "labelModel": "AI模型",
@@ -654,7 +657,9 @@ export default interface Resources {
       "skillTooltip": "选择一个 Skill 工作流指导批量创作，不选则使用标准创作流程",
       "start": "开始批量生成",
       "syncAutoUpdate": "✓ 自动更新角色状态",
-      "syncTooltip": "必须开启，确保剧情连贯",
+      "syncDisabledWarning": "关闭同步分析后，后续章节无法读取上一章最新的角色状态、记忆与伏笔更新，完成后可再一键分析。",
+      "syncSkipOption": "跳过分析（后续章沿用旧状态）",
+      "syncTooltip": "开启后每章生成完毕自动同步分析以更新角色状态与记忆；关闭可跳过等待，但后续章节将沿用旧状态",
       "tip1": "批量生成需要一定时间，可以切换到其他页面",
       "tip2": "关闭页面后重新打开，会自动恢复任务进度",
       "tip3": "可以随时点击\"取消任务\"按钮中止生成",
@@ -827,6 +832,8 @@ export default interface Resources {
       "volumeOption": "第{{order}}纲：{{title}}"
     },
     "notification": {
+      "batchAnalysisPendingBody": "已保存 {{completed}} 章正文，其中 {{pending}} 章后置分析失败或超时，可点击一键分析补跑",
+      "batchAnalysisPendingTitle": "批量生成完成（部分分析待重试）",
       "batchDoneBody": "《{{project}}》成功生成 {{n}} 章节",
       "batchDoneTitle": "批量生成完成",
       "batchFailedBody": "{{error}}",
@@ -907,6 +914,7 @@ export default interface Resources {
       "analysisDone": "章节分析完成",
       "analysisFailed": "章节分析失败: {{error}}",
       "analyzingHint": "AI正在创作中，请等待完成",
+      "batchAnalysisPending": "批量生成完成：已保存 {{completed}} 章，其中 {{pending}} 章后置分析失败或超时，可稍后重新分析",
       "batchAnalyzeFailed": "一键分析失败：{{error}}",
       "batchAnalyzeNothing": "没有可启动分析的章节：当前章节要么无内容、要么已分析完成、要么正在分析中",
       "batchAnalyzeQueued": "已加入 {{started}} 章顺序分析队列（跳过已分析 {{already}} 章，分析中/排队中 {{running}} 章）",
@@ -1827,6 +1835,7 @@ export default interface Resources {
     "errorMessage": "错误: {{message}}",
     "gateGoToSettings": "前往设置修改模型",
     "refresh": "刷新",
+    "statusAnalysisPending": "分析待重试",
     "statusCancelled": "已取消",
     "statusCompleted": "已完成",
     "statusFailed": "失败",

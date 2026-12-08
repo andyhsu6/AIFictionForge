@@ -211,6 +211,7 @@ class BatchGenerateStatusResponse(BaseModel):
     current_retry_count: Optional[int] = None
     max_retries: Optional[int] = None
     failed_chapters: list[dict] = []
+    analysis_failed_chapters: list[dict] = []
     # issue #254 P2：最近一章的文笔一致性自检（只读展示）
     style_check: Optional[dict] = None
     created_at: Optional[str] = None

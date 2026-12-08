@@ -1,9 +1,12 @@
 {
   "batch": {
     "alertMsg": "Batch generation: strict chapter order | unified style & word count | stops on any failure",
+    "analysisPendingListTitle_one": "{{count}} chapter saved; post-analysis pending retry",
+    "analysisPendingListTitle_other": "{{count}} chapters saved; post-analysis pending retry",
     "cancel": "Cancel",
     "cancelConfirmContent": "Cancel batch generation? Chapters already generated will be kept.",
     "cancelTask": "Cancel Task",
+    "closeSummary": "Close",
     "confirmCancelContent": "Batch generation is in progress. Are you sure you want to cancel?",
     "confirmCancelTitle": "Confirm Cancel",
     "contentLanguage": {
@@ -13,6 +16,8 @@
       "zh": "简体中文"
     },
     "countOption": "{{n}} ch",
+    "failedListTitle_one": "{{count}} chapter failed to generate",
+    "failedListTitle_other": "{{count}} chapters failed to generate",
     "keepGenerating": "Keep Generating",
     "labelCount": "Count",
     "labelModel": "AI Model",
@@ -29,7 +34,9 @@
     "skillTooltip": "Choose a Skill workflow to guide batch writing; standard flow is used if none selected",
     "start": "Start Batch Generation",
     "syncAutoUpdate": "✓ Auto-update character states",
-    "syncTooltip": "Must stay on to keep the plot consistent",
+    "syncDisabledWarning": "With sync analysis off, subsequent chapters will not see updated character states, memories, or foreshadowing; you can run analysis later.",
+    "syncSkipOption": "Skip analysis (later chapters use stale state)",
+    "syncTooltip": "When enabled, each chapter is analyzed automatically to refresh character states and memories; disabling skips waiting, but later chapters use stale state",
     "tip1": "Batch generation takes time; you can switch to other pages",
     "tip2": "Task progress is auto-restored when you reopen the page",
     "tip3": "You can abort generation anytime with the \"Cancel Task\" button",
@@ -202,6 +209,8 @@
     "volumeOption": "Outline {{order}}: {{title}}"
   },
   "notification": {
+    "batchAnalysisPendingBody": "Saved {{completed}} chapter(s); {{pending}} chapter(s) need analysis retry",
+    "batchAnalysisPendingTitle": "Batch Generation Finished (Analysis Pending)",
     "batchDoneBody": "\"{{project}}\" generated {{n}} chapters successfully",
     "batchDoneTitle": "Batch Generation Completed",
     "batchFailedBody": "{{error}}",
@@ -282,6 +291,7 @@
     "analysisDone": "Chapter analysis completed",
     "analysisFailed": "Chapter analysis failed: {{error}}",
     "analyzingHint": "AI is writing, please wait for completion",
+    "batchAnalysisPending": "Batch finished: {{completed}} chapter(s) saved, {{pending}} chapter(s) need analysis retry",
     "batchAnalyzeFailed": "One-click analysis failed: {{error}}",
     "batchAnalyzeNothing": "No chapters to analyze: each is empty, already analyzed, or in progress",
     "batchAnalyzeQueued": "Queued {{started}} chapters for sequential analysis (skipped {{already}} analyzed, {{running}} running/queued)",

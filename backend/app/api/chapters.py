@@ -6,6 +6,7 @@ from sqlalchemy.orm import selectinload
 import json
 import asyncio
 import hashlib
+import os
 import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from datetime import datetime, timedelta
@@ -137,8 +138,29 @@ batch_background_tasks: set[asyncio.Task] = set()
 # worker 误标为「服务重启」（锁表时心跳写不进去，但协程并没有消失）。
 batch_background_tasks_by_id: Dict[str, asyncio.Task] = {}
 
-ANALYSIS_TASK_TIMEOUT_SECONDS = 600
-ANALYSIS_TASK_STALE_SECONDS = 720
+def _read_positive_int_env(name: str, default: int) -> int:
+    """读取正整数环境变量；缺失/非数字/非正数时回落默认值。"""
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+        return value if value > 0 else default
+    except ValueError:
+        return default
+
+
+# 分析硬超时（秒）：基线 600s，长章节按字数线性放大到上限 1800s；
+# 陈旧判定默认取「上限 + 120s」与 720s 的较大值，避免正常长章被判死。
+ANALYSIS_TASK_TIMEOUT_SECONDS = _read_positive_int_env("ANALYSIS_TASK_TIMEOUT_SECONDS", 600)
+ANALYSIS_TASK_TIMEOUT_MAX_SECONDS = _read_positive_int_env("ANALYSIS_TASK_TIMEOUT_MAX_SECONDS", 1800)
+ANALYSIS_TASK_STALE_SECONDS = _read_positive_int_env(
+    "ANALYSIS_TASK_STALE_SECONDS",
+    max(
+        720,
+        max(ANALYSIS_TASK_TIMEOUT_SECONDS, ANALYSIS_TASK_TIMEOUT_MAX_SECONDS) + 120,
+    ),
+)
 
 # 批量生成任务心跳超时阈值（分钟）。注意：该阈值在心跳 ticker 正常工作的前提下生效
 # —— ticker（_batch_heartbeat_loop）每 60s 独立刷新心跳，协程长时间执行也不会窒息；
@@ -155,6 +177,10 @@ BATCH_HEARTBEAT_MAX_FAILURES = 3
 # 成稿落库（issue #327）：遇写锁冲突重试整个写单元的尝试次数。重试全部失败时先把正文
 # 写进断点草稿再抛错，确保「生成完了却白丢」不再发生。
 BATCH_SAVE_ATTEMPTS = 3
+
+# 批量任务终态（issue #289）：`completed_with_analysis_pending` 表示正文已全部/部分落库、
+# 仅后置分析失败，属于终态——不可再取消，也不应被外部覆写。
+BATCH_TERMINAL_STATUSES = ("completed", "completed_with_analysis_pending", "failed", "cancelled")
 
 # 章内 AI 续写（continue 模式）分段/能力参数（W5 冻结契约；字数即 len(str)）
 SINGLE_REQUEST_MAX_CHARS = 12000
@@ -1729,6 +1755,21 @@ async def check_can_generate(
     }
 
 
+def compute_analysis_timeout_seconds(content_chars: int = 0) -> int:
+    """按正文字数缩放分析硬超时（秒）。
+
+    - 基线取模块变量 `ANALYSIS_TASK_TIMEOUT_SECONDS`（便于测试 monkeypatch）；
+    - 上限 `cap = max(base, ANALYSIS_TASK_TIMEOUT_MAX_SECONDS)`；
+    - ≤3000 字返回基线，超出部分每满 3000 字加 60s（向上取整），封顶 cap。
+    """
+    base = ANALYSIS_TASK_TIMEOUT_SECONDS
+    cap = max(base, ANALYSIS_TASK_TIMEOUT_MAX_SECONDS)
+    if content_chars <= 3000:
+        return base
+    extra = ((max(0, content_chars - 3000) + 2999) // 3000) * 60
+    return min(cap, base + extra)
+
+
 async def analyze_chapter_background(
     chapter_id: str,
     user_id: str,
@@ -1737,8 +1778,31 @@ async def analyze_chapter_background(
     ai_service: Optional[AIService] = None,
     progress_callback: Optional[Callable[[int], Awaitable[None]]] = None,
     sync_profile: bool = True,
+    content_chars: Optional[int] = None,
 ) -> bool:
     """执行有硬超时保障的章节分析，并确保中断后任务进入终态。"""
+    resolved_chars = content_chars
+    if resolved_chars is None:
+        # 轻量只读查询字数以决定超时档位；任何异常静默降级为 0，绝不阻断分析主流程。
+        # 只投影 length(content)，不把整章正文读进内存。
+        try:
+            engine = await get_engine(user_id)
+            session_factory = async_sessionmaker(
+                engine, class_=AsyncSession, expire_on_commit=False
+            )
+            async with session_factory() as lookup_db:
+                content_result = await lookup_db.execute(
+                    select(func.length(Chapter.content)).where(Chapter.id == chapter_id)
+                )
+                chapter_len = content_result.scalar_one_or_none()
+            resolved_chars = int(chapter_len or 0)
+        except Exception as lookup_error:  # noqa: BLE001 - 只读探测失败不阻断分析
+            logger.warning(
+                f"⚠️ 读取章节字数失败，按 0 字超时处理: chapter_id={chapter_id}: {lookup_error}"
+            )
+            resolved_chars = 0
+
+    timeout_seconds = compute_analysis_timeout_seconds(resolved_chars)
     try:
         success = await asyncio.wait_for(
             _analyze_chapter_background_impl(
@@ -1749,10 +1813,11 @@ async def analyze_chapter_background(
                 ai_service=ai_service,
                 progress_callback=progress_callback,
             ),
-            timeout=ANALYSIS_TASK_TIMEOUT_SECONDS,
+            timeout=timeout_seconds,
         )
     except TimeoutError:
-        error_message = f"分析任务超时（超过{ANALYSIS_TASK_TIMEOUT_SECONDS // 60}分钟）"
+        timeout_minutes = max(1, (timeout_seconds + 59) // 60)
+        error_message = f"分析任务超时（超过{timeout_minutes}分钟）"
         logger.error(f"❌ {error_message}: chapter_id={chapter_id}, task_id={task_id}")
         await _set_analysis_task_terminal_state(user_id, task_id, "failed", error_message)
         return False
@@ -4941,8 +5006,9 @@ async def batch_generate_chapters_in_order(
         detail = f"起始章节无法生成：{error_msg}"
         raise ApiError(code=DYNAMIC_DETAIL_CODE, detail=detail, status=400, raw=detail)
 
-    # 批量生成必须同步分析，否则下一章无法获得最新角色状态、记忆和伏笔上下文。
-    enable_analysis = True
+    # issue #289：尊重请求里的 `enable_analysis`（默认 True）。关闭后允许后续章
+    # 使用滞后角色状态/上一章摘要继续生成，不再强制同步分析。
+    enable_analysis = bool(batch_request.enable_analysis)
 
     # 同项目活跃任务互斥：查活跃任务 + 回收陈旧任务 + 冲突校验 + 创建任务必须在同一
     # 写锁临界区内完成，否则两个并发请求会各自通过「无活跃任务」检查后各起一批。
@@ -4975,6 +5041,7 @@ async def batch_generate_chapters_in_order(
             total_chapters=len(chapters_to_generate),
             completed_chapters=0,
             failed_chapters=[],
+            analysis_failed_chapters=[],
             current_retry_count=0,
             anchor_settings={
                 key: value
@@ -5070,6 +5137,7 @@ async def get_batch_generation_status(
         current_retry_count=task.current_retry_count,
         max_retries=task.max_retries,
         failed_chapters=task.failed_chapters or [],
+        analysis_failed_chapters=task.analysis_failed_chapters or [],
         style_check=task.style_check,
         created_at=task.created_at.isoformat() if task.created_at else None,
         started_at=task.started_at.isoformat() if task.started_at else None,
@@ -5156,7 +5224,7 @@ async def cancel_batch_generation(
     # 先回收心跳超时的「假 running」：否则会 400 invalid status 且取消不到
     await _recover_stale_batch_tasks(db, [task])
 
-    if task.status in ['completed', 'failed', 'cancelled']:
+    if task.status in BATCH_TERMINAL_STATUSES:
         raise ApiError(
             code="task.cancel_invalid_status",
             detail=f"任务已处于 {task.status} 状态，无法取消",
@@ -5374,11 +5442,17 @@ async def execute_batch_generation_in_order(
             retry_count = 0
             chapter_success = False
             chapter_generated = False
+            chapter_counted = False
             chapter = None
             last_error = None
             cascade_stop = False
-            
+            # issue #289 审核 MINOR-1：只有真正进入后置分析阶段（enable_analysis=True 且
+            # 正文已保存计数）的异常才可归为「分析失败」；正文保存/计数提交异常或
+            # enable_analysis=False 时绝不能被误归类。
+            in_analysis_stage = False
+
             while retry_count <= task.max_retries and not chapter_success:
+                in_analysis_stage = False
                 try:
                     await db_session.refresh(task)
                     if task.status in ('cancelled', 'failed'):
@@ -5443,7 +5517,12 @@ async def execute_batch_generation_in_order(
                                 cascade_stop = True
                                 break
                             raise Exception(f"前置条件不满足: {error_msg}")
-                        analysis_ready, analysis_msg = await check_previous_analysis_ready(db_session, chapter)
+                        if task.enable_analysis:
+                            analysis_ready, analysis_msg = await check_previous_analysis_ready(db_session, chapter)
+                        else:
+                            # issue #289：未启用分析时明确跳过前置分析检查，允许后续章
+                            # 使用滞后角色状态/上一章摘要继续生成。
+                            analysis_ready, analysis_msg = True, ""
                         if not analysis_ready:
                             # 与前置内容阻塞同构：根因章已在本批失败时不再逐章退避
                             missing_numbers = _extract_chapter_numbers(analysis_msg)
@@ -5528,6 +5607,15 @@ async def execute_batch_generation_in_order(
 
                         chapter_generated = True
                         logger.info(f"✅ 章节生成完成: 第{chapter.chapter_number}章")
+
+                    # issue #289：正文一旦落库即计入完成数（与后置分析彻底解耦），
+                    # 用 chapter_counted 保证：commit 锁冲突重试时不重生成也不漏计，分析重试时不重复计数。
+                    if not chapter_counted:
+                        async with write_lock:
+                            task.completed_chapters += 1
+                            task.current_retry_count = 0
+                            await db_session.commit()
+                        chapter_counted = True
                     
                     # 如果启用同步分析
                     if task.enable_analysis:
@@ -5549,12 +5637,15 @@ async def execute_batch_generation_in_order(
                             await db_session.commit()
                             await db_session.refresh(analysis_task)
 
+                        # issue #289 审核 MINOR-1：从这一刻起异常才属于「分析阶段」
+                        in_analysis_stage = True
                         analysis_result = await analyze_chapter_background(
                             chapter_id=chapter_id,
                             user_id=user_id,
                             project_id=task.project_id,
                             task_id=analysis_task.id,
                             sync_profile=False,
+                            content_chars=len(chapter.content or ""),
                         )
 
                         if not analysis_result:
@@ -5571,18 +5662,19 @@ async def execute_batch_generation_in_order(
                                 else f"分析失败: {analysis_error}"
                             )
 
+                        in_analysis_stage = False
                         last_synced_chapter_id = chapter_id
                         logger.info(f"✅ 章节分析成功: 第{chapter.chapter_number}章")
                     
                     # 标记成功
                     chapter_success = True
-                    
-                    # 更新完成数
+
+                    # issue #289：完成数已在正文落库瞬间计入；这里只确保分析重试后
+                    # 成功路径把重试计数归零落库（经历分析重试成功时尤其需要）。
                     async with write_lock:
-                        task.completed_chapters += 1
-                        task.current_retry_count = 0  # 重置重试计数
+                        task.current_retry_count = 0
                         await db_session.commit()
-                    
+
                     logger.info(f"✅ 进度: {task.completed_chapters}/{task.total_chapters}")
                     
                 except Exception as e:
@@ -5639,6 +5731,39 @@ async def execute_batch_generation_in_order(
                         await asyncio.sleep(wait_time)
                     else:
                         # 达到该异常类型的重试上限，记录失败信息
+                        if in_analysis_stage and chapter_generated and chapter_counted:
+                            # 情况 A（issue #289）：正文已保存并计入完成数，仅后置分析
+                            # 失败/超时耗尽重试。绝不把已保存的正文章记为正文失败。
+                            # （MINOR-1：正文保存/计数提交失败时 in_analysis_stage 仍为
+                            # False，不会被误归为分析失败。）
+                            logger.error(
+                                f"❌ 章节后置分析失败，已达重试上限({retry_allowance}): 第{chapter_label}章"
+                            )
+                            analysis_failed_info = {
+                                'chapter_id': chapter_id,
+                                'chapter_number': chapter_number,
+                                'title': chapter_title,
+                                'error': last_error,
+                                'retry_count': retry_count - 1,
+                                'stage': 'analysis',
+                            }
+                            async with write_lock:
+                                task.analysis_failed_chapters = list(
+                                    task.analysis_failed_chapters or []
+                                ) + [analysis_failed_info]
+                                task.current_retry_count = 0
+                                await db_session.commit()
+
+                            if idx < len(task.chapter_ids):
+                                # 后续章缺少最新分析上下文，继续盲写只会恶化连贯性：
+                                # 不把未生成的后续章记为正文失败，直接停批。
+                                cascade_stop = True
+                                logger.warning(
+                                    f"🛑 第{chapter_label}章正文已保存但后置分析失败，"
+                                    f"为避免后续章在缺失分析上下文时盲写，暂停后续章节"
+                                )
+                            break
+
                         logger.error(f"❌ 章节生成失败，已达重试上限({retry_allowance}): 第{chapter_label}章")
                         
                         failed_info = {
@@ -5679,6 +5804,7 @@ async def execute_batch_generation_in_order(
                 logger.warning(f"批量任务已被外部标记为 {task.status}，跳过终态写入: {batch_id}")
                 return
             failures = task.failed_chapters or []
+            analysis_failures = task.analysis_failed_chapters or []
             terminal_status = 'completed'
             error_message: Optional[str] = None
             if failures:
@@ -5690,6 +5816,24 @@ async def execute_batch_generation_in_order(
                 error_message = (
                     f"批量生成结束：成功 {task.completed_chapters}/{task.total_chapters} 章，"
                     f"失败 {len(failures)} 章。{detail}"
+                )[:500]
+            elif analysis_failures:
+                detail = "；".join(
+                    f"第{f.get('chapter_number')}章《{f.get('title')}》{f.get('error')}"
+                    for f in analysis_failures
+                )
+                paused_count = max(
+                    0, (task.total_chapters or 0) - (task.completed_chapters or 0)
+                )
+                paused_note = (
+                    f"，因前置分析未完成暂停后续 {paused_count} 章"
+                    if paused_count > 0
+                    else ""
+                )
+                terminal_status = 'completed_with_analysis_pending'
+                error_message = (
+                    f"批量生成完成：已保存 {task.completed_chapters}/{task.total_chapters} 章"
+                    f"{paused_note}，{len(analysis_failures)} 章后置分析失败/超时（可重新分析）。{detail}"
                 )[:500]
             # 条件更新（rowcount=0 ⇒ 别的路径已抢先落终态），避免无条件覆写
             updated = await _update_batch_status_if_running(
@@ -5712,8 +5856,10 @@ async def execute_batch_generation_in_order(
             _spawn_character_profile_sync(user_id, task.project_id, last_synced_chapter_id)
 
         logger.info(
-            f"✅ 批量生成任务结束: {batch_id}, 成功生成 {task.completed_chapters} 章, "
-            f"失败 {len(task.failed_chapters or [])} 章"
+            f"✅ 批量生成任务结束: {batch_id}, status={terminal_status}, "
+            f"成功生成 {task.completed_chapters} 章, "
+            f"失败 {len(task.failed_chapters or [])} 章, "
+            f"分析待重试 {len(task.analysis_failed_chapters or [])} 章"
         )
         
     except Exception as e:

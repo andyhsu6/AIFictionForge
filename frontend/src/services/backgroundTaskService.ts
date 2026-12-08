@@ -83,7 +83,7 @@ export interface TaskStatus {
   task_type: string;
   project_id: string;
   conversation_id?: string | null;
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+  status: 'pending' | 'running' | 'completed' | 'completed_with_analysis_pending' | 'failed' | 'cancelled';
   progress: number; // 0-100
   status_message: string | null;
   status_code?: string | null;
@@ -104,6 +104,8 @@ export interface TaskStatus {
     steps_total?: number;
     steps_done?: number;
     failed_at_step?: number | null;
+    failed_chapters?: BatchChapterIssue[];
+    analysis_failed_chapters?: BatchChapterIssue[];
     cancel?: {
       requested?: boolean;
       reason?: string | null;
@@ -136,13 +138,25 @@ export interface TaskListResponse {
  */
 export interface BatchTaskStatus {
   batch_id: string;
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+  status: 'pending' | 'running' | 'completed' | 'completed_with_analysis_pending' | 'failed' | 'cancelled';
   total: number;
   completed: number;
   current_chapter_id: string | null;
   current_chapter_number: number | null;
+  failed_chapters?: BatchChapterIssue[];
+  analysis_failed_chapters?: BatchChapterIssue[];
+  error_message?: string | null;
   created_at: string | null;
   started_at: string | null;
+}
+
+export interface BatchChapterIssue {
+  chapter_id?: string;
+  chapter_number: number;
+  title?: string;
+  error: string;
+  retry_count?: number;
+  stage?: string;
 }
 
 interface ActiveBatchTaskResponse {

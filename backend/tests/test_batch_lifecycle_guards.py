@@ -21,12 +21,14 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import chapters as chapters_api
+from app.api import tasks as tasks_api
 from app.core.errors import ApiError
 from app.database import Base
 from app.models.batch_generation_task import BatchGenerationTask
 from app.models.chapter import Chapter
 from app.models.project import Project
 from app.schemas.chapter import BatchGenerateRequest
+from app.services import agent_plan_runner
 
 USER_ID = "u-lifecycle"
 
@@ -289,6 +291,96 @@ async def test_cancel_active_task(tmp_path, initial_status):
 
 
 @pytest.mark.anyio
+async def test_cancel_rejects_completed_with_analysis_pending(tmp_path):
+    """`completed_with_analysis_pending` 属终态：不可取消，返回 400 且状态不变。"""
+    engine, factory = await _make_env(tmp_path)
+    try:
+        await _add_task(
+            factory,
+            _make_task("b-ap", "p-ap", status="completed_with_analysis_pending"),
+        )
+
+        async with factory() as session:
+            with pytest.raises(ApiError) as excinfo:
+                await chapters_api.cancel_batch_generation(
+                    "b-ap", _make_request(), session
+                )
+
+        assert excinfo.value.code == "task.cancel_invalid_status"
+        assert excinfo.value.status == 400
+        assert excinfo.value.params.get("status") == "completed_with_analysis_pending"
+
+        async with factory() as session:
+            task = await session.get(BatchGenerationTask, "b-ap")
+            assert task.status == "completed_with_analysis_pending"
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_status_endpoint_returns_analysis_failed_chapters(tmp_path):
+    """状态接口须如实返回后置分析失败章节，且不与正文失败混淆。"""
+    engine, factory = await _make_env(tmp_path)
+    try:
+        analysis_failed = [
+            {
+                "chapter_id": "p-status-c1",
+                "chapter_number": 1,
+                "title": "stub",
+                "error": "分析任务超时（超过10分钟）",
+                "retry_count": 2,
+                "stage": "analysis",
+            }
+        ]
+        task = _make_task(
+            "b-status", "p-status", status="completed_with_analysis_pending"
+        )
+        task.total_chapters = 2
+        task.completed_chapters = 1
+        task.analysis_failed_chapters = analysis_failed
+        task.failed_chapters = []
+        await _add_task(factory, task)
+
+        async with factory() as session:
+            status = await chapters_api.get_batch_generation_status(
+                "b-status", _make_request(), session
+            )
+
+        assert status.status == "completed_with_analysis_pending"
+        assert status.completed == 1
+        assert status.total == 2
+        assert (status.failed_chapters or []) == []
+        assert status.analysis_failed_chapters == analysis_failed
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_cancel_still_allowed_while_running_after_analysis_pending_change(tmp_path):
+    """回归护栏：running 仍可取消（新增终态不得连带挡住 running）。"""
+    engine, factory = await _make_env(tmp_path)
+    try:
+        await _add_task(
+            factory,
+            _make_task(
+                "b-run2",
+                "p-run2",
+                status="running",
+                heartbeat_at=datetime.now(),
+            ),
+        )
+
+        async with factory() as session:
+            result = await chapters_api.cancel_batch_generation(
+                "b-run2", _make_request(), session
+            )
+
+        assert result["batch_id"] == "b-run2"
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.anyio
 async def test_cancel_does_not_overwrite_terminal_state_in_race(
     monkeypatch, tmp_path
 ):
@@ -337,3 +429,125 @@ async def test_cancel_does_not_overwrite_terminal_state_in_race(
             assert task.completed_at == terminal_at
     finally:
         await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_batch_task_data_for_analysis_pending(tmp_path):
+    """`completed_with_analysis_pending` 在任务面板的数据形状（issue #289 审核）。
+
+    必须：中文 status_message 含已保存章数与待重试章数；can_delete=True；
+    can_cancel=False；progress_details 透出两类失败清单。
+    """
+    engine, factory = await _make_env(tmp_path)
+    try:
+        analysis_failed = [
+            {
+                "chapter_id": "p-data-c1",
+                "chapter_number": 1,
+                "title": "stub",
+                "error": "分析任务超时（超过10分钟）",
+                "retry_count": 2,
+                "stage": "analysis",
+            }
+        ]
+        failed = [
+            {
+                "chapter_id": "p-data-c2",
+                "chapter_number": 2,
+                "title": "stub2",
+                "error": "生成失败",
+                "retry_count": 0,
+            }
+        ]
+        task = _make_task(
+            "b-data", "p-data", status="completed_with_analysis_pending"
+        )
+        task.total_chapters = 3
+        task.completed_chapters = 2
+        task.analysis_failed_chapters = analysis_failed
+        task.failed_chapters = failed
+        await _add_task(factory, task)
+
+        async with factory() as session:
+            stored = await session.get(BatchGenerationTask, "b-data")
+            data = tasks_api._batch_task_data(stored)
+
+        assert data["status"] == "completed_with_analysis_pending"
+        assert data["status_message"] == "已保存 2/3 章，1 章分析待重试"
+        assert data["can_delete"] is True
+        assert data["can_cancel"] is False
+        details = data["progress_details"]
+        assert details["analysis_failed_chapters"] == analysis_failed
+        assert details["failed_chapters"] == failed
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_clear_project_tasks_removes_analysis_pending(tmp_path):
+    """清理接口须把 `completed_with_analysis_pending` 视为已结束任务一并清理。"""
+    engine, factory = await _make_env(tmp_path)
+    try:
+        await _add_task(
+            factory,
+            _make_task("b-clear", "p-clear", status="completed_with_analysis_pending"),
+        )
+        await _add_task(factory, _make_task("b-clear-run", "p-clear", status="running"))
+
+        async with factory() as session:
+            result = await tasks_api.clear_project_tasks(
+                "p-clear",
+                SimpleNamespace(state=SimpleNamespace(user_id=USER_ID)),
+                session,
+            )
+
+        assert result["deleted_count"] >= 1
+        remaining = {
+            task.id
+            for task in (
+                await _fetch_batch_tasks(factory, "p-clear")
+            )
+        }
+        assert remaining == {"b-clear-run"}
+    finally:
+        await engine.dispose()
+
+
+async def _fetch_batch_tasks(factory, project_id: str) -> list[BatchGenerationTask]:
+    async with factory() as session:
+        return list(
+            (
+                await session.execute(
+                    select(BatchGenerationTask).where(
+                        BatchGenerationTask.project_id == project_id
+                    )
+                )
+            ).scalars().all()
+        )
+
+
+@pytest.mark.anyio
+async def test_resolve_task_snapshot_marks_analysis_pending_finished(tmp_path):
+    """计划执行器轮询 chapter_batch 时，分析待重试必须视为已结束（MAJOR-1）。
+
+    否则 `_await_sub_task` 会一直轮询到 900s 超时才失败。
+    """
+    engine, factory = await _make_env(tmp_path)
+    try:
+        task = _make_task(
+            "b-snap", "p-snap", status="completed_with_analysis_pending"
+        )
+        task.analysis_failed_chapters = [{"chapter_number": 1}]
+        await _add_task(factory, task)
+
+        async with factory() as session:
+            snapshot = await agent_plan_runner.resolve_task_snapshot(
+                session, task_type="chapter_batch", task_id="b-snap"
+            )
+
+        assert snapshot is not None
+        assert snapshot.status == "completed_with_analysis_pending"
+        assert snapshot.finished is True
+    finally:
+        await engine.dispose()
+

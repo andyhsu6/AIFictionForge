@@ -498,7 +498,8 @@ class ProjectAgentOperationalTools:
             "task_input", "progress_details", "error_message",
             "cancel_requested", "created_at", "started_at", "completed_at",
             "total_chapters", "completed_chapters", "current_chapter_id",
-            "current_chapter_number", "failed_chapters", "chapter_id",
+            "current_chapter_number", "failed_chapters", "analysis_failed_chapters",
+            "chapter_id",
             "regenerated_word_count", "original_word_count", "version_number",
             "modification_instructions", "custom_instructions", "regenerated_content",
         }

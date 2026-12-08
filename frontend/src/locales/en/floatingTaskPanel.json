@@ -14,6 +14,7 @@
   "errorMessage": "Error: {{message}}",
   "gateGoToSettings": "Change the model in Settings",
   "refresh": "Refresh",
+  "statusAnalysisPending": "Analysis Pending",
   "statusCancelled": "Cancelled",
   "statusCompleted": "Completed",
   "statusFailed": "Failed",
