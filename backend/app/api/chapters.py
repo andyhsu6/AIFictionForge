@@ -4943,37 +4943,53 @@ async def batch_generate_chapters_in_order(
 
     # 批量生成必须同步分析，否则下一章无法获得最新角色状态、记忆和伏笔上下文。
     enable_analysis = True
-    
-    # 创建批量生成任务
-    batch_task = BatchGenerationTask(
-        project_id=project_id,
-        user_id=user_id,
-        start_chapter_number=start_number,
-        chapter_count=len(chapters_to_generate),
-        chapter_ids=[ch.id for ch in chapters_to_generate],
-        style_id=batch_request.style_id,
-        target_word_count=batch_request.target_word_count,
-        enable_analysis=enable_analysis,
-        max_retries=batch_request.max_retries,
-        status='pending',
-        total_chapters=len(chapters_to_generate),
-        completed_chapters=0,
-        failed_chapters=[],
-        current_retry_count=0,
-        anchor_settings={
-            key: value
-            for key, value in {
-                "enabled": batch_request.style_anchor_enabled,
-                "chars": batch_request.style_anchor_chars,
-                "count": batch_request.style_anchor_count,
-            }.items()
-            if value is not None
-        } or None,
-    )
-    db.add(batch_task)
-    await db.commit()
-    await db.refresh(batch_task)
-    
+
+    # 同项目活跃任务互斥：查活跃任务 + 回收陈旧任务 + 冲突校验 + 创建任务必须在同一
+    # 写锁临界区内完成，否则两个并发请求会各自通过「无活跃任务」检查后各起一批。
+    write_lock = await get_db_write_lock(user_id)
+    async with write_lock:
+        active_result = await db.execute(
+            select(BatchGenerationTask).where(
+                BatchGenerationTask.project_id == project_id,
+                BatchGenerationTask.status.in_(("pending", "running")),
+            )
+        )
+        active_tasks = list(active_result.scalars().all())
+        if active_tasks:
+            await _recover_stale_batch_tasks(db, active_tasks)
+            if any(t.status in ("pending", "running") for t in active_tasks):
+                raise ApiError(code="conflict.batch_generation_running")
+
+        # 创建批量生成任务
+        batch_task = BatchGenerationTask(
+            project_id=project_id,
+            user_id=user_id,
+            start_chapter_number=start_number,
+            chapter_count=len(chapters_to_generate),
+            chapter_ids=[ch.id for ch in chapters_to_generate],
+            style_id=batch_request.style_id,
+            target_word_count=batch_request.target_word_count,
+            enable_analysis=enable_analysis,
+            max_retries=batch_request.max_retries,
+            status='pending',
+            total_chapters=len(chapters_to_generate),
+            completed_chapters=0,
+            failed_chapters=[],
+            current_retry_count=0,
+            anchor_settings={
+                key: value
+                for key, value in {
+                    "enabled": batch_request.style_anchor_enabled,
+                    "chars": batch_request.style_anchor_chars,
+                    "count": batch_request.style_anchor_count,
+                }.items()
+                if value is not None
+            } or None,
+        )
+        db.add(batch_task)
+        await db.commit()
+        await db.refresh(batch_task)
+
     batch_id = batch_task.id
     
     # 计算预估耗时
@@ -5146,11 +5162,27 @@ async def cancel_batch_generation(
             detail=f"任务已处于 {task.status} 状态，无法取消",
             params={"status": task.status},
         )
-    
-    task.status = 'cancelled'
-    task.completed_at = datetime.now()
-    await db.commit()
-    
+
+    # read-check-then-write 存在 TOCTOU 窗口：校验与实际写入之间，后台协程或看门狗
+    # 可能抢先落 completed/failed。这里统一走条件更新（WHERE status IN pending/running），
+    # 由 UPDATE 的 rowcount 判定是否真正取消成功，避免覆写他人终态。
+    write_lock = await get_db_write_lock(user_id)
+    async with write_lock:
+        updated = await _update_batch_status_if_in(
+            db,
+            batch_id,
+            allowed_statuses=("pending", "running"),
+            status="cancelled",
+        )
+    if updated == 0:
+        await db.refresh(task)
+        raise ApiError(
+            code="task.cancel_invalid_status",
+            detail=f"任务已处于 {task.status} 状态，无法取消",
+            params={"status": task.status},
+        )
+    await db.refresh(task)
+
     logger.info(f"🛑 批量生成任务已取消: {batch_id}")
     
     return {
@@ -5175,18 +5207,19 @@ async def _touch_batch_heartbeat(db_session: AsyncSession, batch_id: str) -> Non
     await db_session.commit()
 
 
-async def _update_batch_status_if_running(
+async def _update_batch_status_if_in(
     db_session: AsyncSession,
     batch_id: str,
     *,
+    allowed_statuses: tuple[str, ...],
     status: str,
     error_message: Optional[str] = None,
     clear_current: bool = False,
 ) -> int:
-    """条件落终态：仅当任务仍 running 时更新，返回 rowcount。
+    """条件落终态：仅当任务状态在 allowed_statuses 内时原子更新，返回 rowcount。
 
-    与陈旧回收 / done-callback 共用同一 WHERE status='running' 幂等条件：
-    外部已抢先落终态时 rowcount=0，调用方据此跳过，不覆盖他人的结果。
+    与陈旧回收 / done-callback / 取消接口共用同一幂等条件：外部已抢先落终态时
+    rowcount=0，调用方据此跳过，不覆盖他人的结果。
     """
     values: Dict[str, Any] = {
         "status": status,
@@ -5202,13 +5235,36 @@ async def _update_batch_status_if_running(
         update(BatchGenerationTask)
         .where(
             BatchGenerationTask.id == batch_id,
-            BatchGenerationTask.status == "running",
+            BatchGenerationTask.status.in_(allowed_statuses),
         )
         .values(**values)
         .execution_options(synchronize_session=False)
     )
     await db_session.commit()
     return result.rowcount
+
+
+async def _update_batch_status_if_running(
+    db_session: AsyncSession,
+    batch_id: str,
+    *,
+    status: str,
+    error_message: Optional[str] = None,
+    clear_current: bool = False,
+) -> int:
+    """条件落终态：仅当任务仍 running 时更新，返回 rowcount。
+
+    与陈旧回收 / done-callback 共用同一 WHERE status='running' 幂等条件：
+    外部已抢先落终态时 rowcount=0，调用方据此跳过，不覆盖他人的结果。
+    """
+    return await _update_batch_status_if_in(
+        db_session,
+        batch_id,
+        allowed_statuses=("running",),
+        status=status,
+        error_message=error_message,
+        clear_current=clear_current,
+    )
 
 
 async def execute_batch_generation_in_order(

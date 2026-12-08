@@ -11,6 +11,7 @@ import sys
 from app.config import settings as config_settings
 from app.core.errors import ApiError, envelope, register_exception_handlers
 from app.core.health_status import count_active_tasks, get_http_proxy_mode
+from app.core.static_mime import get_static_media_type, register_static_mime_types
 from app.database import close_db, _session_stats
 from app.logger import setup_logging, get_logger
 from app.middleware import RequestIDMiddleware
@@ -238,6 +239,10 @@ async def _sweep_interrupted_tasks(engine=None) -> int:
     return len(plan_rows)
 
 
+# 静态资源的 MIME 类型显式注册（issue #367）：必须在任何 StaticFiles/FileResponse
+# 之前生效，避免 Windows 注册表把 .js/.mjs 当成 text/plain 导致 ESM 前端白屏。
+register_static_mime_types()
+
 app = FastAPI(
     title=config_settings.app_name,
     version=config_settings.app_version,
@@ -438,11 +443,17 @@ if static_dir.exists():
             )
 
         if resolved_file.is_file():
-            return FileResponse(resolved_file)
-        
+            return FileResponse(
+                resolved_file,
+                media_type=get_static_media_type(resolved_file),
+            )
+
         index_file = static_dir / "index.html"
         if index_file.exists():
-            return FileResponse(index_file)
+            return FileResponse(
+                index_file,
+                media_type=get_static_media_type(index_file),
+            )
         
         return JSONResponse(
             status_code=404,
