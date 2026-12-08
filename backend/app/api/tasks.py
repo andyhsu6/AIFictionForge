@@ -69,6 +69,12 @@ def _batch_task_data(task: BatchGenerationTask) -> dict:
         status_message = f"正在生成第 {task.current_chapter_number} 章 ({task.completed_chapters}/{task.total_chapters})"
     elif task.status == "completed":
         status_message = f"已完成 {task.completed_chapters} 章"
+    elif task.status == "completed_with_analysis_pending":
+        pending_count = len(task.analysis_failed_chapters or [])
+        status_message = (
+            f"已保存 {task.completed_chapters}/{task.total_chapters} 章，"
+            f"{pending_count} 章分析待重试"
+        )
     elif task.status == "failed":
         status_message = "批量章节生成失败"
     elif task.status == "cancelled":
@@ -85,6 +91,8 @@ def _batch_task_data(task: BatchGenerationTask) -> dict:
             "completed": task.completed_chapters or 0,
             "total": task.total_chapters or 0,
             "current_chapter_number": task.current_chapter_number,
+            "failed_chapters": task.failed_chapters or [],
+            "analysis_failed_chapters": task.analysis_failed_chapters or [],
         },
         "error_message": task.error_message,
         "task_result": None,
@@ -92,7 +100,9 @@ def _batch_task_data(task: BatchGenerationTask) -> dict:
         "cancel_requested": task.status == "cancelled",
         "affected_resources": affected_resources_for_task("chapter_batch"),
         "can_cancel": task.status in ("pending", "running"),
-        "can_delete": task.status in ("completed", "failed", "cancelled"),
+        "can_delete": task.status in (
+            "completed", "completed_with_analysis_pending", "failed", "cancelled"
+        ),
         "created_at": task.created_at.isoformat() if task.created_at else None,
         "started_at": task.started_at.isoformat() if task.started_at else None,
         "completed_at": task.completed_at.isoformat() if task.completed_at else None,
@@ -398,7 +408,9 @@ async def clear_project_tasks(
         sql_delete(BatchGenerationTask).where(
             BatchGenerationTask.project_id == project_id,
             BatchGenerationTask.user_id == user_id,
-            BatchGenerationTask.status.in_(["completed", "failed", "cancelled"])
+            BatchGenerationTask.status.in_(
+                ["completed", "completed_with_analysis_pending", "failed", "cancelled"]
+            )
         )
     )
 

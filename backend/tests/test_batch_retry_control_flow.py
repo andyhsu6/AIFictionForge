@@ -244,7 +244,7 @@ async def test_batch_cascade_stops_on_analysis_block(monkeypatch):
                 total_chapters=3,
                 target_word_count=6000,
                 max_retries=3,
-                enable_analysis=False,
+                enable_analysis=True,
                 status="pending",
             )
         )
@@ -490,11 +490,404 @@ async def test_batch_analysis_exhausted_records_real_error_and_does_not_regenera
     finally:
         await engine.dispose()
 
-    # 第59章正文只生成1次，分析尝试 1 + max_retries(1) = 2 次；第60章级联跳过
+    # 第59章正文只生成1次，分析尝试 1 + max_retries(1) = 2 次；第60章因前置分析缺失不再生成
     assert gen_calls == ["af-58", "af-59"]
     assert analysis_attempts == ["af-58", "af-59", "af-59"]
     assert profile_sync_calls == ["af-58"]
-    assert task.status == "failed"
+    assert task.status == "completed_with_analysis_pending"
+    assert task.completed_chapters == 2
+    assert (task.failed_chapters or []) == []
+    assert [f["chapter_number"] for f in (task.analysis_failed_chapters or [])] == [59]
+    assert "RemoteProtocolError" in (task.analysis_failed_chapters or [])[0]["error"]
+
+
+@pytest.mark.anyio
+async def test_batch_single_chapter_analysis_timeout_preserves_saved_chapter(monkeypatch):
+    """单章正文已保存但分析超时：任务落 completed_with_analysis_pending，正文绝不计失败。"""
+    from app.models.analysis_task import AnalysisTask
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    async with session_factory() as session:
+        session.add(Project(id="p-to", user_id="u-to", title="stub-project"))
+        session.add(
+            Chapter(
+                id="to-58",
+                project_id="p-to",
+                chapter_number=58,
+                title="stub-58",
+                status="draft",
+            )
+        )
+        session.add(
+            BatchGenerationTask(
+                id="b-to",
+                project_id="p-to",
+                user_id="u-to",
+                start_chapter_number=58,
+                chapter_count=1,
+                chapter_ids=["to-58"],
+                total_chapters=1,
+                target_word_count=3000,
+                max_retries=0,
+                enable_analysis=True,
+                status="pending",
+            )
+        )
+        await session.commit()
+
+    analysis_attempts = []
+
+    async def _fake_generate(**kwargs):
+        ch = kwargs["chapter"]
+        ch.content = "正文-58"
+        ch.status = "completed"
+        await kwargs["db_session"].commit()
+        return {"summary": "ok", "style_check": {}}
+
+    async def _fake_analyze(**kwargs):
+        analysis_attempts.append(kwargs["chapter_id"])
+        async with session_factory() as s:
+            at = await s.get(AnalysisTask, kwargs["task_id"])
+            at.status = "failed"
+            at.error_message = "分析任务超时（超过10分钟）"
+            await s.commit()
+        return False
+
+    async def _prerequisites_ok(db, chapter):
+        return True, "", []
+
+    async def _analysis_ready(db, chapter):
+        return True, ""
+
+    async def _fake_get_engine(user_id: str):
+        return engine
+
+    async def _no_sleep(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(app.database, "get_engine", _fake_get_engine)
+    monkeypatch.setattr(chapters_api, "generate_single_chapter_for_batch", _fake_generate)
+    monkeypatch.setattr(chapters_api, "analyze_chapter_background", _fake_analyze)
+    monkeypatch.setattr(chapters_api, "_spawn_character_profile_sync", lambda *a, **k: None)
+    monkeypatch.setattr(chapters_api, "check_prerequisites", _prerequisites_ok)
+    monkeypatch.setattr(chapters_api, "check_previous_analysis_ready", _analysis_ready)
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+
+    try:
+        await chapters_api.execute_batch_generation_in_order(
+            batch_id="b-to",
+            user_id="u-to",
+            ai_service=object(),
+            enable_mcp=False,
+        )
+        async with session_factory() as session:
+            task = await session.get(BatchGenerationTask, "b-to")
+            chapter = await session.get(Chapter, "to-58")
+    finally:
+        await engine.dispose()
+
+    assert analysis_attempts == ["to-58"]
+    assert task.status == "completed_with_analysis_pending"
     assert task.completed_chapters == 1
-    assert [f["chapter_number"] for f in (task.failed_chapters or [])] == [59, 60]
-    assert "RemoteProtocolError" in (task.failed_chapters or [])[0]["error"]
+    assert (task.failed_chapters or []) == []
+    failed = task.analysis_failed_chapters or []
+    assert [f["chapter_number"] for f in failed] == [58]
+    assert failed[0]["stage"] == "analysis"
+    assert "超时" in failed[0]["error"]
+    # 正文已保存，不得因后置分析失败而回退章节状态
+    assert chapter.status == "completed"
+    assert chapter.content == "正文-58"
+
+
+@pytest.mark.anyio
+async def test_analysis_stage_failure_before_analysis_is_not_misclassified(monkeypatch):
+    """`in_analysis_stage` 边界（issue #289 审核 MINOR-1）。
+
+    `enable_analysis=True` 但异常发生在**真正进入分析之前**（此处为分析任务行创建失败），
+    必须记为正文失败，绝不能写进 `analysis_failed_chapters`。
+    """
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    async with session_factory() as session:
+        session.add(Project(id="p-stage", user_id="u-stage", title="stub-project"))
+        session.add(
+            Chapter(
+                id="st-58",
+                project_id="p-stage",
+                chapter_number=58,
+                title="stub-58",
+                status="draft",
+            )
+        )
+        session.add(
+            BatchGenerationTask(
+                id="b-stage",
+                project_id="p-stage",
+                user_id="u-stage",
+                start_chapter_number=58,
+                chapter_count=1,
+                chapter_ids=["st-58"],
+                total_chapters=1,
+                target_word_count=3000,
+                max_retries=0,
+                enable_analysis=True,
+                status="pending",
+            )
+        )
+        await session.commit()
+
+    async def _fake_generate(**kwargs):
+        ch = kwargs["chapter"]
+        ch.content = "正文-58"
+        ch.status = "completed"
+        await kwargs["db_session"].commit()
+        return {"summary": "ok", "style_check": {}}
+
+    def _explode_analysis_task(*args, **kwargs):
+        raise RuntimeError("分析任务行创建失败")
+
+    async def _prerequisites_ok(db, chapter):
+        return True, "", []
+
+    async def _analysis_ready(db, chapter):
+        return True, ""
+
+    async def _fake_get_engine(user_id: str):
+        return engine
+
+    async def _no_sleep(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(app.database, "get_engine", _fake_get_engine)
+    monkeypatch.setattr(chapters_api, "generate_single_chapter_for_batch", _fake_generate)
+    monkeypatch.setattr(chapters_api, "AnalysisTask", _explode_analysis_task)
+    monkeypatch.setattr(chapters_api, "_spawn_character_profile_sync", lambda *a, **k: None)
+    monkeypatch.setattr(chapters_api, "check_prerequisites", _prerequisites_ok)
+    monkeypatch.setattr(chapters_api, "check_previous_analysis_ready", _analysis_ready)
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+
+    try:
+        await chapters_api.execute_batch_generation_in_order(
+            batch_id="b-stage",
+            user_id="u-stage",
+            ai_service=object(),
+            enable_mcp=False,
+        )
+        async with session_factory() as session:
+            task = await session.get(BatchGenerationTask, "b-stage")
+    finally:
+        await engine.dispose()
+
+    assert (task.analysis_failed_chapters or []) == [], (
+        "分析阶段之前的失败被误归为分析失败"
+    )
+    assert [f["chapter_number"] for f in (task.failed_chapters or [])] == [58]
+    assert task.status == "failed"
+
+
+@pytest.mark.anyio
+async def test_analyze_chapter_background_timeout_scales_with_content_and_marks_failed(
+    monkeypatch,
+):
+    """字数缩放超时并钳制上限；真实触发 TimeoutError 时分析任务落 failed。"""
+    from app.models.analysis_task import AnalysisTask
+
+    monkeypatch.setattr(chapters_api, "ANALYSIS_TASK_TIMEOUT_SECONDS", 60)
+    monkeypatch.setattr(chapters_api, "ANALYSIS_TASK_TIMEOUT_MAX_SECONDS", 180)
+
+    assert chapters_api.compute_analysis_timeout_seconds(0) == 60
+    assert chapters_api.compute_analysis_timeout_seconds(3000) == 60
+    # 超出 3000 字的部分每满 3000 字加 60s（向上取整）
+    assert chapters_api.compute_analysis_timeout_seconds(3001) == 120
+    assert chapters_api.compute_analysis_timeout_seconds(6000) == 120
+    assert chapters_api.compute_analysis_timeout_seconds(6001) == 180
+    # 上限钳制
+    assert chapters_api.compute_analysis_timeout_seconds(200000) == 180
+
+    # 触发真实 TimeoutError 分支：超时 1 秒，实现体睡 5 秒
+    monkeypatch.setattr(chapters_api, "ANALYSIS_TASK_TIMEOUT_SECONDS", 1)
+    monkeypatch.setattr(chapters_api, "ANALYSIS_TASK_TIMEOUT_MAX_SECONDS", 1)
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    async with session_factory() as session:
+        session.add(Project(id="p-timeout", user_id="u-timeout", title="stub-project"))
+        session.add(
+            Chapter(
+                id="c-timeout",
+                project_id="p-timeout",
+                chapter_number=1,
+                title="stub-timeout",
+            )
+        )
+        session.add(
+            AnalysisTask(
+                id="at-timeout",
+                chapter_id="c-timeout",
+                user_id="u-timeout",
+                project_id="p-timeout",
+                status="pending",
+                progress=0,
+            )
+        )
+        await session.commit()
+
+    async def _slow_impl(**kwargs):
+        await asyncio.sleep(5)
+        return True
+
+    async def _fake_get_engine(user_id: str):
+        return engine
+
+    monkeypatch.setattr(chapters_api, "_analyze_chapter_background_impl", _slow_impl)
+    monkeypatch.setattr(chapters_api, "get_engine", _fake_get_engine)
+
+    try:
+        result = await chapters_api.analyze_chapter_background(
+            chapter_id="c-timeout",
+            user_id="u-timeout",
+            project_id="p-timeout",
+            task_id="at-timeout",
+            content_chars=0,
+            sync_profile=False,
+        )
+        async with session_factory() as session:
+            analysis_task = await session.get(AnalysisTask, "at-timeout")
+    finally:
+        await engine.dispose()
+
+    assert result is False
+    assert analysis_task.status == "failed"
+    assert "超时" in (analysis_task.error_message or "")
+    assert "1分钟" in (analysis_task.error_message or "")
+
+
+@pytest.mark.anyio
+async def test_batch_honors_enable_analysis_false_and_skips_previous_analysis_check(
+    monkeypatch,
+):
+    """enable_analysis=False 不再被硬编码为 True：跳过前置分析检查与后置分析，连续落 completed。"""
+    from types import SimpleNamespace
+
+    from app.schemas.chapter import BatchGenerateRequest
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    async with session_factory() as session:
+        session.add(Project(id="p-noana", user_id="u-noana", title="stub-project"))
+        for number in (1, 2):
+            session.add(
+                Chapter(
+                    id=f"n-{number}",
+                    project_id="p-noana",
+                    chapter_number=number,
+                    title=f"stub-{number}",
+                    status="draft",
+                )
+            )
+        await session.commit()
+
+    spawned = []
+
+    def _fake_spawn(coro, *, batch_id: str, user_id: str, **kwargs):
+        spawned.append(batch_id)
+        coro.close()
+        return None
+
+    async def _prerequisites_ok(db, chapter):
+        return True, "", []
+
+    async def _fake_get_engine(user_id: str):
+        return engine
+
+    monkeypatch.setattr(app.database, "get_engine", _fake_get_engine)
+    monkeypatch.setattr(chapters_api, "_spawn_batch_generation", _fake_spawn)
+    monkeypatch.setattr(chapters_api, "check_prerequisites", _prerequisites_ok)
+    chapters_api.batch_background_tasks_by_id.clear()
+
+    try:
+        async with session_factory() as session:
+            response = await chapters_api.batch_generate_chapters_in_order(
+                "p-noana",
+                BatchGenerateRequest(
+                    start_chapter_number=1,
+                    count=2,
+                    content_language="auto",
+                    enable_analysis=False,
+                ),
+                SimpleNamespace(state=SimpleNamespace(user_id="u-noana")),
+                session,
+            )
+        assert spawned == [response.batch_id]
+
+        async with session_factory() as session:
+            task = await session.get(BatchGenerationTask, response.batch_id)
+            assert task.enable_analysis is False, "enable_analysis 被硬编码覆盖"
+
+        analysis_check_calls = []
+        analysis_calls = []
+        gen_calls = []
+
+        async def _fake_generate(**kwargs):
+            ch = kwargs["chapter"]
+            gen_calls.append(ch.id)
+            ch.content = f"正文-{ch.chapter_number}"
+            ch.status = "completed"
+            await kwargs["db_session"].commit()
+            return {"summary": "ok", "style_check": {}}
+
+        async def _analysis_ready(db, chapter):
+            # 若 enable_analysis=False 仍调用该检查，这里会直接判失败
+            analysis_check_calls.append(chapter.id)
+            return False, "上一章的章节分析尚未完成"
+
+        async def _fake_analyze(**kwargs):
+            analysis_calls.append(kwargs["chapter_id"])
+            return True
+
+        async def _no_sleep(*args, **kwargs):
+            return None
+
+        monkeypatch.setattr(chapters_api, "generate_single_chapter_for_batch", _fake_generate)
+        monkeypatch.setattr(chapters_api, "analyze_chapter_background", _fake_analyze)
+        monkeypatch.setattr(chapters_api, "check_previous_analysis_ready", _analysis_ready)
+        monkeypatch.setattr(chapters_api, "_spawn_character_profile_sync", lambda *a, **k: None)
+        monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+
+        await chapters_api.execute_batch_generation_in_order(
+            batch_id=response.batch_id,
+            user_id="u-noana",
+            ai_service=object(),
+            enable_mcp=False,
+        )
+
+        async with session_factory() as session:
+            task = await session.get(BatchGenerationTask, response.batch_id)
+            chapters = [
+                await session.get(Chapter, "n-1"),
+                await session.get(Chapter, "n-2"),
+            ]
+    finally:
+        chapters_api.batch_background_tasks_by_id.clear()
+        await engine.dispose()
+
+    assert analysis_check_calls == [], "enable_analysis=False 仍执行了前置分析检查"
+    assert analysis_calls == [], "enable_analysis=False 仍执行了后置分析"
+    assert gen_calls == ["n-1", "n-2"]
+    assert task.status == "completed"
+    assert task.completed_chapters == 2
+    assert (task.failed_chapters or []) == []
+    assert [ch.status for ch in chapters] == ["completed", "completed"]

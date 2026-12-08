@@ -16,6 +16,15 @@ import { getProjectTasks, getTaskStatus, cancelTask, cancelBatchTask, deleteTask
 import { mapTaskStatusMessage, getErrorDiagnostic, isModelGateError } from '../services/errorMapper';
 import { eventBus, EventNames } from '../store/eventBus';
 
+const SETTLED_TASK_STATUSES: TaskStatus['status'][] = [
+  'completed',
+  'completed_with_analysis_pending',
+  'failed',
+  'cancelled',
+];
+
+const isSettledTaskStatus = (status: TaskStatus['status']) => SETTLED_TASK_STATUSES.includes(status);
+
 interface FloatingTaskPanelProps {
   projectId: string;
   autoRefreshInterval?: number; // 自动刷新间隔（毫秒），默认3000
@@ -70,7 +79,7 @@ export const FloatingTaskPanel: React.FC<FloatingTaskPanelProps> = ({
       observedTasks.forEach(task => {
         const previousStatus = taskStatusRef.current.get(task.id);
         const wasActive = previousStatus === 'running' || previousStatus === 'pending';
-        const isSettled = task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled';
+        const isSettled = isSettledTaskStatus(task.status);
         const isWatchedTask = watchedTaskIdsRef.current.has(task.id);
         if (isSettled && (wasActive || isWatchedTask)) {
           eventBus.emit(EventNames.BACKGROUND_TASK_SETTLED, {
@@ -216,6 +225,8 @@ export const FloatingTaskPanel: React.FC<FloatingTaskPanelProps> = ({
         return <Tag icon={<LoadingOutlined />} color="processing">{t('statusRunning')}</Tag>;
       case 'completed':
         return <Tag icon={<CheckCircleOutlined />} color="success">{t('statusCompleted')}</Tag>;
+      case 'completed_with_analysis_pending':
+        return <Tag icon={<ClockCircleOutlined />} color="warning">{t('statusAnalysisPending')}</Tag>;
       case 'failed':
         return <Tag icon={<CloseCircleOutlined />} color="error">{t('statusFailed')}</Tag>;
       case 'cancelled':
@@ -304,9 +315,7 @@ export const FloatingTaskPanel: React.FC<FloatingTaskPanelProps> = ({
                 loading={loading}
               />
             </Tooltip>
-            {taskList.some(t => t.can_delete && (
-              t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled'
-            )) && (
+            {taskList.some(t => t.can_delete && isSettledTaskStatus(t.status)) && (
               <Popconfirm
                 title={t('clearConfirm')}
                 onConfirm={handleClearTasks}
@@ -377,7 +386,7 @@ export const FloatingTaskPanel: React.FC<FloatingTaskPanelProps> = ({
                           <div
                             style={{
                               fontSize: 12,
-                              color: token.colorTextSecondary,
+                              color: task.status === 'completed_with_analysis_pending' ? token.colorWarning : token.colorTextSecondary,
                               marginBottom: 4,
                             }}
                           >
@@ -414,7 +423,7 @@ export const FloatingTaskPanel: React.FC<FloatingTaskPanelProps> = ({
                         </div>
                       )}
 
-                      {task.error_message && import.meta.env.DEV && (
+                      {task.error_message && (import.meta.env.DEV || task.status === 'completed_with_analysis_pending') && (
                         // Task 14a: error_message is the raw backend
                         // diagnostic (interpolated via {{message}});
                         // DEV-only, same gate as the status_message
@@ -423,7 +432,7 @@ export const FloatingTaskPanel: React.FC<FloatingTaskPanelProps> = ({
                         <div
                           style={{
                             fontSize: 12,
-                            color: token.colorError,
+                              color: task.status === 'completed_with_analysis_pending' ? token.colorWarning : token.colorError,
                             marginBottom: 4,
                           }}
                         >
@@ -445,9 +454,7 @@ export const FloatingTaskPanel: React.FC<FloatingTaskPanelProps> = ({
                               </Button>
                             </Popconfirm>
                           )}
-                          {task.can_delete && (task.status === 'completed' ||
-                            task.status === 'failed' ||
-                            task.status === 'cancelled') && (
+                          {task.can_delete && isSettledTaskStatus(task.status) && (
                               <Popconfirm
                                 title={t('deleteTaskConfirm')}
                                 onConfirm={() => handleDeleteTask(task.id)}

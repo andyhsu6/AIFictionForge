@@ -52,7 +52,9 @@ logger = get_logger(__name__)
 
 PLAN_TASK_TYPE = "agent_plan"
 BACKGROUND_LAUNCH_TOOL = "start_project_task"
-TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
+TERMINAL_STATUSES = frozenset(
+    {"completed", "completed_with_analysis_pending", "failed", "cancelled"}
+)
 
 # 常量在 PR-2c 换成 settings 读取（键名保持同名）。下面 5 个预算常量测试会 monkeypatch，
 # 所以下游一律"用时读模块全局"，禁止写成函数默认值（默认值在 def 时求值，patch 不掉）；

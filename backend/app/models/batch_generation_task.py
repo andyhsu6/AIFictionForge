@@ -26,10 +26,11 @@ class BatchGenerationTask(Base):
     enable_analysis = Column(Boolean, default=False, comment="是否启用同步分析")
     
     # 任务状态
-    status = Column(String(20), default="pending", comment="任务状态: pending/running/completed/failed/cancelled")
+    status = Column(String(40), default="pending", comment="任务状态: pending/running/completed/completed_with_analysis_pending/failed/cancelled")
     total_chapters = Column(Integer, default=0, comment="总章节数")
     completed_chapters = Column(Integer, default=0, comment="已完成章节数")
     failed_chapters = Column(JSON, default=list, comment="失败的章节信息列表")
+    analysis_failed_chapters = Column(JSON, default=list, nullable=True, comment="正文已保存但后置分析失败/超时的章节信息列表")
     # issue #254 P2：最近一章的文笔一致性自检结果（只读展示）
     style_check = Column(JSON, nullable=True, comment="最近一章的文笔一致性自检结果")
     # issue #254 P1：本批次锚点覆盖设置（请求级 > 项目级）

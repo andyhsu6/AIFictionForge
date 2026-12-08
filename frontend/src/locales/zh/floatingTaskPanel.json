@@ -12,6 +12,7 @@
   "errorMessage": "错误: {{message}}",
   "gateGoToSettings": "前往设置修改模型",
   "refresh": "刷新",
+  "statusAnalysisPending": "分析待重试",
   "statusCancelled": "已取消",
   "statusCompleted": "已完成",
   "statusFailed": "失败",

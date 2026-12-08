@@ -5,6 +5,7 @@ import { useStore } from '../store';
 import { eventBus, EventNames } from '../store/eventBus';
 import { useChapterSync, useVolumeSync } from '../store/hooks';
 import { generateChapterBackground } from '../services/backgroundTaskService';
+import type { BatchChapterIssue } from '../services/backgroundTaskService';
 import { projectApi, writingStyleApi, chapterApi, volumeApi } from '../services/api';
 import type { Chapter, ChapterUpdate, ApiError, WritingStyle, AnalysisTask, ExpansionPlanData, StyleCheckResult, Volume, VolumeCreate, GateReport, GatePatchTarget } from '../types';
 import { VolumeGroupedList } from '../components/volumes/VolumeGroupedList';
@@ -161,10 +162,12 @@ export default function Chapters() {
 
   // 批量生成相关状态
   const [batchGenerateVisible, setBatchGenerateVisible] = useState(false);
+  const batchGenerateVisibleRef = useRef(false);
   const [batchGenerating, setBatchGenerating] = useState(false);
   const [batchAnalyzingUnanalyzed, setBatchAnalyzingUnanalyzed] = useState(false);
   const [batchTaskId, setBatchTaskId] = useState<string | null>(null);
   const [batchForm] = Form.useForm();
+  const batchEnableAnalysis = Form.useWatch('enableAnalysis', batchForm);
   const [manualCreateForm] = Form.useForm();
   const [batchProgress, setBatchProgress] = useState<{
     status: string;
@@ -172,8 +175,12 @@ export default function Chapters() {
     completed: number;
     current_chapter_number: number | null;
     estimated_time_minutes?: number;
+    failed_chapters?: BatchChapterIssue[];
+    analysis_failed_chapters?: BatchChapterIssue[];
+    error_message?: string | null;
   } | null>(null);
   const batchPollingIntervalRef = useRef<number | null>(null);
+  const batchCloseTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const handleResize = () => {
@@ -376,6 +383,10 @@ export default function Chapters() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentProject?.id]);
 
+  useEffect(() => {
+    batchGenerateVisibleRef.current = batchGenerateVisible;
+  }, [batchGenerateVisible]);
+
   // 清理轮询定时器
   useEffect(() => {
     return () => {
@@ -386,6 +397,10 @@ export default function Chapters() {
       if (batchPollingIntervalRef.current !== null) {
         clearInterval(batchPollingIntervalRef.current);
         batchPollingIntervalRef.current = null;
+      }
+      if (batchCloseTimerRef.current !== null) {
+        clearTimeout(batchCloseTimerRef.current);
+        batchCloseTimerRef.current = null;
       }
     };
   }, []);
@@ -865,23 +880,33 @@ export default function Chapters() {
 
   // 预计算每章可生成状态，避免在渲染阶段重复 O(n²) 扫描
   const chapterGenerateGateMap = useMemo(() => {
-    const gateMap: Record<string, { canGenerate: boolean; reason: string }> = {};
+    const gateMap: Record<string, {
+      canGenerate: boolean;
+      reason: string;
+      hasIncompletePrevContent: boolean;
+      contentGateReason: string;
+    }> = {};
     const incompleteChapterNumbers: number[] = [];
     const unanalyzedChapters: Array<{ chapterNumber: number; reason: string }> = [];
 
     sortedChapters.forEach((chapter) => {
       if (incompleteChapterNumbers.length > 0) {
+        const contentGateReason = t('gate.needCompletedPrefix', { chapters: incompleteChapterNumbers.join(t('gate.listSep')) });
         gateMap[chapter.id] = {
           canGenerate: false,
-          reason: t('gate.needCompletedPrefix', { chapters: incompleteChapterNumbers.join(t('gate.listSep')) })
+          reason: contentGateReason,
+          hasIncompletePrevContent: true,
+          contentGateReason,
         };
       } else if (unanalyzedChapters.length > 0) {
         gateMap[chapter.id] = {
           canGenerate: false,
-          reason: t('gate.needAnalyzedPrefix', { chapters: unanalyzedChapters.map(c => c.chapterNumber).join(t('gate.listSep')), reasons: unanalyzedChapters.map(c => c.reason).join(t('gate.listSep')) })
+          reason: t('gate.needAnalyzedPrefix', { chapters: unanalyzedChapters.map(c => c.chapterNumber).join(t('gate.listSep')), reasons: unanalyzedChapters.map(c => c.reason).join(t('gate.listSep')) }),
+          hasIncompletePrevContent: false,
+          contentGateReason: '',
         };
       } else {
-        gateMap[chapter.id] = { canGenerate: true, reason: '' };
+        gateMap[chapter.id] = { canGenerate: true, reason: '', hasIncompletePrevContent: false, contentGateReason: '' };
       }
 
       // 将当前章纳入“后续章节”的前置条件
@@ -905,6 +930,20 @@ export default function Chapters() {
 
     return gateMap;
   }, [sortedChapters, analysisTasksMap, t]);
+
+  useEffect(() => {
+    if (!batchGenerateVisible || batchProgress) return;
+    const availableChapters = sortedChapters.filter((chapter) => {
+      if (chapter.content && chapter.content.trim() !== '') return false;
+      return batchEnableAnalysis === false
+        ? !chapterGenerateGateMap[chapter.id]?.hasIncompletePrevContent
+        : chapterGenerateGateMap[chapter.id]?.canGenerate ?? true;
+    });
+    const selectedChapter = batchForm.getFieldValue('startChapterNumber');
+    if (!availableChapters.some(chapter => chapter.chapter_number === selectedChapter)) {
+      batchForm.setFieldValue('startChapterNumber', availableChapters[0]?.chapter_number);
+    }
+  }, [batchEnableAnalysis, batchForm, batchGenerateVisible, batchProgress, chapterGenerateGateMap, sortedChapters]);
 
   // 当前编辑章节若被前置章节门禁挡住，在编辑器内直接给出原因
   // （必须放在早返回之前，保证 Hook 调用顺序稳定）
@@ -1715,6 +1754,9 @@ export default function Chapters() {
           total: status.total,
           completed: status.completed,
           current_chapter_number: status.current_chapter_number,
+          failed_chapters: status.failed_chapters || [],
+          analysis_failed_chapters: status.analysis_failed_chapters || [],
+          error_message: status.error_message || null,
         });
 
         // 每次轮询时刷新章节列表和分析状态，实时显示新生成的章节和分析进度
@@ -1731,7 +1773,7 @@ export default function Chapters() {
         }
 
         // 任务完成或失败，停止轮询
-        if (status.status === 'completed' || status.status === 'failed' || status.status === 'cancelled') {
+        if (status.status === 'completed' || status.status === 'completed_with_analysis_pending' || status.status === 'failed' || status.status === 'cancelled') {
           if (batchPollingIntervalRef.current) {
             clearInterval(batchPollingIntervalRef.current);
             batchPollingIntervalRef.current = null;
@@ -1760,6 +1802,15 @@ export default function Chapters() {
               t('notification.batchDoneBody', { project: currentProject?.title || t('notification.projectFallback'), n: status.completed }),
               'success'
             );
+          } else if (status.status === 'completed_with_analysis_pending') {
+            const pendingCount = Array.isArray(status.analysis_failed_chapters) ? status.analysis_failed_chapters.length : 0;
+            message.warning(t('toast.batchAnalysisPending', { completed: status.completed, pending: pendingCount }), 6);
+            showStyleCheckWarning(status.style_check as StyleCheckResult | undefined);
+            showBrowserNotification(
+              t('notification.batchAnalysisPendingTitle'),
+              t('notification.batchAnalysisPendingBody', { completed: status.completed, pending: pendingCount }),
+              'info'
+            );
           } else if (status.status === 'failed') {
             message.error(t('toast.batchFailed', { error: status.error_message || t('label.unknownError') }));
             // 🔔 触发浏览器通知
@@ -1772,12 +1823,27 @@ export default function Chapters() {
             message.warning(t('toast.batchCancelled'));
           }
 
-          // 延迟关闭对话框，让用户看到最终状态
-          setTimeout(() => {
-            setBatchGenerateVisible(false);
+          const hasIssues = Boolean(
+            (status.analysis_failed_chapters && status.analysis_failed_chapters.length > 0)
+            || (status.failed_chapters && status.failed_chapters.length > 0)
+          );
+          if (hasIssues) {
+            if (batchCloseTimerRef.current !== null) {
+              clearTimeout(batchCloseTimerRef.current);
+              batchCloseTimerRef.current = null;
+            }
+            setBatchGenerateVisible(true);
+          } else if (batchGenerateVisibleRef.current) {
+            batchCloseTimerRef.current = window.setTimeout(() => {
+              batchCloseTimerRef.current = null;
+              setBatchGenerateVisible(false);
+              setBatchTaskId(null);
+              setBatchProgress(null);
+            }, 2000);
+          } else {
             setBatchTaskId(null);
             setBatchProgress(null);
-          }, 2000);
+          }
         }
       } catch (error) {
         console.error('poll batch generate status failed:', error);
@@ -1823,6 +1889,13 @@ export default function Chapters() {
 
   // 打开批量生成对话框
   const handleOpenBatchGenerate = async () => {
+      if (batchCloseTimerRef.current !== null) {
+        clearTimeout(batchCloseTimerRef.current);
+        batchCloseTimerRef.current = null;
+      }
+      setBatchProgress(null);
+      setBatchTaskId(null);
+
     // 找到第一个未生成的章节
     let firstIncompleteChapter = sortedChapters.find(
       ch => !ch.content || ch.content.trim() === ''
@@ -1851,11 +1924,12 @@ export default function Chapters() {
     }
 
     // 检查该章节是否可以生成
-    if (!canGenerateChapter(firstIncompleteChapter)) {
-      const reason = getGenerateDisabledReason(firstIncompleteChapter);
-      message.warning(reason);
+    const firstChapterGate = chapterGenerateGateMap[firstIncompleteChapter.id];
+    if (firstChapterGate?.hasIncompletePrevContent) {
+      message.warning(firstChapterGate.contentGateReason);
       return;
     }
+    const enableAnalysis = canGenerateChapter(firstIncompleteChapter);
 
     // 打开对话框时加载模型列表和Skill列表，等待完成
     const defaultModel = await loadAvailableModels();
@@ -1871,7 +1945,7 @@ export default function Chapters() {
     batchForm.setFieldsValue({
       startChapterNumber: firstIncompleteChapter.chapter_number,
       count: 5,
-      enableAnalysis: true,
+      enableAnalysis,
       styleId: selectedStyleId,
       targetWordCount: getCachedWordCount(),
       enableContractL2: false,
@@ -3123,10 +3197,30 @@ export default function Chapters() {
               },
             });
           } else {
+            if (batchCloseTimerRef.current !== null) {
+              clearTimeout(batchCloseTimerRef.current);
+              batchCloseTimerRef.current = null;
+            }
             setBatchGenerateVisible(false);
+            setBatchProgress(null);
+            setBatchTaskId(null);
           }
         }}
-        footer={!batchGenerating ? (
+        footer={batchGenerating ? null : batchProgress ? (
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <Button onClick={() => {
+              if (batchCloseTimerRef.current !== null) {
+                clearTimeout(batchCloseTimerRef.current);
+                batchCloseTimerRef.current = null;
+              }
+              setBatchGenerateVisible(false);
+              setBatchProgress(null);
+              setBatchTaskId(null);
+            }}>
+              {t('batch.closeSummary')}
+            </Button>
+          </div>
+        ) : (
           <Space style={{ width: '100%', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
             <Button onClick={() => setBatchGenerateVisible(false)}>
               {t('batch.cancel')}
@@ -3135,7 +3229,7 @@ export default function Chapters() {
               {t('batch.start')}
             </Button>
           </Space>
-        ) : null}
+        )}
         width={isMobile ? 'calc(100vw - 32px)' : 700}
         centered
         closable={!batchGenerating}
@@ -3153,7 +3247,7 @@ export default function Chapters() {
           }
         }}
       >
-        {!batchGenerating ? (
+        {!batchGenerating && !batchProgress ? (
           <Form
             form={batchForm}
             layout="vertical"
@@ -3187,7 +3281,9 @@ export default function Chapters() {
                 <Select placeholder={t('batch.phStart')}>
                   {sortedChapters
                     .filter(ch => !ch.content || ch.content.trim() === '')
-                    .filter(ch => canGenerateChapter(ch))
+                    .filter(ch => batchEnableAnalysis === false
+                      ? !chapterGenerateGateMap[ch.id]?.hasIncompletePrevContent
+                      : canGenerateChapter(ch))
                     .map(ch => (
                       <Select.Option key={ch.id} value={ch.chapter_number}>
                         {t('list.chapterTitle', { number: ch.chapter_number, title: ch.title })}
@@ -3326,16 +3422,20 @@ export default function Chapters() {
               </Form.Item>
             </div>
 
-            {/* 同步分析（固定开启） */}
+            {/* 同步分析 */}
             <Form.Item
               label={t('batch.labelSync')}
               name="enableAnalysis"
               tooltip={t('batch.syncTooltip')}
+              extra={batchEnableAnalysis === false ? <span style={{ fontSize: 12, color: token.colorWarning }}>{t('batch.syncDisabledWarning')}</span> : undefined}
               style={{ marginBottom: 12 }}
             >
-              <Radio.Group disabled>
+              <Radio.Group>
                 <Radio value={true}>
                   <span style={{ fontSize: 12, color: token.colorSuccess }}>{t('batch.syncAutoUpdate')}</span>
+                </Radio>
+                <Radio value={false}>
+                  <span style={{ fontSize: 12, color: token.colorWarning }}>{t('batch.syncSkipOption')}</span>
                 </Radio>
               </Radio.Group>
             </Form.Item>
@@ -3359,7 +3459,43 @@ export default function Chapters() {
               style={{ marginBottom: 16 }}
             />
 
-            <div style={{ textAlign: 'center' }}>
+            {batchProgress?.analysis_failed_chapters && batchProgress.analysis_failed_chapters.length > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                message={t('batch.analysisPendingListTitle', { count: batchProgress.analysis_failed_chapters.length })}
+                description={(
+                  <ul style={{ margin: 0, paddingLeft: 20 }}>
+                    {batchProgress.analysis_failed_chapters.map((issue, index) => (
+                      <li key={issue.chapter_id || `${issue.chapter_number}-${index}`}>
+                        {t('list.chapterTitle', { number: issue.chapter_number, title: issue.title || '' })} — {issue.error}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                style={{ marginBottom: 12 }}
+              />
+            )}
+
+            {batchProgress?.failed_chapters && batchProgress.failed_chapters.length > 0 && (
+              <Alert
+                type="error"
+                showIcon
+                message={t('batch.failedListTitle', { count: batchProgress.failed_chapters.length })}
+                description={(
+                  <ul style={{ margin: 0, paddingLeft: 20 }}>
+                    {batchProgress.failed_chapters.map((issue, index) => (
+                      <li key={issue.chapter_id || `${issue.chapter_number}-${index}`}>
+                        {t('list.chapterTitle', { number: issue.chapter_number, title: issue.title || '' })} — {issue.error}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                style={{ marginBottom: 12 }}
+              />
+            )}
+
+            {batchGenerating && <div style={{ textAlign: 'center' }}>
               <Button
                 danger
                 icon={<StopOutlined />}
@@ -3376,7 +3512,7 @@ export default function Chapters() {
               >
                 {t('batch.cancelTask')}
               </Button>
-            </div>
+            </div>}
           </div>
         )}
       </Modal>
