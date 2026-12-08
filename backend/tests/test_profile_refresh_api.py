@@ -16,6 +16,7 @@ import asyncio
 import json
 import os
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -725,7 +726,7 @@ async def test_apply_returns_conflict_when_apply_plan_reports_busy(harness, monk
     async with harness.client() as client:
         task = await _preview(harness, client, mode="full")
 
-        async def _busy_apply(*, db, project_id, plan, selection=None):
+        async def _busy_apply(*, db, project_id, plan, selection=None, user_id=None):
             return {"applied": 0, "fields_written": 0, "stale": [], "busy": True}
 
         monkeypatch.setattr(character_profile_sync_service, "apply_plan", _busy_apply)
@@ -746,8 +747,111 @@ async def test_apply_returns_conflict_when_apply_plan_reports_busy(harness, monk
         assert character.personality is None
 
 
-# --- ⑪ estimate 的 mode 受校验 ----------------------------------------------
+# --- ⑩b 写锁收口 -----------------------------------------------------------
 
+
+def _write_lock_recorder(events: list, state: dict, phase: str):
+    """记录加/解锁事件，并用 depth 追踪是否发生嵌套（不可重入锁）。"""
+
+    @asynccontextmanager
+    async def _recording_lock(user_id):
+        state["depth"] += 1
+        state["max_depth"] = max(state["max_depth"], state["depth"])
+        events.append((phase, "enter", user_id))
+        try:
+            yield None
+        finally:
+            state["depth"] -= 1
+            events.append((phase, "exit", user_id))
+
+    return _recording_lock
+
+
+async def test_apply_plan_acquires_db_write_lock_with_and_without_user_id(
+    harness, monkeypatch
+):
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, f"角色甲登场。{QUOTE}。")],
+        characters=[{"name": "角色甲"}],
+    )
+    harness.ai.response = _fields_payload("角色甲", personality="占位新性格")
+
+    events: list = []
+    state = {"depth": 0, "max_depth": 0}
+    monkeypatch.setattr(
+        "app.services.character_profile_sync_service.db_write_lock",
+        _write_lock_recorder(events, state, "apply_plan"),
+    )
+
+    async with harness.client() as client:
+        task = await _preview(harness, client, mode="full")
+    plan = task["task_result"]["plan"]
+
+    async with harness.session_factory() as db:
+        await character_profile_sync_service.apply_plan(
+            db=db, project_id=PROJECT_ID, plan=plan
+        )
+    assert events == [
+        ("apply_plan", "enter", USER_ID),
+        ("apply_plan", "exit", USER_ID),
+    ], "未传 user_id 时应回查 Project.user_id 并以 USER_ID 加锁并释放"
+
+    events.clear()
+    async with harness.session_factory() as db:
+        await character_profile_sync_service.apply_plan(
+            db=db, project_id=PROJECT_ID, plan=plan, user_id=USER_ID
+        )
+    assert events == [
+        ("apply_plan", "enter", USER_ID),
+        ("apply_plan", "exit", USER_ID),
+    ], "显式 user_id 时应直接以 USER_ID 加锁并释放"
+    assert state["max_depth"] == 1, "写锁不可嵌套"
+
+
+async def test_apply_endpoint_acquires_db_write_lock_for_plan_and_applied_at(
+    harness, monkeypatch
+):
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, f"角色甲登场。{QUOTE}。")],
+        characters=[{"name": "角色甲"}],
+    )
+    harness.ai.response = _fields_payload("角色甲", personality="占位新性格")
+
+    async with harness.client() as client:
+        task = await _preview(harness, client, mode="full")
+
+    events: list = []
+    state = {"depth": 0, "max_depth": 0}
+    monkeypatch.setattr(
+        "app.services.character_profile_sync_service.db_write_lock",
+        _write_lock_recorder(events, state, "apply_plan"),
+    )
+    monkeypatch.setattr(
+        "app.api.projects.db_write_lock",
+        _write_lock_recorder(events, state, "applied_at"),
+    )
+
+    async with harness.client() as client:
+        resp = await client.post(
+            f"/projects/{PROJECT_ID}/characters/refresh-apply",
+            json={"preview_task_id": task["id"]},
+        )
+        assert resp.status_code == 200, resp.text
+        detail = await client.get(f"/tasks/{task['id']}")
+
+    assert events == [
+        ("apply_plan", "enter", USER_ID),
+        ("apply_plan", "exit", USER_ID),
+        ("applied_at", "enter", USER_ID),
+        ("applied_at", "exit", USER_ID),
+    ], "apply_plan 与 applied_at 回写应各自以 USER_ID 加锁并串行释放"
+    assert state["max_depth"] == 1, "两段写锁不得嵌套（锁不可重入）"
+    assert "applied_at" in detail.json()["task_result"], "applied_at 应成功落库"
+
+
+# --- ⑪ estimate 的 mode 受校验 ----------------------------------------------
 
 async def test_estimate_rejects_unknown_mode(harness):
     await _seed(

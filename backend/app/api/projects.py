@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from app.database import get_db
 from app.core.errors import ApiError, DYNAMIC_DETAIL_CODE
+from app.core.db_write_lock import db_write_lock
 from app.models.project import Project
 from app.models.character import Character
 from app.models.outline import Outline
@@ -983,6 +984,7 @@ async def apply_character_profile_refresh(
             if payload.selection is not None
             else None
         ),
+        user_id=user_id,
     )
 
     if result.get("busy"):
@@ -990,13 +992,17 @@ async def apply_character_profile_refresh(
         raise ApiError(code="conflict.profile_refresh_running")
 
     # 计划保留到过期；同一计划重复 apply 时，已写过的实体会因指纹变化自动跳过（计入 stale），
-    # 这里只补应用痕迹
-    task.task_result = {
-        **task_result,
-        "applied_at": _profile_plan_now().isoformat(),
-        "apply_summary": result,
-    }
-    await db.commit()
+    # 这里只补应用痕迹。注意：apply_plan 已在内部持有过写锁并释放，此处是新的一段临界区，
+    # 不可在 apply_plan 外层套锁（锁不可重入）。
+    async with db_write_lock(user_id):
+        await db.refresh(task)
+        latest_result = task.task_result if isinstance(task.task_result, dict) else {}
+        task.task_result = {
+            **latest_result,
+            "applied_at": _profile_plan_now().isoformat(),
+            "apply_summary": result,
+        }
+        await db.commit()
 
     return result
 

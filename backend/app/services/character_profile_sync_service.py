@@ -972,6 +972,7 @@ class CharacterProfileSyncService:
         project_id: str,
         plan: Dict[str, Any],
         selection: Optional[Iterable[Any]] = None,
+        user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """回放预览计划：不调模型、不改水位、不碰组织成员。
 
@@ -999,16 +1000,30 @@ class CharacterProfileSyncService:
 
         self._in_progress.add(project_id)
         try:
-            if selection is None:
-                result = await self._apply_plan_whole(
-                    db=db, project_id=project_id, plan=plan
+            # 写锁按用户串行；调用方没给 user_id 时回查项目归属。
+            # db_write_lock 不可重入，_apply_plan_* 内部不得再次加锁。
+            effective_user_id = user_id
+            if not effective_user_id:
+                effective_user_id = await db.scalar(
+                    select(Project.user_id).where(Project.id == project_id)
                 )
-            else:
-                result = await self._apply_plan_selection(
-                    db=db, project_id=project_id, plan=plan, selection=selection
-                )
-            await db.commit()
-            return result
+
+            async def _execute_and_commit() -> Dict[str, Any]:
+                if selection is None:
+                    res = await self._apply_plan_whole(
+                        db=db, project_id=project_id, plan=plan
+                    )
+                else:
+                    res = await self._apply_plan_selection(
+                        db=db, project_id=project_id, plan=plan, selection=selection
+                    )
+                await db.commit()
+                return res
+
+            if effective_user_id:
+                async with db_write_lock(effective_user_id):
+                    return await _execute_and_commit()
+            return await _execute_and_commit()
         finally:
             self._in_progress.discard(project_id)
 
