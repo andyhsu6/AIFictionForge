@@ -3086,8 +3086,15 @@ async def generate_chapter_content_stream(
                 finally:
                     if not gate_task.done():
                         gate_task.cancel()
-                        with suppress(asyncio.CancelledError):
+                        try:
                             await gate_task
+                        except asyncio.CancelledError:
+                            pass
+                        except Exception as cancel_exc:  # noqa: BLE001 - 不掩盖断连 GeneratorExit
+                            logger.warning(
+                                "流式生成断连清理门禁任务异常（已忽略）: %s",
+                                type(cancel_exc).__name__,
+                            )
                 
                 # === 完成阶段 ===
                 yield await tracker.complete("创作完成！", code="progress.done")

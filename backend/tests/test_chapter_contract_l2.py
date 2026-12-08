@@ -452,3 +452,57 @@ def test_merge_l2_targets_into_gate_report_sorting_and_immutability() -> None:
     failed_report["passed"] = False
     merged_empty_fail = merge_l2_targets_into_gate_report(failed_report, [])
     assert merged_empty_fail["passed"] is False
+
+
+class _ClosableStream:
+    """可显式关闭的异步迭代器：先产出一个 chunk，随后挂起触发超时。"""
+
+    def __init__(self) -> None:
+        self.closed = False
+        self._step = 0
+
+    def __aiter__(self) -> "_ClosableStream":
+        return self
+
+    async def __anext__(self) -> str:
+        import asyncio
+
+        self._step += 1
+        if self._step == 1:
+            return '{"issues": ['
+        await asyncio.sleep(0.5)
+        raise StopAsyncIteration
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+class _ClosableStreamAIService:
+    """模拟返回可关闭异步迭代器的 AI 服务。"""
+
+    def __init__(self) -> None:
+        self.stream = _ClosableStream()
+        self.default_model = "standard-model-v1"
+        self.base_url = "https://api.example.com/v1"
+
+    async def generate_text(self, **kwargs: Any) -> Any:
+        raise AssertionError("支持流式时不应回退到非流式 generate_text")
+
+    def generate_text_stream(self, **kwargs: Any) -> _ClosableStream:
+        return self.stream
+
+
+@pytest.mark.anyio
+async def test_run_contract_check_l2_timeout_closes_stream_explicitly() -> None:
+    """流已产出部分 chunk 后超时，仍需显式 aclose() 释放底层并发槽位。"""
+    fake_ai = _ClosableStreamAIService()
+
+    results = await run_contract_check_l2(
+        ai_service=fake_ai,
+        content="段落占位正文，仅用于触发流式超时路径。",
+        timeout_seconds=0.05,
+    )
+
+    assert results == []
+    assert fake_ai.stream._step >= 2  # 已产出首个 chunk 并进入第二次等待
+    assert fake_ai.stream.closed is True

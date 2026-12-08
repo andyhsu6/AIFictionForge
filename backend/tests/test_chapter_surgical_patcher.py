@@ -1,6 +1,7 @@
 """PR 3 局部外科自愈（ChapterSurgicalPatcher）单元测试。"""
 from __future__ import annotations
 
+import asyncio
 import copy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -763,3 +764,152 @@ async def test_run_surgical_self_heal_timeout_rolls_back_cleanly():
     assert final_report["self_heal"]["attempted"] is True
     assert final_report["self_heal"]["rolled_back"] is True
     assert final_report["self_heal"]["rollback_reason"] == "llm_timeout"
+
+
+class _ClosableSlowStream:
+    """自定义流式异步迭代器：首个 chunk 立即可用，第二个 chunk 前长阻塞，可记录显式关闭。"""
+
+    def __init__(self, *, chunks: list[str], delay_seconds: float = 0.0) -> None:
+        self._chunks = chunks
+        self._delay_seconds = delay_seconds
+        self._idx = 0
+        self.closed = False
+
+    def __aiter__(self) -> "_ClosableSlowStream":
+        return self
+
+    async def __anext__(self) -> str:
+        if self._idx == 0:
+            self._idx += 1
+            return self._chunks[0]
+        if self._idx == 1:
+            self._idx += 1
+            await asyncio.sleep(self._delay_seconds)
+            return self._chunks[1] if len(self._chunks) > 1 else ""
+        raise StopAsyncIteration
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+class _ClosableSlowStreamAI:
+    """每次流式调用返回一个新的可关闭慢流，便于断言显式 aclose。"""
+
+    def __init__(
+        self,
+        *,
+        chunks: list[str],
+        delay_seconds: float = 0.0,
+        default_model: str = "gpt-4o",
+        base_url: str = "https://api.example.com/v1",
+    ) -> None:
+        self._chunks = chunks
+        self._delay_seconds = delay_seconds
+        self.default_model = default_model
+        self.base_url = base_url
+        self.streams: list[_ClosableSlowStream] = []
+
+    def generate_text_stream(self, **kwargs) -> _ClosableSlowStream:
+        stream = _ClosableSlowStream(
+            chunks=self._chunks, delay_seconds=self._delay_seconds
+        )
+        self.streams.append(stream)
+        return stream
+
+
+@pytest.mark.anyio
+async def test_run_surgical_self_heal_timeout_closes_stream_explicitly():
+    content = _make_numbered_paragraphs(4)
+    project = _make_project()
+    chapter = _make_chapter()
+    initial_report = {
+        "available": True,
+        "passed": False,
+        "hard_hit_count": 1,
+        "script_hit_count": 0,
+        "repetition_hit_count": 0,
+        "patch_targets": [
+            {
+                "paragraph_index": 1,
+                "source": "lexicon",
+                "severity": "high",
+                "reason": "命中禁忌词",
+                "fix_hint": "换用中性表述",
+            }
+        ],
+    }
+    stream_ai = _ClosableSlowStreamAI(
+        chunks=["改写后的段落正文甲乙丙丁戊己庚辛壬癸子丑。", "追加正文。"],
+        delay_seconds=0.5,
+    )
+
+    final_content, final_report = await run_surgical_self_heal(
+        MagicMock(),
+        ai_service=stream_ai,
+        user_id="u1",
+        project=project,
+        chapter=chapter,
+        content=content,
+        gate_report=initial_report,
+        block_timeout_seconds=0.05,
+    )
+
+    assert final_content == content
+    assert final_report["self_heal"]["rolled_back"] is True
+    assert final_report["self_heal"]["rollback_reason"] == "llm_timeout"
+    assert len(stream_ai.streams) == 1
+    assert stream_ai.streams[0].closed is True
+
+
+@pytest.mark.anyio
+async def test_run_surgical_self_heal_total_timeout_rolls_back_across_blocks():
+    content = _make_numbered_paragraphs(5)
+    project = _make_project()
+    chapter = _make_chapter()
+    initial_report = {
+        "available": True,
+        "passed": False,
+        "hard_hit_count": 2,
+        "script_hit_count": 0,
+        "repetition_hit_count": 0,
+        "patch_targets": [
+            {
+                "paragraph_index": 0,
+                "source": "lexicon",
+                "severity": "high",
+                "reason": "命中禁忌词甲",
+                "fix_hint": "换用中性表述",
+            },
+            {
+                "paragraph_index": 3,
+                "source": "lexicon",
+                "severity": "high",
+                "reason": "命中禁忌词乙",
+                "fix_hint": "换用中性表述",
+            },
+        ],
+    }
+    # 每块约 0.06s，单块远未达 1.0s，但两块累计超过总预算 0.09s
+    stream_ai = _ClosableSlowStreamAI(
+        chunks=["改写后的中性占位正文甲乙丙丁戊己庚辛壬癸。", ""],
+        delay_seconds=0.06,
+    )
+
+    final_content, final_report = await run_surgical_self_heal(
+        MagicMock(),
+        ai_service=stream_ai,
+        user_id="u1",
+        project=project,
+        chapter=chapter,
+        content=content,
+        gate_report=initial_report,
+        block_timeout_seconds=1.0,
+        total_timeout_seconds=0.09,
+    )
+
+    assert final_content == content
+    assert final_report["self_heal"]["rolled_back"] is True
+    assert final_report["self_heal"]["rollback_reason"] == "llm_timeout"
+    # 第二块若已启动，其流也必须被显式关闭
+    assert len(stream_ai.streams) >= 1
+    assert all(stream.closed is True for stream in stream_ai.streams)

@@ -337,16 +337,25 @@ async def run_contract_check_l2(
         async def _invoke_l2() -> str:
             if callable(getattr(ai_service, "generate_text_stream", None)):
                 chunks: list[str] = []
-                async for chunk in ai_service.generate_text_stream(
+                stream = ai_service.generate_text_stream(
                     prompt=prompt,
                     model=model,
                     max_tokens=effective_max_tokens,
                     auto_mcp=False,
                     reasoning_effort=reasoning_effort,
                     response_format={"type": "json_object"},
-                ):
-                    if isinstance(chunk, str):
-                        chunks.append(chunk)
+                )
+                try:
+                    async for chunk in stream:
+                        if isinstance(chunk, str):
+                            chunks.append(chunk)
+                finally:
+                    close = getattr(stream, "aclose", None)
+                    if callable(close):
+                        try:
+                            await close()
+                        except Exception:  # noqa: BLE001 - 不让关流异常覆盖超时或主异常
+                            pass
                 return "".join(chunks)
             response = await ai_service.generate_text(
                 prompt=prompt,
