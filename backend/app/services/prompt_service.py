@@ -35,6 +35,12 @@ from app.services.profile_prompt_rules import (
     FACTS_FIELD_BOUNDARIES,
     PROSE_FIELD_BOUNDARIES,
 )
+# 配额与 claim 字数上限的唯一出处（issue #221）：提示词里的数字不再手写，
+# 否则代码收紧/放宽后提示词仍用旧口径。profile_facts 是纯函数模块，无循环依赖。
+from app.services.profile_facts import (
+    FACT_FIELD_LIMITS,
+    MAX_CLAIM_CHARS,
+)
 
 
 class PromptService:
@@ -501,7 +507,7 @@ aliases说明：同一角色的其他称呼（昵称、亲属称谓、职业称�
 }}
 
 【fact 字段规则 - 逐条遵守】
-1. claim：短语，不是句子。不超过 60 字，不得包含 。！？；!?; 这些句末标点，不得写成第一人称或第三人称叙述。appearance 的 claim 允许 20-45 字，同类外形细节可用一两个逗号连接，但仍不得写成叙述句。
+1. claim：短语，不是句子。""" + f"不超过 {MAX_CLAIM_CHARS} 字" + """，不得包含 。！？；!?; 这些句末标点，不得写成第一人称或第三人称叙述。appearance 的 claim 允许 20-45 字，同类外形细节可用一两个逗号连接，但仍不得写成叙述句。
 2. quote：从【章节原文摘录】里**逐字复制**的一段连续原文，至少 8 个字。禁止改写、缩写、拼接、补字，禁止包含省略号（……）。引文必须能在摘录中原样找到，一个字都不能差。
 3. chapter_number：该引文实际所在的章号（摘录里每章开头标有【第N章 …】）。
 4. inferred：只有 personality 允许为 true，表示「性格由行为推断、正文没有直接形容」，此时 quote 仍必须是真实原文。background、appearance 与 preferences 必须为 false。
@@ -578,7 +584,7 @@ aliases说明：同一角色的其他称呼（昵称、亲属称谓、职业称�
 【重要】这是整体整理，不是增量补充：
 - 不要因为该实体现有档案里已经写了某条，就把那条省略；凡是正文里有依据的事实，都要以 field/claim/quote/chapter_number/inferred 的形式重新给出。
 - 一段正文里对某个实体只能支撑几条事实，这很正常；但不要因为"档案里已经有了"而少给。
-- 每个字段尽量给足：personality 最多 6 条、background 最多 8 条、appearance 最多 4 条、preferences 最多 4 条（仅收长期稳定的习惯与偏好，无明确依据则留空不强求，组织不生成）；确实没有依据的字段给空数组。
+- 每个字段尽量给足：""" + f"personality 最多 {FACT_FIELD_LIMITS['personality']} 条、background 最多 {FACT_FIELD_LIMITS['background']} 条、appearance 最多 {FACT_FIELD_LIMITS['appearance']} 条、preferences 最多 {FACT_FIELD_LIMITS['preferences']} 条" + """（仅收长期稳定的习惯与偏好，无明确依据则留空不强求，组织不生成）；确实没有依据的字段给空数组。
 - 越稳定、越能代表该实体的排在前面。
 </task>
 

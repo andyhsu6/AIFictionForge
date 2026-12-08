@@ -19,6 +19,7 @@ export interface RefreshField {
   old: string | null;
   new: string | null;
   action: RefreshAction;
+  quality_warnings?: string[];
 }
 
 export interface RefreshEntity {
@@ -61,8 +62,9 @@ export interface RefreshPlan {
 export interface RefreshApplyResult {
   applied: number;
   fields_written: number;
-  stale: Array<{ id: string; name: string }>;
+  stale: Array<{ id: string; name: string; fields?: string[] }>;
   facts_merged: number;
+  busy?: boolean;
 }
 
 /**

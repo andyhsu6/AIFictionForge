@@ -118,7 +118,7 @@ def test_claim_with_ellipsis_or_too_long_rejected():
 # 7. 关系当性格
 def test_kinship_claim_in_personality_rejected():
     result = validate_profile_facts(
-        {"name": "角色甲", "facts": [_fact(claim="狄宏伟之妻")]},
+        {"name": "角色甲", "facts": [_fact(claim="某角色之妻")]},
         CHAPTERS,
     )
     assert result.facts == []
@@ -228,9 +228,12 @@ def test_render_profile_dedup_and_join():
 
 
 def test_render_profile_caps_per_field():
-    facts = [{"field": "personality", "claim": f"特质{i}"} for i in range(MAX_FACTS_PER_FIELD + 3)]
+    facts = [
+        {"field": "personality", "claim": f"特质{i}"}
+        for i in range(FACT_FIELD_LIMITS["personality"] + 3)
+    ]
     rendered = render_profile(facts)
-    assert len(rendered["personality"].split("、")) == MAX_FACTS_PER_FIELD
+    assert len(rendered["personality"].split("、")) == FACT_FIELD_LIMITS["personality"]
 
 
 def test_render_profile_empty():
@@ -398,6 +401,7 @@ def test_merge_profile_facts_dedupes_and_prefers_new_value():
 
 
 def test_merge_profile_facts_keeps_only_recent_per_field():
+    """issue #221：全量重算时更短的新抽象词不得挤出已有的具体事实，且总数不超限。"""
     from app.services.profile_facts import FACT_FIELD_LIMITS, merge_profile_facts
 
     limit = FACT_FIELD_LIMITS["appearance"]
@@ -405,13 +409,15 @@ def test_merge_profile_facts_keeps_only_recent_per_field():
         {"field": "appearance", "claim": f"外貌特征{i}", "quote": f"引文{i}", "chapter_number": i}
         for i in range(limit)
     ]
-    new = [{"field": "appearance", "claim": "新增外貌", "quote": "新引文", "chapter_number": 99}]
+    # 新事实更短：具体度排序下不得挤掉已有的具体外貌
+    new = [{"field": "appearance", "claim": "短发", "quote": "新引文", "chapter_number": 99}]
 
     merged = json.loads(merge_profile_facts(json.dumps(existing, ensure_ascii=False), new))
 
-    assert len(merged) == limit
-    assert merged[-1]["claim"] == "新增外貌"
-    assert "外貌特征0" not in [fact["claim"] for fact in merged]
+    claims = [fact["claim"] for fact in merged]
+    assert len(claims) == limit
+    assert all(fact["claim"].startswith("外貌特征") for fact in merged)
+    assert "短发" not in claims
 
 
 def test_merge_profile_facts_ignores_invalid_and_empty():
@@ -469,18 +475,27 @@ def test_render_profile_limit_applies_after_dedup():
     from app.services.profile_facts import FACT_FIELD_LIMITS
 
     limit = FACT_FIELD_LIMITS["appearance"]
-    assert limit == 4
+    assert limit == 6
     facts = _claims(
         "appearance",
         "黑衣",  # 被下一条吸收，不应占用配额
         "黑衣与黑长衫",
         "身形瘦削",
         "面无血色",
-        "手指纤细",  # 去重后落在第 4 位，必须能进入渲染结果
+        "手指纤细",
+        "腰间悬剑",
+        "鬓角斑白",
     )
     rendered = render_profile(facts)
     items = rendered["appearance"].split("、")
-    assert items == ["黑衣与黑长衫", "身形瘦削", "面无血色", "手指纤细"]
+    assert items == [
+        "黑衣与黑长衫",
+        "身形瘦削",
+        "面无血色",
+        "手指纤细",
+        "腰间悬剑",
+        "鬓角斑白",
+    ]
 
 
 def test_render_profile_similar_but_unrelated_phrases_not_merged():
@@ -552,6 +567,7 @@ def test_render_profile_multi_parent_cluster_does_not_starve_independent_fact():
         "黑衣与瘦削",
         "黑衣与苍白",
         "黑衣与纹路",
+        "腰间旧伤",  # 独立事实，撑满配额
     )
     items = render_profile(facts)["appearance"].split("、")
     assert len(items) == limit
@@ -867,3 +883,201 @@ def test_organization_drops_preferences_in_validate_render_and_helpers():
     fields = {"personality": "甲", "preferences": "乙", "appearance": "青袍"}
     drop_org_personality_field(fields, True)
     assert fields == {"appearance": "青袍"}
+
+
+# --------------------------------------------------------------------------- #
+# issue #221 第 1b 步：新合并策略与差异质量评估的补全单测
+# --------------------------------------------------------------------------- #
+def _personality_facts(claims: list[str], inferred: bool) -> list[dict]:
+    return [
+        {
+            "field": "personality",
+            "claim": claim,
+            "quote": "占位引文片段",
+            "chapter_number": 1,
+            "inferred": inferred,
+        }
+        for claim in claims
+    ]
+
+
+def test_merge_personality_prioritizes_direct_over_inferred_and_caps_inferred():
+    """直接证据先占配额，推断项只在空位补位且最多 2 条。"""
+    from app.services.profile_facts import (
+        MAX_INFERRED_PERSONALITY_FACTS,
+        merge_profile_facts,
+    )
+
+    assert MAX_INFERRED_PERSONALITY_FACTS == 2
+
+    # 6 条 direct + 10 条 inferred：留全部 6 条 direct + 2 条 inferred
+    direct_6 = [f"直特质标的{i}" for i in range(6)]
+    inferred_10 = [f"推断标的{i}" for i in range(10)]
+    merged = json.loads(
+        merge_profile_facts(
+            None,
+            _personality_facts(direct_6, False) + _personality_facts(inferred_10, True),
+        )
+    )
+    kept = [fact["claim"] for fact in merged]
+    assert len(merged) == 8
+    assert [c for c in kept if c in direct_6] == direct_6
+    assert sum(1 for fact in merged if fact["inferred"] is True) == 2
+
+    # 8 条 direct 已填满配额：推断项一条都不补
+    direct_8 = [f"直特质标的{i}" for i in range(8)]
+    merged = json.loads(
+        merge_profile_facts(
+            None,
+            _personality_facts(direct_8, False) + _personality_facts(inferred_10, True),
+        )
+    )
+    assert [fact["claim"] for fact in merged] == direct_8
+    assert all(fact["inferred"] is False for fact in merged)
+
+
+def test_merge_full_recompute_preserves_richer_existing_concrete_facts():
+    """全量重算追加更短的抽象事实时，已有具体事实不被挤出，且重跑结果稳定。"""
+    from app.services.profile_facts import merge_profile_facts
+
+    existing = [
+        {
+            "field": "personality",
+            "claim": "刚正不阿且疾恶如仇的性情",
+            "quote": "占位旧引文甲",
+            "chapter_number": 1,
+            "inferred": False,
+        },
+        {
+            "field": "personality",
+            "claim": "重情重义且念旧护短",
+            "quote": "占位旧引文乙",
+            "chapter_number": 2,
+            "inferred": False,
+        },
+        {
+            "field": "appearance",
+            "claim": "身形瘦削面色蜡黄",
+            "quote": "占位旧引文丙",
+            "chapter_number": 3,
+            "inferred": False,
+        },
+        {
+            "field": "appearance",
+            "claim": "常穿洗得发白的青布长衫",
+            "quote": "占位旧引文丁",
+            "chapter_number": 4,
+            "inferred": False,
+        },
+    ]
+    # 全量重算新抽出的短抽象事实
+    new_facts = [
+        {
+            "field": "personality",
+            "claim": "多疑",
+            "quote": "占位新引文甲",
+            "chapter_number": 9,
+            "inferred": True,
+        },
+        {
+            "field": "appearance",
+            "claim": "清瘦",
+            "quote": "占位新引文乙",
+            "chapter_number": 9,
+            "inferred": False,
+        },
+    ]
+
+    existing_json = json.dumps(existing, ensure_ascii=False)
+    first = merge_profile_facts(existing_json, new_facts)
+    claims_first = [fact["claim"] for fact in json.loads(first)]
+
+    # 已有的具体事实不被更短的抽象事实挤出
+    assert "刚正不阿且疾恶如仇的性情" in claims_first
+    assert "重情重义且念旧护短" in claims_first
+    assert "身形瘦削面色蜡黄" in claims_first
+    assert "常穿洗得发白的青布长衫" in claims_first
+
+    # 以第一次合并结果为既有溯源再重跑一次：结果完全一致
+    second = merge_profile_facts(first, new_facts)
+    assert second == first
+
+
+def test_merge_and_render_dedupes_personality_near_synonyms():
+    """纯中文近义四字性格折叠为一条，direct 优先于 inferred；不同特质不误合并。"""
+    from app.services.profile_facts import merge_profile_facts
+
+    # render_profile：三条「克己自*」近义折叠成一条，直接证据优先
+    rendered = render_profile(
+        [
+            {"field": "personality", "claim": "克己自律", "inferred": True},
+            {"field": "personality", "claim": "克己自束", "inferred": True},
+            {"field": "personality", "claim": "克己自缚", "inferred": False},
+            {"field": "personality", "claim": "性情沉稳", "inferred": False},
+            {"field": "personality", "claim": "果断决绝", "inferred": False},
+        ]
+    )
+    items = rendered["personality"].split("、")
+    assert len([item for item in items if item.startswith("克己自")]) == 1
+    assert "克己自缚" in items, "direct 表述优先于 inferred"
+    assert "性情沉稳" in items and "果断决绝" in items, "不同特质不得误合并"
+
+    # merge_profile_facts 同口径折叠
+    merged = json.loads(
+        merge_profile_facts(
+            None,
+            [
+                {"field": "personality", "claim": "克己自律", "quote": "占位引文甲", "chapter_number": 1, "inferred": True},
+                {"field": "personality", "claim": "克己自束", "quote": "占位引文乙", "chapter_number": 2, "inferred": True},
+                {"field": "personality", "claim": "克己自缚", "quote": "占位引文丙", "chapter_number": 3, "inferred": False},
+                {"field": "personality", "claim": "性情沉稳", "quote": "占位引文丁", "chapter_number": 3, "inferred": False},
+            ],
+        )
+    )
+    claims = [fact["claim"] for fact in merged]
+    assert len([c for c in claims if c.startswith("克己自")]) == 1
+    assert "克己自缚" in claims
+    assert "性情沉稳" in claims
+
+
+def test_assess_field_diff_quality_flags_length_drop_and_mostly_inferred():
+    """length_drop 与 mostly_inferred 的精确触发与正常放行。"""
+    from app.services.profile_facts import assess_field_diff_quality
+
+    long_old = "占位旧性格描述文本占位旧性格描述文本占位旧性格描述文本"
+    short_new = "占位新性格"
+
+    # 仅长度骤降
+    assert (
+        assess_field_diff_quality("appearance", long_old, short_new, None)
+        == ["length_drop"]
+    )
+
+    # 仅推断占比过半（personality）
+    facts_mostly_inferred = [
+        {"field": "personality", "claim": "甲", "inferred": True},
+        {"field": "personality", "claim": "乙", "inferred": True},
+        {"field": "personality", "claim": "丙", "inferred": False},
+    ]
+    assert assess_field_diff_quality(
+        "personality", "占位旧", "占位旧", facts_mostly_inferred
+    ) == ["mostly_inferred"]
+
+    # 长度骤降 + 推断过半 同时命中
+    assert assess_field_diff_quality(
+        "personality", long_old, short_new, facts_mostly_inferred
+    ) == ["length_drop", "mostly_inferred"]
+
+    # 仅推断过半（非长度骤降）→ 仅 mostly_inferred
+    assert assess_field_diff_quality("personality", "占位旧", "占位新", facts_mostly_inferred) == [
+        "mostly_inferred"
+    ]
+    # 无降级 / 无旧值 / 仅长度骤降 / 半数以下推断（<= 0.5）边界
+    assert assess_field_diff_quality("appearance", long_old, long_old, None) == []
+    assert assess_field_diff_quality("personality", None, short_new, None) == []
+    assert assess_field_diff_quality("personality", long_old, short_new, []) == ["length_drop"]
+    balanced = [
+        {"field": "personality", "claim": "甲", "inferred": True},
+        {"field": "personality", "claim": "乙", "inferred": False},
+    ]
+    assert assess_field_diff_quality("personality", "占位旧", "占位旧", balanced) == []

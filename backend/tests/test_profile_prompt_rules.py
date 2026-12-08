@@ -11,6 +11,7 @@ from pathlib import Path
 
 from app.services import character_profile_sync_service as sync_service
 from app.services import profile_prompt_rules
+from app.services.profile_facts import FACT_FIELD_LIMITS, MAX_CLAIM_CHARS
 from app.services.prompt_service import PromptService
 
 # 共享规则里最能识别"形态要求"的一句话
@@ -172,3 +173,24 @@ def test_repair_prompt_uses_shared_hint():
     source = Path(bis.__file__).read_text(encoding="utf-8")
     assert "PROSE_TRAIT_HINT" in source
     assert CANONICAL in profile_prompt_rules.PROSE_TRAIT_HINT or "能形容人的短语" in profile_prompt_rules.PROSE_TRAIT_HINT
+
+
+def test_prompt_quotas_and_claim_limit_match_profile_facts_constants():
+    """提示词里的配额与 claim 字数上限必须来自 profile_facts 常量（issue #221）。
+
+    反漂移：这些数字曾经在两处各自手写——代码收紧到 80 字后提示词仍写「不超过
+    60 字」，模型按旧口径产出，代码层再截断，白跑一轮。现在只允许一处来源。
+    """
+    rendered = _formatted(PromptService.CHARACTERS_BATCH_GENERATION_FACTS)
+    assert f"不超过 {MAX_CLAIM_CHARS} 字" in rendered
+    assert "不超过 60 字" not in rendered
+
+    backfill = PromptService.PROFILE_BACKFILL_FACTS
+    assert f"personality 最多 {FACT_FIELD_LIMITS['personality']} 条" in backfill
+    assert f"background 最多 {FACT_FIELD_LIMITS['background']} 条" in backfill
+    assert f"appearance 最多 {FACT_FIELD_LIMITS['appearance']} 条" in backfill
+    assert f"preferences 最多 {FACT_FIELD_LIMITS['preferences']} 条" in backfill
+
+    # 插值拼接不得破坏模板的 {{ }} 转义：真实格式化仍需成功
+    formatted = PromptService.PROFILE_BACKFILL_FACTS.format(profiles="x", chapters="x")
+    assert f"personality 最多 {FACT_FIELD_LIMITS['personality']} 条" in formatted

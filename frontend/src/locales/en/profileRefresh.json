@@ -66,6 +66,11 @@
   "oldValue": "Old",
   "planMissing": "The preview task finished without returning a change plan.",
   "previewProgress": "Preview running in the background: {{status}}",
+  "qualityWarningNotice": "Changes with quality warnings are unchecked by default. Review the old and new values before selecting them.",
+  "qualityWarnings": {
+    "length_drop": "Significant length drop",
+    "mostly_inferred": "Mostly inferred"
+  },
   "reasons": {
     "chapter_invalid": "Invalid chapter",
     "claim_invalid": "Invalid fact",

@@ -35,11 +35,20 @@ PROFILE_FACTS_PROMPT_ENABLED = os.getenv("PROFILE_FACTS_PROMPT", "1").strip().lo
 
 FACT_FIELDS = ("personality", "background", "appearance", "preferences")  # current_state 由章节分析链路拥有，不在范围内
 MIN_QUOTE_CHARS = 8
-MAX_CLAIM_CHARS = 60
+# 80：原子事实是「一条可判真假的短断言」，不是句子；上限过紧会把
+# 「身份 + 师承 + 关键经历」这类合法短事实挡在门外（issue #221）。
+MAX_CLAIM_CHARS = 80
 MAX_FACTS_PER_FIELD = 6
 # 按字段的渲染条数上限：background 承载身份/师承/经历，信息密度最高；
-# appearance 靠 2-4 条覆盖体态/容貌/衣着，preferences 只留少量稳定习惯，再多就是堆叠。
-FACT_FIELD_LIMITS = {"personality": 6, "background": 8, "appearance": 4, "preferences": 4}
+# appearance 靠 4-6 条覆盖体态/容貌/衣着，preferences 只留少量稳定习惯，再多就是堆叠。
+# personality 放宽到 8：全量重算时具体特质容易因配额过紧被挤出（issue #221）。
+FACT_FIELD_LIMITS = {"personality": 8, "background": 8, "appearance": 6, "preferences": 4}
+# personality 推断事实软上限：只在直接证据（inferred=False）填不满配额时补位，
+# 避免模型把「行为推断出的性格」堆满整个字段、挤掉有原文直述的具体特质（issue #221）。
+MAX_INFERRED_PERSONALITY_FACTS = 2
+# 纯中文性格词条的二元组 Jaccard 近义阈值：「克己自律」/「克己自束」= 0.50，
+# 低于此值视为不同特质；仅用于 personality 且两条均为纯中文 ≥4 字（issue #221）。
+PERSONALITY_NEAR_SYNONYM_JACCARD = 0.5
 # 组织档案只保留 background 与 appearance（issue #210）：性格与习惯偏好都属于
 # 组织不应拥有的个体特征，代码层按 kind 硬丢弃，不依赖提示词。
 ORG_EXCLUDED_FIELDS = frozenset({"personality", "preferences"})
@@ -50,7 +59,7 @@ BACKGROUND_ROLLING_SLOTS = 5
 # claim 里出现这些字符说明模型还在写句子/多句叙述，不是原子事实
 _BANNED_CLAIM_CHARS = "。！？；!?;\n\r"
 
-# 关系断言句式：说明把"关系"当成"性格"（如「狄宏伟之妻」「与丈夫并称双刀」）。
+# 关系断言句式：说明把"关系"当成"性格"（如「某角色之妻」「与丈夫并称双刀」）。
 # 只匹配断言结构，不匹配称谓词的任意出现——「视下属如兄弟」是性格，不是关系。
 _RELATION_ASSERTION_RE = re.compile(
     r"(之[妻夫子女父母兄姐弟妹]"
@@ -222,6 +231,54 @@ def _folded_contains(outer: str, inner: str) -> bool:
     if any(mark in outer for mark in _QUESTION_MARKS):
         return False
     return inner in outer
+
+
+def _is_pure_cjk(text: str) -> bool:
+    """``text`` 是否全部由 CJK 统一表意文字（``\\u4e00``–``\\u9fff``）构成。
+
+    含数字、ASCII、标点的混排串不参与近义判定：``"personality特征0"`` 与
+    ``"personality特征1"`` 这类模板串的二元组重合度很高，但显然是不同条目。
+    """
+    if not text:
+        return False
+    return all("\u4e00" <= char <= "\u9fff" for char in text)
+
+
+def _cjk_bigram_jaccard(a: str, b: str) -> float:
+    """两个纯中文串的二元组 Jaccard 相似度（交集 / 并集）。
+
+    只做确定性字面比较，不引入 embedding：性格四字词换一个字的近义堆叠
+    （「克己自律」/「克己自束」）二元组交集 2、并集 4 → 0.50；不同特质
+    （「性情沉稳」/「果断决绝」）交集为 0。少于 2 字的串视为不相似。
+    """
+    if len(a) < 2 or len(b) < 2:
+        return 0.0
+    grams_a = {a[i : i + 2] for i in range(len(a) - 1)}
+    grams_b = {b[i : i + 2] for i in range(len(b) - 1)}
+    union = grams_a | grams_b
+    if not union:
+        return 0.0
+    return len(grams_a & grams_b) / len(union)
+
+
+def _personality_near_synonym(form_a: str, form_b: str) -> bool:
+    """两条 ``normalize_claim_form`` 串是否互为性格近义重复（issue #221）。
+
+    仅当两条都是纯中文且长度 ≥4 时才比较，短词（「寡言」/「沉默」）与含
+    ASCII/数字的模板串一律不折叠；阈值见 ``PERSONALITY_NEAR_SYNONYM_JACCARD``。
+
+    已知取舍（issue #221）：四字串只差一个字时，二元组交集 2、并集 4，Jaccard
+    恒为 0.50，恰好等于阈值。因此「一字之差」的近义堆叠能被折叠，代价是极少数
+    共用 3 个字却语义相反的成语（如极性对立的四字格）也会被误判为重复——这是
+    纯字面比较、不引入 embedding/语义模型换来的确定性，属于已知的词法局限。
+    """
+    if form_a == form_b:
+        return False
+    if len(form_a) < 4 or len(form_b) < 4:
+        return False
+    if not (_is_pure_cjk(form_a) and _is_pure_cjk(form_b)):
+        return False
+    return _cjk_bigram_jaccard(form_a, form_b) >= PERSONALITY_NEAR_SYNONYM_JACCARD
 
 
 def normalize_chapters(chapters_by_number: dict[int, str]) -> dict[int, str]:
@@ -423,7 +480,7 @@ def render_profile(facts: list[dict], *, kind: str = "character") -> dict[str, s
     对应的段：这两个字段对组织已取消（issue #210），这里再兜一道，保证即使调用方
     绕过了 validate 也不会渲染出来。其余字段的渲染规则与角色相同。
     """
-    buckets: dict[str, list[tuple[int, str, str]]] = {field: [] for field in FACT_FIELDS}
+    buckets: dict[str, list[tuple[int, str, str, bool]]] = {field: [] for field in FACT_FIELDS}
     seen: dict[str, set[str]] = {field: set() for field in FACT_FIELDS}
 
     # 阶段 1：按字段收集 + 精确去重
@@ -448,7 +505,7 @@ def render_profile(facts: list[dict], *, kind: str = "character") -> dict[str, s
         form = normalize_claim_form(text)
         if not form:
             continue
-        buckets[field].append((len(buckets[field]), text, form))
+        buckets[field].append((len(buckets[field]), text, form, fact.get("inferred") is True))
 
     rendered: dict[str, str] = {}
     for field, entries in buckets.items():
@@ -458,29 +515,45 @@ def render_profile(facts: list[dict], *, kind: str = "character") -> dict[str, s
         # 阶段 2：嵌套去重。entries 条数个位数，两两比较足够。
         # 2a. 归一串相同 → 同一特质的措辞差异（只差标点或「的」）：保留信息量最大的一条，
         #     也就是原文最长者（长度相同取先到的），位置取该组里最早的。
+        #     非推断优先：同归于一条时，inferred=False 的表述不会被 inferred=True 顶掉。
         groups: list[dict] = []
         by_form: dict[str, dict] = {}
-        for pos, text, form in entries:
+        for pos, text, form, inferred in entries:
             group = by_form.get(form)
             if group is None:
-                group = {"form": form, "pos": pos, "text": text}
+                group = {
+                    "form": form,
+                    "pos": pos,
+                    "text": text,
+                    "inferred": inferred,
+                }
                 by_form[form] = group
                 groups.append(group)
                 continue
-            # 择优键不数「、」：连接符本身不是信息，含它的原文反而会与渲染
-            # 结果的分隔符混淆（渲染时就是用「、」连接各条）。键里带上原文本身，
-            # 保证长度打平时结果也与输入顺序无关。
-            if _preferred_text(group["text"], text) == text:
+            if group["inferred"] and not inferred:
+                group["text"] = text
+                group["inferred"] = False
+            elif group["inferred"] == inferred and _preferred_text(group["text"], text) == text:
+                # 择优键不数「、」：连接符本身不是信息，含它的原文反而会与渲染
+                # 结果的分隔符混淆（渲染时就是用「、」连接各条）。键里带上原文本身，
+                # 保证长度打平时结果也与输入顺序无关。
                 group["text"] = text
             group["pos"] = min(group["pos"], pos)
 
         # 2b. 归一串是另一条的**真子串**才折叠；否定上下文与纯 ASCII 形式不折（见
         #     _folded_contains）。三条以上互相嵌套时只有最长者存活。
+        #     推断项不得吞掉直接证据（issue #221）：若包含者 inferred=True 而被包含者
+        #     inferred=False，保留两条。
         forms = [group["form"] for group in groups]
         survivors = [
             i
             for i, form in enumerate(forms)
-            if not any(j != i and _folded_contains(forms[j], form) for j in range(len(forms)))
+            if not any(
+                j != i
+                and _folded_contains(forms[j], form)
+                and not (groups[j]["inferred"] and not groups[i]["inferred"])
+                for j in range(len(forms))
+            )
         ]
 
         # 2c. 位置继承：每条被吸收项只归属**最短的**包含它的存活项（同长取更早的），
@@ -501,7 +574,45 @@ def render_profile(facts: list[dict], *, kind: str = "character") -> dict[str, s
         survivors.sort(key=lambda i: (sort_pos[i], i))
 
         limit = FACT_FIELD_LIMITS.get(field, MAX_FACTS_PER_FIELD)
-        items = [groups[i]["text"] for i in survivors[:limit]]
+        # issue #221：personality 与经 merge_profile_facts 走同一口径——非推断优先 +
+        # 纯中文近义去重 + MAX_INFERRED_PERSONALITY_FACTS 补位上限。
+        # 与 _merge_non_background_facts 的关键差异：这里**保留既有顺序**（不按长度重排），
+        # 全部为 inferred=False 时既有单测的输入顺序与去重语义原样不变。
+        if field == "personality":
+            kept_groups: list[dict] = []
+            for i in survivors:
+                group = groups[i]
+                duplicated = next(
+                    (
+                        existing_group
+                        for existing_group in kept_groups
+                        if _personality_near_synonym(group["form"], existing_group["form"])
+                    ),
+                    None,
+                )
+                if duplicated is None:
+                    kept_groups.append(group)
+                    continue
+                if duplicated["inferred"] and not group["inferred"]:
+                    duplicated["text"] = group["text"]
+                    duplicated["inferred"] = False
+                elif (
+                    duplicated["inferred"] == group["inferred"]
+                    and _preferred_text(duplicated["text"], group["text"]) == group["text"]
+                ):
+                    duplicated["text"] = group["text"]
+
+            direct = [group for group in kept_groups if not group["inferred"]]
+            inferred_groups = [group for group in kept_groups if group["inferred"]]
+            selected = direct[:limit]
+            remaining = limit - len(selected)
+            if remaining > 0:
+                selected = selected + inferred_groups[
+                    : min(MAX_INFERRED_PERSONALITY_FACTS, remaining)
+                ]
+            items = [group["text"] for group in selected]
+        else:
+            items = [groups[i]["text"] for i in survivors[:limit]]
         if items:
             rendered[field] = "、".join(items)
 
@@ -665,6 +776,149 @@ def _fact_chapter_sort_key(fact: dict, fallback_idx: int) -> tuple[int, int]:
     return (10**9, fallback_idx)
 
 
+def _chapter_or_inf(fact: dict) -> int:
+    """排序用的章号：合法正整数取自身，缺失/非法视作无穷大（排在最后）。"""
+    ch = fact.get("chapter_number")
+    if isinstance(ch, int) and not isinstance(ch, bool) and ch > 0:
+        return ch
+    return 10**9
+
+
+def _merge_non_background_facts(
+    items: list[tuple[bool, int, dict]], field: str, limit: int
+) -> list[dict]:
+    """``personality`` / ``appearance`` / ``preferences`` 的去重、排序与截断。
+
+    ``items`` 是 ``(is_existing, order_idx, fact)`` 三元组：``is_existing`` 标记
+    该条来自已有溯源（全量重算时会被重跑覆盖），``order_idx`` 是输入顺序。
+
+    处理分四步（issue #221）：
+
+    1. **精确 + 嵌套子串去重**（与 ``_merge_background_with_anchors`` 同构）：按
+       ``normalize_claim_form`` 归组，同组保留 ``inferred=False`` 与 ``_preferred_text``；
+       再折叠真子串，但推断项**不得**吞掉直接证据。
+    2. **性格近义去重**（仅 ``personality``）：按优先级扫描，命中纯中文二元组
+       Jaccard 阈值的后到项丢弃。
+    3. **证据优先 + 具体度排序截断**：直接证据先占配额，排序键为
+       ``(-有效长度, 已有优先, 章号, 原序)``——全量重算时新抽的短抽象词挤不掉
+       原有具体事实；``personality`` 仅当直接证据未满配额时才用推断项补位，
+       且最多 ``MAX_INFERRED_PERSONALITY_FACTS`` 条。
+    4. **输出排序**：``(是否推断, 章号, 原序)``，直接证据在前、时间线清晰、
+       多次重算结果一致。
+    """
+    if not items:
+        return []
+
+    # 1a. 归组
+    groups: list[dict] = []
+    by_form: dict[str, dict] = {}
+    for is_existing, order_idx, fact in items:
+        claim = str(fact.get("claim") or "").strip().rstrip(_TRAILING_PUNCT).strip()
+        form = normalize_claim_form(claim)
+        if not form:
+            continue
+        inferred = fact.get("inferred") is True
+        group = by_form.get(form)
+        if group is None:
+            group = {
+                "form": form,
+                "order_idx": order_idx,
+                "is_existing": is_existing,
+                "inferred": inferred,
+                "fact": dict(fact),
+                "text": claim,
+            }
+            by_form[form] = group
+            groups.append(group)
+            continue
+
+        group["is_existing"] = group["is_existing"] or is_existing
+        group["order_idx"] = min(group["order_idx"], order_idx)
+        if group["inferred"] and not inferred:
+            # 非推断优先：直接证据的表述覆盖推断表述
+            group["fact"] = dict(fact)
+            group["text"] = claim
+            group["inferred"] = False
+        elif group["inferred"] == inferred:
+            if _preferred_text(group["text"], claim) == claim:
+                group["fact"] = dict(fact)
+                group["text"] = claim
+        # 推断项不得把已有章号洗成缺失：保留已确立的合法章号
+        if _chapter_or_inf(group["fact"]) == 10**9 and _chapter_or_inf(fact) < 10**9:
+            group["fact"]["chapter_number"] = fact.get("chapter_number")
+
+    # 1b. 嵌套子串折叠；推断项不得吞掉直接证据
+    forms = [group["form"] for group in groups]
+    survivors = [
+        i
+        for i, form in enumerate(forms)
+        if not any(
+            j != i
+            and _folded_contains(forms[j], form)
+            and not (groups[j]["inferred"] and not groups[i]["inferred"])
+            for j in range(len(forms))
+        )
+    ]
+
+    # 2. 性格近义去重（仅 personality）
+    if field == "personality":
+        kept: list[int] = []
+        for i in sorted(
+            survivors,
+            key=lambda i: (
+                0 if not groups[i]["inferred"] else 1,
+                -len(forms[i]),
+                0 if groups[i]["is_existing"] else 1,
+                _chapter_or_inf(groups[i]["fact"]),
+                groups[i]["order_idx"],
+            ),
+        ):
+            if any(_personality_near_synonym(forms[i], forms[j]) for j in kept):
+                continue
+            kept.append(i)
+        survivors = kept
+
+    # 3. 直接证据优先 + 具体度排序截断
+    #    全量重算时 is_existing 标记的旧具体事实优先于同等长度的新事实，
+    #    避免重跑把原有丰富事实换成更短的抽象词。
+    def _select_key(i: int) -> tuple:
+        return (
+            -len(forms[i]),
+            0 if groups[i]["is_existing"] else 1,
+            _chapter_or_inf(groups[i]["fact"]),
+            groups[i]["order_idx"],
+        )
+
+    direct = sorted(
+        (i for i in survivors if not groups[i]["inferred"]), key=_select_key
+    )
+    inferred_items = sorted(
+        (i for i in survivors if groups[i]["inferred"]), key=_select_key
+    )
+
+    selected = direct[:limit]
+    if field == "personality" and len(selected) < limit:
+        quota = min(MAX_INFERRED_PERSONALITY_FACTS, limit - len(selected))
+        selected = selected + inferred_items[:quota]
+
+    # 4. 输出排序：直接事实在前、章号升序、原序兜底
+    selected.sort(
+        key=lambda i: (
+            0 if not groups[i]["inferred"] else 1,
+            _chapter_or_inf(groups[i]["fact"]),
+            groups[i]["order_idx"],
+        )
+    )
+
+    result: list[dict] = []
+    for i in selected:
+        fact = dict(groups[i]["fact"])
+        fact["claim"] = groups[i]["text"]
+        fact["inferred"] = groups[i]["inferred"]
+        result.append(fact)
+    return result
+
+
 def _merge_background_with_anchors(items: list[dict], limit: int) -> list[dict]:
     """background 首尾双锚合并：先做精确/嵌套去重，再锁前 3 条早期身世 + 后 5 条最新履历。"""
     if not items:
@@ -717,16 +971,24 @@ def _merge_background_with_anchors(items: list[dict], limit: int) -> list[dict]:
 def merge_profile_facts(existing: Any, new_facts: list[dict]) -> str | None:
     """把新事实并入已有溯源 JSON，返回新的 JSON 串（无事实时返回 None）。
 
-    合并规则：
-    - 按 ``(field, normalize(claim))`` 去重，新事实覆盖旧值；
+    合并规则（issue #221）：
+
+    - 按 ``(field, normalize_quote(claim))`` 去重；同 key 时保留最新 ``quote`` /
+      ``chapter_number``，但**不允许推断覆盖直接证据**：若已有条目
+      ``inferred=False`` 而新条目 ``inferred=True``，保持 ``inferred=False``。
     - 对 ``background``：同 key 覆盖时保留最早确立的 ``chapter_number``，先做嵌套去重，
       再采用「前 3 条早期身世锚定 + 后 5 条动态履历滚动」首尾双锚，按章号升序输出；
-    - 其余字段：保留**最近** ``FACT_FIELD_LIMITS[field]`` 条。
+    - ``personality`` / ``appearance`` / ``preferences``：走
+      ``_merge_non_background_facts``——已有具体事实优先于同等长度的新事实，
+      ``personality`` 的推断项最多补位 ``MAX_INFERRED_PERSONALITY_FACTS`` 条。
     """
     merged: dict[str, list[dict]] = {field: [] for field in FACT_FIELDS}
     seen: dict[str, dict[str, dict]] = {field: {} for field in FACT_FIELDS}
+    # 记录同 key 条目的来源与顺序，供 _merge_non_background_facts 判定「已有优先」
+    origin: dict[str, dict[str, tuple[bool, int]]] = {field: {} for field in FACT_FIELDS}
+    counters = {field: 0 for field in FACT_FIELDS}
 
-    def _add(items: Any) -> None:
+    def _add(items: Any, *, is_existing: bool) -> None:
         if not isinstance(items, list):
             return
         for fact in items:
@@ -748,26 +1010,83 @@ def merge_profile_facts(existing: Any, new_facts: list[dict]) -> str | None:
                     item_copy["chapter_number"] = min(old_ch, new_ch)
                 elif _is_positive_int(old_ch):
                     item_copy["chapter_number"] = old_ch
+            if prev is not None and prev.get("inferred") is False:
+                # 已有直接证据，新推断不得把它降级；background 同样适用（issue #221）
+                item_copy["inferred"] = False
             seen[field][key] = item_copy
+            prev_origin = origin[field].get(key)
+            if prev_origin is None:
+                origin[field][key] = (is_existing, counters[field])
+                counters[field] += 1
+            else:
+                # 同 key 再次出现：已有标记保持（任一侧为已有即视为已有事实）
+                origin[field][key] = (prev_origin[0] or is_existing, prev_origin[1])
 
     if isinstance(existing, str) and existing.strip():
         try:
-            _add(json.loads(existing))
+            _add(json.loads(existing), is_existing=True)
         except (ValueError, TypeError):
             # 溯源是附属信息，损坏时按"没有历史事实"处理，不影响本次写入
             pass
-    _add(new_facts)
+    _add(new_facts, is_existing=False)
 
     for field in FACT_FIELDS:
         limit = FACT_FIELD_LIMITS.get(field, MAX_FACTS_PER_FIELD)
-        values = list(seen[field].values())
+        values = list(seen[field].items())
         if field == "background":
-            merged[field] = _merge_background_with_anchors(values, limit)
+            ordered = _merge_background_with_anchors(
+                [fact for _key, fact in values], limit
+            )
+            merged[field] = ordered
         else:
-            # dict 保持插入顺序：旧事实在前，新事实在前者被覆盖时原位更新 → 取尾部 limit 条即"最近"
-            merged[field] = values[-limit:]
+            items = [
+                (origin[field][key][0], origin[field][key][1], fact)
+                for key, fact in values
+            ]
+            merged[field] = _merge_non_background_facts(items, field, limit)
 
     facts = [fact for field in FACT_FIELDS for fact in merged[field]]
     if not facts:
         return None
     return json.dumps(facts, ensure_ascii=False)
+
+
+def assess_field_diff_quality(
+    field: str,
+    old: str | None,
+    new: str | None,
+    facts: list[dict] | None = None,
+) -> list[str]:
+    """评估一次字段变更的降级风险（issue #221），返回预警码列表（无风险返回 ``[]``）。
+
+    只针对「有旧值」的变更评估；新增字段（旧值为空）不算降级：
+
+    - ``"length_drop"``：旧值 ``len(old.strip()) >= 24`` 且新值字数跌破旧值一半；
+    - ``"mostly_inferred"``：``field == "personality"`` 且该字段非空 ``facts`` 中
+      ``inferred is True`` 占比 > 0.5。
+
+    纯函数，无 IO；调用方（diff preview）决定是否把它挂到差异行上。
+    """
+    if not isinstance(old, str) or not isinstance(new, str):
+        return []
+    old_text = old.strip()
+    new_text = new.strip()
+    if not old_text or not new_text:
+        return []
+
+    warnings: list[str] = []
+    if len(old_text) >= 24 and len(new_text) < len(old_text) * 0.5:
+        warnings.append("length_drop")
+
+    if field == "personality" and isinstance(facts, list):
+        field_facts = [
+            fact
+            for fact in facts
+            if isinstance(fact, dict) and fact.get("field") == "personality"
+        ]
+        if field_facts:
+            inferred_count = sum(1 for fact in field_facts if fact.get("inferred") is True)
+            if inferred_count / len(field_facts) > 0.5:
+                warnings.append("mostly_inferred")
+
+    return warnings

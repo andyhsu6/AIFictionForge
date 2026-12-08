@@ -85,6 +85,19 @@ const selectablePlan = {
   ],
 };
 
+const qualityWarningPlan = {
+  ...selectablePlan,
+  summary: { ...selectablePlan.summary, add: 1, change: 2, entities: 1 },
+  entities: [{
+    ...selectablePlan.entities[0],
+    fields: [
+      { field: 'background', old: 'Old background', new: 'Short version', action: 'change' as const, quality_warnings: ['length_drop', 'mostly_inferred'] },
+      { field: 'personality', old: 'Old personality', new: 'New personality', action: 'change' as const },
+      { field: 'location', old: null, new: 'New location', action: 'add' as const },
+    ],
+  }],
+};
+
 beforeEach(async () => {
   vi.clearAllMocks();
   await i18n.changeLanguage('zh');
@@ -278,6 +291,88 @@ describe('profile refresh modals', () => {
 });
 
 describe('profile refresh field selection', () => {
+  it('warns and leaves degraded changes unchecked while applying sibling fields', () => {
+    const onApply = vi.fn();
+    render(
+      <AntdApp>
+        <RefreshDiffModal open plan={qualityWarningPlan} applying={false} result={null} onCancel={vi.fn()} onApply={onApply} />
+      </AntdApp>,
+    );
+
+    expect(screen.getByText('内容大幅缩短')).toBeTruthy();
+    expect(screen.getByText('多为行为推断')).toBeTruthy();
+    expect(screen.getByText('带降级提示的变更已默认取消勾选，请核对旧/新内容后按需手动勾选。')).toBeTruthy();
+    expect((screen.getByLabelText('选择 背景') as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText('选择 性格') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText('选择 所在地') as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByLabelText('选择 Entity One 的全部字段').closest('.ant-checkbox')?.className).toContain('ant-checkbox-indeterminate');
+
+    fireEvent.click(screen.getByRole('button', { name: '应用选中的 2 项' }));
+    expect(onApply).toHaveBeenCalledWith([{ entity_id: 'e1', fields: ['personality', 'location'] }]);
+  });
+
+  it('includes a warned change only after manually checking it', () => {
+    const onApply = vi.fn();
+    render(
+      <AntdApp>
+        <RefreshDiffModal open plan={qualityWarningPlan} applying={false} result={null} onCancel={vi.fn()} onApply={onApply} />
+      </AntdApp>,
+    );
+
+    fireEvent.click(screen.getByLabelText('选择 背景'));
+    fireEvent.click(screen.getByRole('button', { name: '应用选中的 3 项' }));
+    expect(onApply).toHaveBeenCalledWith([{ entity_id: 'e1', fields: ['background', 'personality', 'location'] }]);
+  });
+
+  it('shows unknown warning codes verbatim and disables apply when all selectable fields are warned', () => {
+    const onApply = vi.fn();
+    const allWarnedPlan = {
+      ...qualityWarningPlan,
+      summary: { ...qualityWarningPlan.summary, add: 0, change: 2 },
+      entities: [{
+        ...qualityWarningPlan.entities[0],
+        fields: qualityWarningPlan.entities[0].fields.slice(0, 2).map(field => ({
+          ...field,
+          action: 'change' as const,
+          quality_warnings: ['unknown_warning'],
+        })),
+      }],
+    };
+    render(
+      <AntdApp>
+        <RefreshDiffModal open plan={allWarnedPlan} applying={false} result={null} onCancel={vi.fn()} onApply={onApply} />
+      </AntdApp>,
+    );
+
+    expect(screen.getAllByText('unknown_warning')).toHaveLength(2);
+    const applyButton = screen.getByRole('button', { name: '应用选中的 0 项' }) as HTMLButtonElement;
+    expect(applyButton.disabled).toBe(true);
+    fireEvent.click(applyButton);
+    expect(onApply).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('选择 背景'));
+    expect((screen.getByRole('button', { name: '应用选中的 1 项' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('ignores quality warnings on non-change fields', () => {
+    const addWarningPlan = {
+      ...qualityWarningPlan,
+      entities: [{
+        ...qualityWarningPlan.entities[0],
+        fields: [{ ...qualityWarningPlan.entities[0].fields[2], quality_warnings: ['length_drop'] }],
+      }],
+    };
+    render(
+      <AntdApp>
+        <RefreshDiffModal open plan={addWarningPlan} applying={false} result={null} onCancel={vi.fn()} onApply={vi.fn()} />
+      </AntdApp>,
+    );
+
+    expect(screen.queryByText('内容大幅缩短')).toBeNull();
+    expect(screen.queryByText('带降级提示的变更已默认取消勾选，请核对旧/新内容后按需手动勾选。')).toBeNull();
+    expect((screen.getByLabelText('选择 所在地') as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole('button', { name: '应用选中的 1 项' })).toBeTruthy();
+  });
+
   it('defaults to every add/change field and only offers checkboxes for those rows', () => {
     const onApply = vi.fn();
     render(
