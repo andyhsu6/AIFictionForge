@@ -146,6 +146,8 @@ ANALYSIS_TASK_STALE_SECONDS = 720
 BATCH_STALE_MINUTES = 10
 # 心跳 ticker 间隔（秒）。单章可能包含 600s 同步分析 + 生成 + 退避，必须远小于阈值。
 BATCH_HEARTBEAT_INTERVAL_SECONDS = 60
+# 流式生成门禁/L2 等待期间 SSE 心跳保活间隔（秒），避免代理或前端误判假死/断流。
+GATE_SSE_HEARTBEAT_INTERVAL_SECONDS = 15.0
 # 心跳 ticker 连续失败上限：瞬时 DB 抖动（database is locked）不应让 ticker 永久退出，
 # 连续失败达到该次数才放弃（放弃后由陈旧回收兜底）。
 BATCH_HEARTBEAT_MAX_FAILURES = 3
@@ -3048,24 +3050,44 @@ async def generate_chapter_content_stream(
                     db_session, project, full_content
                 )
 
-                # 确定性门禁（只读、非阻塞）：推送 gate_result SSE 事件，不修改流式正文
-                gate_report = await _run_verify_gate_safely(
-                    db_session,
-                    user_id=current_user_id,
-                    project=project,
-                    chapter=current_chapter,
-                    content=full_content,
-                    style_content=style_content,
-                    ai_service=user_ai_service,
-                    enable_contract_l2=enable_contract_l2,
-                    chapter_outline=getattr(chapter_context, "chapter_outline", None) or "",
-                    world_hard_limits=extract_world_hard_limits(getattr(project, "world_rules", None)),
-                    characters_info=getattr(chapter_context, "chapter_characters", None) or "",
-                    previous_ending=getattr(chapter_context, "continuation_point", None) or "",
-                    content_language=generation_language or "zh",
-                    model=custom_model,
-                    log_prefix="流式生成 - ",
+                # 确定性门禁（只读、非阻塞）：推送 gate_result SSE 事件，不修改流式正文；
+                # 开启 L2 时推送明确阶段文案，并在等待期间定期发 SSE 心跳防止 96% 假死/断流。
+                if enable_contract_l2:
+                    yield await tracker.saving("正在进行 L2 剧情契约核对...", 0.9)
+                gate_task = asyncio.create_task(
+                    _run_verify_gate_safely(
+                        db_session,
+                        user_id=current_user_id,
+                        project=project,
+                        chapter=current_chapter,
+                        content=full_content,
+                        style_content=style_content,
+                        ai_service=user_ai_service,
+                        enable_contract_l2=enable_contract_l2,
+                        chapter_outline=getattr(chapter_context, "chapter_outline", None) or "",
+                        world_hard_limits=extract_world_hard_limits(getattr(project, "world_rules", None)),
+                        characters_info=getattr(chapter_context, "chapter_characters", None) or "",
+                        previous_ending=getattr(chapter_context, "continuation_point", None) or "",
+                        content_language=generation_language or "zh",
+                        model=custom_model,
+                        log_prefix="流式生成 - ",
+                    )
                 )
+                try:
+                    while True:
+                        done, _ = await asyncio.wait(
+                            {gate_task},
+                            timeout=GATE_SSE_HEARTBEAT_INTERVAL_SECONDS,
+                        )
+                        if done:
+                            gate_report = gate_task.result()
+                            break
+                        yield await tracker.heartbeat()
+                finally:
+                    if not gate_task.done():
+                        gate_task.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await gate_task
                 
                 # === 完成阶段 ===
                 yield await tracker.complete("创作完成！", code="progress.done")

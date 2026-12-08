@@ -296,6 +296,77 @@ async def test_run_contract_check_l2_thinking_vs_normal_model_budget() -> None:
     assert ai_normal.calls[0]["max_tokens"] == 512
 
 
+class _FakeStreamAIService:
+    """模拟支持 generate_text_stream 的 AI 服务（用于验证流式 + reasoning_effort + 超时）。"""
+
+    def __init__(
+        self,
+        *,
+        chunks: Optional[list[str]] = None,
+        delay_seconds: float = 0.0,
+        default_model: str = "deepseek/deepseek-v4.1-flash",
+        base_url: str = "https://api.example.com/v1",
+    ) -> None:
+        self._chunks = chunks if chunks is not None else ['{"issues": []}']
+        self._delay_seconds = delay_seconds
+        self.default_model = default_model
+        self.base_url = base_url
+        self.stream_calls: list[dict[str, Any]] = []
+        self.generate_text_called = False
+
+    async def generate_text(self, **kwargs: Any) -> Any:
+        self.generate_text_called = True
+        raise AssertionError("支持流式时不应回退到非流式 generate_text")
+
+    async def generate_text_stream(self, **kwargs: Any):
+        import asyncio
+
+        self.stream_calls.append(kwargs)
+        if self._delay_seconds > 0:
+            await asyncio.sleep(self._delay_seconds)
+        for chunk in self._chunks:
+            yield chunk
+
+
+@pytest.mark.anyio
+async def test_run_contract_check_l2_streams_with_low_reasoning_effort_and_json_format() -> None:
+    stream_ai = _FakeStreamAIService(
+        chunks=[
+            '{"issues": [{"paragraph_index": 0, "severity": "high", ',
+            '"reason": "时间线倒流", "fix_hint": "改为承接上章结尾"}]}',
+        ]
+    )
+    results = await run_contract_check_l2(
+        ai_service=stream_ai,
+        content="第一段占位正文。",
+        chapter_outline="本章大纲占位。",
+    )
+    assert stream_ai.generate_text_called is False
+    assert len(stream_ai.stream_calls) == 1
+    call = stream_ai.stream_calls[0]
+    assert call["auto_mcp"] is False
+    assert call["reasoning_effort"] == "low"
+    assert call["response_format"] == {"type": "json_object"}
+    assert len(results) == 1
+    assert results[0]["reason"] == "时间线倒流"
+
+
+@pytest.mark.anyio
+async def test_run_contract_check_l2_timeout_degrades_safely(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    slow_ai = _FakeStreamAIService(delay_seconds=0.5)
+    with caplog.at_level(logging.WARNING):
+        results = await run_contract_check_l2(
+            ai_service=slow_ai,
+            content="敏感占位正文绝不泄露。",
+            timeout_seconds=0.05,
+        )
+    assert results == []
+    assert any("超时" in r.getMessage() for r in caplog.records)
+    assert all("敏感占位正文" not in r.getMessage() for r in caplog.records)
+
+
 def test_merge_l2_targets_into_gate_report_sorting_and_immutability() -> None:
     original_report = {
         "available": True,

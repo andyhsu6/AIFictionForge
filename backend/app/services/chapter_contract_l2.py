@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from typing import Any, Optional, Sequence
@@ -28,6 +29,9 @@ __all__ = [
 ]
 
 logger = get_logger(__name__)
+
+CONTRACT_L2_DEFAULT_TIMEOUT_SECONDS: float = 45.0
+CONTRACT_L2_REASONING_EFFORT: str = "low"
 
 _DEFAULT_FIX_HINT = (
     "按本章大纲契约与角色/世界设定局部改写该段落，保持前后剧情自然衔接"
@@ -299,8 +303,10 @@ async def run_contract_check_l2(
     language: str = "zh",
     model: Optional[str] = None,
     max_tokens: int = 512,
+    reasoning_effort: Optional[str] = CONTRACT_L2_REASONING_EFFORT,
+    timeout_seconds: Optional[float] = CONTRACT_L2_DEFAULT_TIMEOUT_SECONDS,
 ) -> list[dict[str, Any]]:
-    """执行可选 L2 轻量剧情契约核对，异常安全降级为空列表。"""
+    """执行可选 L2 轻量剧情契约核对，异常或超时安全降级为空列表。"""
     if ai_service is None or not isinstance(content, str) or not content.strip():
         return []
 
@@ -328,18 +334,41 @@ async def run_contract_check_l2(
             None if is_thinking_model(effective_model, base_url) else max_tokens
         )
 
-        response = await ai_service.generate_text(
-            prompt=prompt,
-            model=model,
-            max_tokens=effective_max_tokens,
-            auto_mcp=False,
-        )
-        raw = response.get("content", "") if isinstance(response, dict) else ""
+        async def _invoke_l2() -> str:
+            if callable(getattr(ai_service, "generate_text_stream", None)):
+                chunks: list[str] = []
+                async for chunk in ai_service.generate_text_stream(
+                    prompt=prompt,
+                    model=model,
+                    max_tokens=effective_max_tokens,
+                    auto_mcp=False,
+                    reasoning_effort=reasoning_effort,
+                    response_format={"type": "json_object"},
+                ):
+                    if isinstance(chunk, str):
+                        chunks.append(chunk)
+                return "".join(chunks)
+            response = await ai_service.generate_text(
+                prompt=prompt,
+                model=model,
+                max_tokens=effective_max_tokens,
+                auto_mcp=False,
+            )
+            return response.get("content", "") if isinstance(response, dict) else ""
+
+        if timeout_seconds is not None and timeout_seconds > 0:
+            raw = await asyncio.wait_for(_invoke_l2(), timeout=timeout_seconds)
+        else:
+            raw = await _invoke_l2()
+
         targets = parse_contract_l2_response(
             raw,
             max_paragraph_index=max_paragraph_index,
         )
         return [target.to_dict() for target in targets]
+    except TimeoutError:
+        logger.warning("章节契约核对 L2 超时降级（%.1fs）", float(timeout_seconds or 0.0))
+        return []
     except Exception as exc:
         logger.warning("章节契约核对 L2 降级：%s", type(exc).__name__)
         return []

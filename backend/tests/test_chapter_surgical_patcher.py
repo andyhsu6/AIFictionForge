@@ -645,3 +645,121 @@ async def test_run_surgical_self_heal_preserves_l1_l2_level_and_unpatched_l2_tar
     assert updated_covered["contract_l2_hit_count"] == 0
     assert updated_covered["self_heal"]["l2_reverified"] is False
     assert updated_covered["self_heal"]["after_high_hits"] == 0
+
+
+class _FakeStreamHealAI:
+    """模拟支持 generate_text_stream 的 AI 服务，验证局部自愈流式与超时回退。"""
+
+    def __init__(
+        self,
+        *,
+        chunks: list[str] | None = None,
+        delay_seconds: float = 0.0,
+        default_model: str = "deepseek/deepseek-v4.1-flash",
+        base_url: str = "https://api.example.com/v1",
+    ) -> None:
+        self._chunks = chunks or ["改写后的段落正文甲乙丙丁戊己庚辛壬癸子丑。"]
+        self._delay_seconds = delay_seconds
+        self.default_model = default_model
+        self.base_url = base_url
+        self.stream_calls: list[dict] = []
+
+    async def generate_text_stream(self, **kwargs):
+        import asyncio
+
+        self.stream_calls.append(kwargs)
+        if self._delay_seconds > 0:
+            await asyncio.sleep(self._delay_seconds)
+        for chunk in self._chunks:
+            yield chunk
+
+
+@pytest.mark.anyio
+async def test_run_surgical_self_heal_streams_with_low_reasoning_effort():
+    content = _make_numbered_paragraphs(4)
+    project = _make_project()
+    chapter = _make_chapter()
+    initial_report = {
+        "available": True,
+        "passed": False,
+        "hard_hit_count": 1,
+        "script_hit_count": 0,
+        "repetition_hit_count": 0,
+        "patch_targets": [
+            {
+                "paragraph_index": 1,
+                "source": "lexicon",
+                "severity": "high",
+                "reason": "命中禁忌词",
+                "fix_hint": "换用中性表述",
+            }
+        ],
+    }
+    clean_recheck = {
+        "available": True,
+        "passed": True,
+        "hard_hit_count": 0,
+        "script_hit_count": 0,
+        "repetition_hit_count": 0,
+        "patch_targets": [],
+    }
+    stream_ai = _FakeStreamHealAI()
+    with patch(
+        "app.services.chapter_surgical_patcher.run_chapter_verify_gate_l1",
+        new=AsyncMock(return_value=clean_recheck),
+    ):
+        patched, updated = await run_surgical_self_heal(
+            MagicMock(),
+            ai_service=stream_ai,
+            user_id="u1",
+            project=project,
+            chapter=chapter,
+            content=content,
+            gate_report=initial_report,
+        )
+
+    assert len(stream_ai.stream_calls) == 1
+    call = stream_ai.stream_calls[0]
+    assert call["auto_mcp"] is False
+    assert call["reasoning_effort"] == "low"
+    assert patched != content
+    assert updated["self_heal"]["rolled_back"] is False
+
+
+@pytest.mark.anyio
+async def test_run_surgical_self_heal_timeout_rolls_back_cleanly():
+    content = _make_numbered_paragraphs(4)
+    project = _make_project()
+    chapter = _make_chapter()
+    initial_report = {
+        "available": True,
+        "passed": False,
+        "hard_hit_count": 1,
+        "script_hit_count": 0,
+        "repetition_hit_count": 0,
+        "patch_targets": [
+            {
+                "paragraph_index": 1,
+                "source": "lexicon",
+                "severity": "high",
+                "reason": "命中禁忌词",
+                "fix_hint": "换用中性表述",
+            }
+        ],
+    }
+    slow_ai = _FakeStreamHealAI(delay_seconds=0.5)
+    final_content, final_report = await run_surgical_self_heal(
+        MagicMock(),
+        ai_service=slow_ai,
+        user_id="u1",
+        project=project,
+        chapter=chapter,
+        content=content,
+        gate_report=initial_report,
+        block_timeout_seconds=0.05,
+    )
+
+    assert final_content == content
+    assert final_report["self_heal"]["attempted"] is True
+    assert final_report["self_heal"]["rolled_back"] is True
+    assert final_report["self_heal"]["rollback_reason"] == "llm_timeout"

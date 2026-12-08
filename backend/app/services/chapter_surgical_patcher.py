@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import copy
 from collections import defaultdict
 from dataclasses import dataclass
@@ -32,6 +33,9 @@ __all__ = [
 ]
 
 logger = get_logger(__name__)
+
+SELF_HEAL_BLOCK_TIMEOUT_SECONDS: float = 45.0
+SELF_HEAL_REASONING_EFFORT: str = "low"
 
 _SEVERITY_RANK: dict[str, int] = {
     "high": 3,
@@ -249,6 +253,8 @@ async def run_surgical_self_heal(
     content_language: str = "zh",
     model: Optional[str] = None,
     max_blocks: int = 3,
+    reasoning_effort: Optional[str] = SELF_HEAL_REASONING_EFFORT,
+    block_timeout_seconds: Optional[float] = SELF_HEAL_BLOCK_TIMEOUT_SECONDS,
 ) -> tuple[str, dict[str, Any]]:
     """对门禁命中的高危段落执行至多一轮外科手术式局部自愈。"""
     initial_copy = copy.deepcopy(gate_report) if isinstance(gate_report, dict) else {}
@@ -340,18 +346,43 @@ async def run_surgical_self_heal(
         )
         max_tokens = None if thinking else max(512, orig_len * 3)
 
-        try:
+        async def _invoke_block() -> str:
+            if callable(getattr(ai_service, "generate_text_stream", None)):
+                chunks: list[str] = []
+                async for chunk in ai_service.generate_text_stream(
+                    prompt=prompt,
+                    model=model,
+                    max_tokens=max_tokens,
+                    auto_mcp=False,
+                    reasoning_effort=reasoning_effort,
+                ):
+                    if isinstance(chunk, str):
+                        chunks.append(chunk)
+                return "".join(chunks)
             response = await ai_service.generate_text(
                 prompt=prompt,
                 model=model,
                 max_tokens=max_tokens,
                 auto_mcp=False,
             )
+            return response.get("content", "") if isinstance(response, dict) else ""
+
+        try:
+            if block_timeout_seconds is not None and block_timeout_seconds > 0:
+                raw_text = await asyncio.wait_for(
+                    _invoke_block(), timeout=block_timeout_seconds
+                )
+            else:
+                raw_text = await _invoke_block()
+        except TimeoutError:
+            logger.warning(
+                "局部自愈单块超时（%.1fs，整轮回退初稿）",
+                float(block_timeout_seconds or 0.0),
+            )
+            return _rollback("llm_timeout")
         except Exception as exc:
             logger.warning("局部自愈调用模型异常（整轮回退初稿）：%s", type(exc).__name__)
             return _rollback(f"llm_error:{type(exc).__name__}")
-
-        raw_text = response.get("content", "") if isinstance(response, dict) else ""
         cleaned = _clean_partial_generated_text(raw_text) if isinstance(raw_text, str) else ""
         if not cleaned:
             logger.warning("局部自愈输出为空（整轮回退初稿）")
