@@ -65,6 +65,54 @@ def _mentions_reasoning_effort(error_text: str) -> bool:
     return "reasoning_effort" in text or "reasoning effort" in text
 
 
+# 已知不接受 `tool_choice="required"` 的 (网关, 模型) 组合（按归一化键缓存）。
+# 思考型网关（如 DeepSeek / Command Code）会以 HTTP 400 拒收强制 tool_choice：
+# "Thinking mode does not support this tool_choice"。按实测 400 记忆并原地降级
+# 为 "auto"，取代按模型名/域名猜测的 is_thinking_model_active（issue #278）。
+_REQUIRED_TOOL_CHOICE_UNSUPPORTED: set = set()
+
+
+def _required_tool_choice_key(base_url: Optional[str], model: Optional[str]) -> tuple:
+    return (_stream_usage_cache_key(base_url), (model or "").strip())
+
+
+def required_tool_choice_supported(base_url: Optional[str], model: Optional[str]) -> bool:
+    """该 (网关, 模型) 是否尚未被证明「不接受 tool_choice=required」。"""
+    return _required_tool_choice_key(base_url, model) not in _REQUIRED_TOOL_CHOICE_UNSUPPORTED
+
+
+def mark_required_tool_choice_unsupported(base_url: Optional[str], model: Optional[str]) -> None:
+    _REQUIRED_TOOL_CHOICE_UNSUPPORTED.add(_required_tool_choice_key(base_url, model))
+
+
+def clear_required_tool_choice_memo() -> None:
+    """测试隔离用：清空已学到的 tool_choice=required 不支持记忆。"""
+    _REQUIRED_TOOL_CHOICE_UNSUPPORTED.clear()
+
+
+def mentions_unsupported_tool_choice(error_text: str) -> bool:
+    """400 的 body 是否在抱怨 tool_choice=required/any 不受支持或与思考模式冲突。"""
+    text = (error_text or "").lower()
+    if "tool_choice" not in text and "tool choice" not in text:
+        return False
+    return any(
+        hint in text
+        for hint in (
+            "not support",
+            "unsupported",
+            "does not",
+            "not allow",
+            "cannot",
+            "can't",
+            "thinking",
+            "invalid",
+            "required",
+            "force",
+            "any",
+        )
+    )
+
+
 # 网关拒绝 max_tokens 但不报具体上限时（实测 gpt-6-luna：
 # "The value of 'max_tokens' is above this model's limit. Lower it and retry."），
 # 没有数字可学，只能退到一个保守预算再试一次，否则整章生成直接失败。
@@ -196,8 +244,34 @@ class OpenAIClient(BaseAIClient):
                 cleaned.append(tc)
             payload["tools"] = cleaned
             if tool_choice:
-                payload["tool_choice"] = tool_choice
+                effective_tool_choice = (
+                    "auto"
+                    if tool_choice == "required"
+                    and not required_tool_choice_supported(self.base_url, model)
+                    else tool_choice
+                )
+                payload["tool_choice"] = effective_tool_choice
         return payload
+
+    def _adapt_payload_on_400(
+        self, payload: Dict[str, Any], error_text: str
+    ) -> Optional[Dict[str, Any]]:
+        if (
+            payload.get("tool_choice") == "required"
+            and mentions_unsupported_tool_choice(error_text)
+        ):
+            model = payload.get("model")
+            mark_required_tool_choice_unsupported(self.base_url, model)
+            logger.warning(
+                "网关/模型不接受 tool_choice=required，降级为 auto 重试一次: "
+                "model=%s, status=400, body=%s",
+                model,
+                (error_text or "")[:200],
+            )
+            retry_payload = {**payload, "tool_choice": "auto"}
+            _log_request_summary(retry_payload)
+            return retry_payload
+        return None
 
     async def chat_completion(
         self,
@@ -212,7 +286,29 @@ class OpenAIClient(BaseAIClient):
         
         _log_request_summary(payload)
         
-        data = await self._request_with_retry("POST", "/chat/completions", payload)
+        try:
+            data = await self._request_with_retry("POST", "/chat/completions", payload)
+        except httpx.HTTPStatusError as e:
+            status_code = getattr(e.response, "status_code", None)
+            if (
+                payload.get("tool_choice") == "required"
+                and required_tool_choice_supported(self.base_url, model)
+                and status_code == 400
+                and mentions_unsupported_tool_choice(str(e))
+            ):
+                mark_required_tool_choice_unsupported(self.base_url, model)
+                logger.warning(
+                    "网关/模型不接受 tool_choice=required，降级为 auto 重试一次: "
+                    "model=%s, status=%s, body=%s",
+                    model,
+                    status_code,
+                    str(e)[:200],
+                )
+                retry_payload = {**payload, "tool_choice": "auto"}
+                _log_request_summary(retry_payload)
+                data = await self._request_with_retry("POST", "/chat/completions", retry_payload)
+            else:
+                raise
         
         _log_response_summary(data)
 
@@ -344,6 +440,31 @@ class OpenAIClient(BaseAIClient):
                             "tool_choice": tool_choice,
                             "response_format": response_format,
                             "reasoning_effort": None,
+                        }
+                    elif (
+                        payload.get("tool_choice") == "required"
+                        and status_code == 400
+                        and mentions_unsupported_tool_choice(str(enriched))
+                    ):
+                        # 网关/模型不接受 tool_choice=required：记忆到 (base_url, model)
+                        # 并降级为 auto 原地重试一次（递归有界：重试时 tool_choice="auto"）。
+                        mark_required_tool_choice_unsupported(self.base_url, model)
+                        logger.warning(
+                            "网关/模型不接受 tool_choice=required，降级为 auto 重试一次: "
+                            "model=%s, status=%s, body=%s",
+                            model,
+                            status_code,
+                            str(enriched)[:200],
+                        )
+                        retry_kwargs = {
+                            "messages": messages,
+                            "model": model,
+                            "temperature": temperature,
+                            "max_tokens": max_tokens,
+                            "tools": tools,
+                            "tool_choice": "auto",
+                            "response_format": response_format,
+                            "reasoning_effort": reasoning_effort,
                         }
                     elif (
                         response_format

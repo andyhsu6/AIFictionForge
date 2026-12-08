@@ -71,9 +71,6 @@ class RoundScriptedAIService(AgentAIServiceStub):
     def resolve_dispatch_provider(self, provider=None) -> str:
         return "openai"
 
-    def is_thinking_model_active(self) -> bool:
-        return False
-
     async def generate_text(self, **kwargs):
         self.tool_round_calls.append(kwargs)
         index = len(self.tool_round_calls) - 1

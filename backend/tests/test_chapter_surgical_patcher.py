@@ -441,8 +441,7 @@ async def test_run_surgical_self_heal_normal_repair_strips_anchors_injects_hard_
         )
 
     assert len(non_thinking_calls) == 1
-    assert non_thinking_calls[0]["max_tokens"] >= 512
-    assert non_thinking_calls[0]["max_tokens"] is not None
+    assert non_thinking_calls[0]["max_tokens"] is None  # issue #278：不再按模型名或字数硬算 max_tokens
     assert updated_l1["self_heal"]["l2_reverified"] is None
 
 

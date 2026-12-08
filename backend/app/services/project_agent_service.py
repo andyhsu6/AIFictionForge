@@ -906,18 +906,11 @@ class ProjectAgentService:
                 # default_ai_provider，且被每用户设置覆盖），拿它会判错。走这层公开出口
                 # 而非在服务层读实例字段，与 PR-0c 的 D2 结构守卫同向。
                 # 短路求值 ⇒ 非规划回合完全不调用它，PR-1 的假 AI 夹具照旧可用。
+                # 思考型网关拒收 required 时由 OpenAIClient 在 400 路径按 (base_url, model)
+                # 实测记忆并原地降级为 auto（issue #278），服务层不再按模型名预判。
                 if closing and provider_supports_required_tool_choice(
                     self.ai_service.resolve_dispatch_provider()
                 )
-                # 思考型模型（deepseek-* / commandcode 等网关）以 HTTP 400
-                # ("Thinking mode does not support this tool_choice") 拒收强制
-                # tool_choice；收口轮工具集只剩 propose_plan，降级 auto 不会失去
-                # 产出计划的能力，只解除网关侧硬拒绝。判断经 AIService 公开出口，
-                # 服务层不读 default_model / base_url 实例字段（两道结构守卫同向）。
-                # issue #96：对在网模型实测 {"type":"function","function":{"name":
-                # "propose_plan"}} 同样被 400 拒绝（同一句错误），故思考型模型继续用
-                # auto；强制产出改由收口轮的派发约束（closing 分支）兜住。
-                and not self.ai_service.is_thinking_model_active()
                 else "auto"
             )
             # SQLite 单写者：本轮的 thought / 预算留痕 step 由 _create_step/_update_step

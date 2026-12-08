@@ -66,54 +66,105 @@ def normalize_provider(provider: Optional[str]) -> Optional[str]:
     return normalized
 
 
-# 思考型模型默认 token 预算（修复 #13：deepseek 等模型长 JSON 输出时
-# 推理过程会耗尽默认 32000 预算导致正文为空 / 网关 524）
+# 无实测上下文窗口时的保守回退预算上限（用于 plan_output_budget 降级与通用路径未绑定实例回退）。
 THINKING_MODEL_DEFAULT_MAX_TOKENS = 64000
 
+# 通用路径按调用类型分档的窗口派生预算（issue #278）：
+# 取代按模型名/网关域名启发式判断的 resolve_effective_max_tokens + is_thinking_model。
+# 所有模型使用同一套实测窗口 + 网关实测上限规则，绝不按模型名分支。
+GENERIC_OUTPUT_BUDGET_TIERS: Dict[str, Dict[str, Any]] = {
+    # 工具决策轮 / MCP 工具跟进轮（非流式）：输出较短，但给推理留足空间，
+    # 同时避免非流式请求向网关声明近 1M max_tokens。
+    "tool_round": {
+        "ratio": 0.06,
+        "min_tokens": 16_384,
+        "max_tokens": 65_536,
+        "fallback_tokens": THINKING_MODEL_DEFAULT_MAX_TOKENS,
+    },
+    # 普通非流式文本生成（无工具）
+    "text_generation": {
+        "ratio": 0.08,
+        "min_tokens": 16_384,
+        "max_tokens": 65_536,
+        "fallback_tokens": THINKING_MODEL_DEFAULT_MAX_TOKENS,
+    },
+    # 流式文本 / JSON 重试 / L2 核对 / 局部自愈
+    "stream_generation": {
+        "ratio": 0.12,
+        "min_tokens": 32_768,
+        "max_tokens": 131_072,
+        "fallback_tokens": THINKING_MODEL_DEFAULT_MAX_TOKENS,
+    },
+    # 流式累积长回答（如创作助手最终回答）
+    "stream_full": {
+        "ratio": 0.12,
+        "min_tokens": 32_768,
+        "max_tokens": 131_072,
+        "fallback_tokens": THINKING_MODEL_DEFAULT_MAX_TOKENS,
+    },
+}
 
-def is_thinking_model(model: Optional[str], base_url: Optional[str] = None) -> bool:
-    """判断模型是否为思考型模型（推理与正文共享 max_tokens 预算）。
 
-    - 模型名含 deepseek / r1 / reasoning / think 视为思考型；
-    - 网关域名含 commandcode.ai 视为思考型（Command Code 通道）。
-
-    **本判定已不参与章节生成 / 章内续写 / 局部重写的预算判定**（issue #276）：
-    那三条路径改走实测能力（`AIService.resolve_output_budget` ⇒ 窗口剩余 + 网关报过的
-    输出上限），预算里不再有任何按模型名分支的逻辑。这里只剩**通用路径的默认值兜底**
-    （`resolve_effective_max_tokens`：调用方没显式传 max_tokens 时才抬同一模型的下限）。
-    别把新预算需求接回本函数 —— 名字猜出来的能力必然过期。
-    """
-    model_name = (model or "").lower()
-    url = (base_url or "").lower()
-    if any(k in model_name for k in ("deepseek", "r1", "reasoning", "think")):
-        return True
-    if "commandcode.ai" in url:
-        return True
-    return False
-
-
-def resolve_effective_max_tokens(
+def plan_generic_output_budget(
+    *,
+    call_type: str,
     requested: Optional[int],
     default: int,
     model: Optional[str],
     base_url: Optional[str] = None,
+    input_tokens: Optional[int] = None,
+    context_window: Optional[int] = None,
 ) -> int:
-    """解析实际使用的 max_tokens。
+    """按调用类型分档 + 实测窗口/网关上限规划通用路径的 max_tokens（issue #278）。
 
     规则：
-    - 调用方显式传入 requested → 原样使用（尊重用户/任务意图）；
-    - 未显式传入且模型为思考型、默认预算过低（< THINKING_MODEL_DEFAULT_MAX_TOKENS）
-      → 提升到 THINKING_MODEL_DEFAULT_MAX_TOKENS，避免推理耗尽预算；
-    - 其余情况原样使用 default（用户已配置高预算的不降级）。
+    1. 调用方显式传入 requested → 原样使用（尊重显式意图）；
+    2. 有实测窗口时按调用类型分档派生并严格遵守该档上限：
+       ``clamp(round(window * ratio), min_tokens, max_tokens)``；若用户显式配置的
+       ``default`` 更高，可抬高到 ``default``，但**绝不超过该档 ``max_tokens`` 上限**；
+    3. 无实测窗口（未绑定用户/会话的诊断或测试实例）时安全回退 ``default``；
+       仅当 ``default`` 无效或非正时退回该档 ``fallback_tokens``，绝不按模型名分支；
+    4. 窗口剩余空间在 ``context_window`` 有效（``> 0``）时始终计算为
+       ``context_window - max(0, input_tokens) - 2048``（``input_tokens`` 为
+       ``0`` 或 ``None`` 时按 ``0`` 计），使小窗口下不会返回超过窗口的 ``max_tokens``；
+    5. 最终受限于网关已报出的实测输出上限（``resolve_output_ceiling``）与上述窗口
+       剩余空间，且不低于 ``_OUTPUT_BUDGET_MIN_TOKENS``。
     """
     if requested is not None:
         return requested
-    if (
-        is_thinking_model(model, base_url)
-        and default < THINKING_MODEL_DEFAULT_MAX_TOKENS
-    ):
-        return THINKING_MODEL_DEFAULT_MAX_TOKENS
-    return default
+
+    tier = GENERIC_OUTPUT_BUDGET_TIERS.get(
+        call_type, GENERIC_OUTPUT_BUDGET_TIERS["text_generation"]
+    )
+    window = _coerce_int(context_window)
+    used = _coerce_int(input_tokens)
+    context_room: Optional[int] = None
+    if window is not None and window > 0:
+        used_tokens = max(0, used) if used is not None else 0
+        context_room = window - used_tokens - _OUTPUT_BUDGET_CONTEXT_MARGIN
+
+    default_int = _coerce_int(default)
+    if window is not None and window > 0:
+        derived = round(window * float(tier["ratio"]))
+        tier_ceiling = int(tier["max_tokens"])
+        tier_target = max(int(tier["min_tokens"]), min(tier_ceiling, derived))
+        desired = (
+            min(tier_ceiling, max(tier_target, default_int))
+            if (default_int and default_int > 0)
+            else tier_target
+        )
+    else:
+        # 未绑定用户/会话的诊断或测试实例（无实测窗口）安全回退 default_max_tokens；
+        # 仅在 default 无效/非正时退回档位 fallback_tokens，绝不按模型名分支。
+        desired = default_int if (default_int and default_int > 0) else int(tier["fallback_tokens"])
+
+    limits = [desired]
+    measured = resolve_output_ceiling(base_url, model)
+    if measured:
+        limits.append(measured)
+    if context_room is not None:
+        limits.append(context_room)
+    return max(_OUTPUT_BUDGET_MIN_TOKENS, min(limits))
 
 
 # 已知模型上下文窗口。**需求 #55 步骤 3 起降级为「提示」**：只用来决定探测
@@ -495,14 +546,55 @@ class AIService:
         """
         return self._dispatch_endpoint(provider)[0]
 
-    def is_thinking_model_active(self) -> bool:
-        """本次实发模型是否思考型（与 `resolve_effective_max_tokens` 同一实例口径）。
+    async def _resolve_generic_output_budget(
+        self,
+        *,
+        call_type: str,
+        requested: Optional[int],
+        model: str,
+        provider: Optional[str],
+        prompt: str,
+        system_prompt: Optional[str] = None,
+    ) -> int:
+        """通用调用路径的窗口派生输出预算（issue #278）。
 
-        规划收口轮用它决定是否放弃 `tool_choice="required"`：思考型网关以 HTTP 400
-        拒收强制 tool_choice。服务层不得读 `default_model` / `base_url` 实例字段
-        （PR-0c 评审 D2 守卫 + 默认模型读取点数守卫），取值留在本类内部。
+        调用方已先经 `_require_model(model, provider)` 完成门禁与补测，
+        这里按同一 `_dispatch_endpoint(provider)` 三元组从缓存读取实测窗口。
+        有实测窗口时严格遵守调用类型分档上限；未绑定用户/会话的诊断或测试实例
+        （``context_window=None``）安全回退 ``default_max_tokens``，仅当该值无效或非正时
+        退回档位 ``fallback_tokens``，绝不按模型名分支。
         """
-        return is_thinking_model(self.default_model, self.base_url)
+        if requested is not None:
+            return requested
+        gate_provider, gate_base_url, _ = self._dispatch_endpoint(provider)
+        window: Optional[int] = None
+        if self.user_id and self.db_session is not None:
+            try:
+                window = await get_effective_context_window(
+                    self.user_id,
+                    model,
+                    self.db_session,
+                    provider=gate_provider,
+                    base_url=gate_base_url,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "通用路径读取实测上下文窗口失败，回退档位默认预算: call_type=%s model=%s err=%s",
+                    call_type,
+                    model,
+                    type(exc).__name__,
+                )
+        input_chars = len(prompt or "") + len(system_prompt or "")
+        input_tokens = int(max(0, input_chars) / CHARS_PER_TOKEN) if input_chars > 0 else None
+        return plan_generic_output_budget(
+            call_type=call_type,
+            requested=None,
+            default=self.default_max_tokens,
+            model=model,
+            base_url=gate_base_url or self.base_url,
+            input_tokens=input_tokens,
+            context_window=window,
+        )
 
     @staticmethod
     def _resolve_model_or_raise(model: Optional[str], default_model: Optional[str]) -> str:
@@ -850,16 +942,23 @@ class AIService:
                 # provider 必须与上面 `_get_provider` 选槽位用的是同一个值，否则门禁
                 # certify 的是另一家网关（需求 #55 审核项）。
                 next_model = await self._require_model(kwargs.get("model"), next_provider)
+                next_system_prompt = kwargs.get("system_prompt") or self.default_system_prompt
+                next_tools = None if tool_choice == "none" else self._cached_tools
+                next_max_tokens = await self._resolve_generic_output_budget(
+                    call_type="tool_round" if next_tools else "text_generation",
+                    requested=kwargs.get("max_tokens"),
+                    model=next_model,
+                    provider=next_provider,
+                    prompt=prompt,
+                    system_prompt=next_system_prompt,
+                )
                 next_response = await prov.generate(
                     prompt=prompt,
                     model=next_model,
                     temperature=kwargs.get("temperature") or self.default_temperature,
-                    max_tokens=resolve_effective_max_tokens(
-                        kwargs.get("max_tokens"), self.default_max_tokens,
-                        next_model, self.base_url,
-                    ),
-                    system_prompt=kwargs.get("system_prompt") or self.default_system_prompt,
-                    tools=None if tool_choice == "none" else self._cached_tools,
+                    max_tokens=next_max_tokens,
+                    system_prompt=next_system_prompt,
+                    tools=next_tools,
                     tool_choice=tool_choice,
                 )
                 tool_metrics.usage.add(TokenUsage.from_response(next_response))
@@ -949,14 +1048,21 @@ class AIService:
         
         try:
             prov = self._get_provider(provider)
+            effective_system_prompt = system_prompt or self.default_system_prompt
+            effective_max_tokens = await self._resolve_generic_output_budget(
+                call_type="tool_round" if tools else "text_generation",
+                requested=max_tokens,
+                model=model,
+                provider=provider,
+                prompt=prompt,
+                system_prompt=effective_system_prompt,
+            )
             response = await prov.generate(
                 prompt=prompt,
                 model=model,
                 temperature=temperature or self.default_temperature,
-                max_tokens=resolve_effective_max_tokens(
-                    max_tokens, self.default_max_tokens, model, self.base_url
-                ),
-                system_prompt=system_prompt or self.default_system_prompt,
+                max_tokens=effective_max_tokens,
+                system_prompt=effective_system_prompt,
                 tools=tools,
                 tool_choice=tool_choice,
             )
@@ -1071,14 +1177,21 @@ class AIService:
             # 流式生成（Provider 层处理工具调用）
             prov = self._get_provider(provider)
             logger.debug(f"🔧 开始流式生成，provider={provider or self.api_provider}, tools_count={len(tools_to_use) if tools_to_use else 0}")
+            effective_system_prompt = system_prompt or self.default_system_prompt
+            effective_max_tokens = await self._resolve_generic_output_budget(
+                call_type="stream_generation",
+                requested=max_tokens,
+                model=model,
+                provider=provider,
+                prompt=prompt,
+                system_prompt=effective_system_prompt,
+            )
             async for chunk in prov.generate_stream(
                 prompt=prompt,
                 model=model,
                 temperature=temperature or self.default_temperature,
-                max_tokens=resolve_effective_max_tokens(
-                    max_tokens, self.default_max_tokens, model, self.base_url
-                ),
-                system_prompt=system_prompt or self.default_system_prompt,
+                max_tokens=effective_max_tokens,
+                system_prompt=effective_system_prompt,
                 tools=tools_to_use,
                 tool_choice=tool_choice,
                 user_id=self.user_id,
@@ -1163,14 +1276,21 @@ class AIService:
         accumulated: List[str] = []
         latest_usage = TokenUsage()
         finish_reason = "stop"
+        effective_system_prompt = system_prompt or self.default_system_prompt
+        effective_max_tokens = await self._resolve_generic_output_budget(
+            call_type="stream_full",
+            requested=max_tokens,
+            model=model,
+            provider=provider,
+            prompt=prompt,
+            system_prompt=effective_system_prompt,
+        )
         async for chunk in prov.generate_stream(
             prompt=prompt,
             model=model,
             temperature=temperature or self.default_temperature,
-            max_tokens=resolve_effective_max_tokens(
-                max_tokens, self.default_max_tokens, model, self.base_url
-            ),
-            system_prompt=system_prompt or self.default_system_prompt,
+            max_tokens=effective_max_tokens,
+            system_prompt=effective_system_prompt,
             tools=tools_to_use,
             tool_choice="none" if tools_to_use else None,
             user_id=self.user_id,

@@ -17,7 +17,6 @@ import re
 from typing import Any, Optional, Sequence
 
 from app.logger import get_logger
-from app.services.ai_service import is_thinking_model
 from app.services.chapter_verify_gate import PatchTarget, SOURCE_PRIORITY
 from app.services.repetition_detector import split_paragraphs_with_offsets
 
@@ -302,7 +301,7 @@ async def run_contract_check_l2(
     previous_ending: str = "",
     language: str = "zh",
     model: Optional[str] = None,
-    max_tokens: int = 512,
+    max_tokens: Optional[int] = None,
     reasoning_effort: Optional[str] = CONTRACT_L2_REASONING_EFFORT,
     timeout_seconds: Optional[float] = CONTRACT_L2_DEFAULT_TIMEOUT_SECONDS,
 ) -> list[dict[str, Any]]:
@@ -328,11 +327,9 @@ async def run_contract_check_l2(
             language=language,
         )
 
-        effective_model = model or getattr(ai_service, "default_model", None)
-        base_url = getattr(ai_service, "base_url", None)
-        effective_max_tokens: Optional[int] = (
-            None if is_thinking_model(effective_model, base_url) else max_tokens
-        )
+        # 默认不按模型名猜预算：未显式传入 max_tokens 时统一传 None，交由 AIService
+        # 窗口分档预算管理；显式传入则原样透传（issue #278）。
+        effective_max_tokens: Optional[int] = max_tokens
 
         async def _invoke_l2() -> str:
             if callable(getattr(ai_service, "generate_text_stream", None)):

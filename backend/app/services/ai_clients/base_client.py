@@ -475,6 +475,15 @@ class BaseAIClient(ABC):
         """构建请求头"""
         pass
 
+    def _adapt_payload_on_400(
+        self, payload: Dict[str, Any], error_text: str
+    ) -> Optional[Dict[str, Any]]:
+        """子类可覆盖：当非流式请求收到 HTTP 400 时按错误体原地改写 payload。
+
+        返回新 payload 表示已改写并应立即无延迟重试；返回 None 表示不改写。
+        """
+        return None
+
     async def _request_with_retry(
         self,
         method: str,
@@ -493,17 +502,19 @@ class BaseAIClient(ABC):
         async with _acquire_slot(semaphore, rate_cfg.max_concurrent_requests, endpoint):
             await asyncio.sleep(rate_cfg.request_delay)
 
+            _retry_without_delay = False
             for attempt in range(retry_cfg.max_retries):
-                _retry_without_delay = False
                 req_client = self.http_client
                 try:
                     if attempt > 0:
-                        delay = min(
-                            retry_cfg.base_delay * (retry_cfg.exponential_base ** attempt),
-                            retry_cfg.max_delay,
-                        )
-                        logger.warning(f"⚠️ 重试 {attempt + 1}/{retry_cfg.max_retries}，等待 {delay}s")
-                        if not _retry_without_delay:
+                        if _retry_without_delay:
+                            _retry_without_delay = False
+                        else:
+                            delay = min(
+                                retry_cfg.base_delay * (retry_cfg.exponential_base ** attempt),
+                                retry_cfg.max_delay,
+                            )
+                            logger.warning(f"⚠️ 重试 {attempt + 1}/{retry_cfg.max_retries}，等待 {delay}s")
                             await asyncio.sleep(delay)
 
                     if stream:
@@ -558,6 +569,7 @@ class BaseAIClient(ABC):
                     # 流式请求到不了这里（_request_with_retry 在读到状态码前就把
                     # context manager 交给了调用方），那一侧在 openai_client 里记。
                     _output_cap_corrected = False
+                    _payload_adapted = False
                     if status_code == 400 and not stream and e.response is not None:
                         _requested_budget = payload.get("max_tokens")
                         if isinstance(_requested_budget, int) and _requested_budget > 0:
@@ -573,9 +585,15 @@ class BaseAIClient(ABC):
                             if _learned is not None:
                                 payload = {**payload, "max_tokens": _learned}
                                 _output_cap_corrected = True
+                        _payload_adapted = _output_cap_corrected
+                        if not _payload_adapted and attempt < retry_cfg.max_retries - 1:
+                            adapted = self._adapt_payload_on_400(payload, e.response.text)
+                            if adapted is not None:
+                                payload = adapted
+                                _payload_adapted = True
                     if status_code in retry_cfg.non_retryable_status_codes:
                         raise await _enrich_http_status_error(e) from e
-                    if _output_cap_corrected and attempt < retry_cfg.max_retries - 1:
+                    if _payload_adapted and attempt < retry_cfg.max_retries - 1:
                         _retry_without_delay = True
                     if attempt == retry_cfg.max_retries - 1:
                         raise await _enrich_http_status_error(e) from e
