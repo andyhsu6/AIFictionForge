@@ -1013,6 +1013,21 @@ class _SelfHealRecordingAI(_RecordingAIService):
     async def resolve_effective_window_tokens(self, model=None) -> int:
         return 1_048_576
 
+    async def generate_text_stream(self, *, prompt, **kwargs):
+        if (
+            self.heal_handler is not None
+            and kwargs.get("auto_mcp") is False
+            and kwargs.get("reasoning_effort") == "low"
+        ):
+            self.generate_text_calls.append({"prompt": prompt, **kwargs})
+            res = await self.heal_handler(prompt=prompt, **kwargs)
+            content = res.get("content", "") if isinstance(res, dict) else str(res)
+            if content:
+                yield content
+            return
+        async for chunk in super().generate_text_stream(prompt=prompt, **kwargs):
+            yield chunk
+
     async def generate_text(self, *, prompt, **kwargs):
         self.generate_text_calls.append({"prompt": prompt, **kwargs})
         if self.heal_handler is not None:
@@ -1454,6 +1469,88 @@ def test_stream_generation_emits_gate_result_before_done_and_supports_contract_l
         assert any(
             t["source"] == "contract_l2" for t in gate_payload_2["patch_targets"]
         )
+    finally:
+        app.dependency_overrides.clear()
+        asyncio.run(engine.dispose())
+
+
+def test_stream_generation_emits_l2_progress_and_heartbeats_while_waiting(
+    tmp_path, monkeypatch, generation_stubs
+):
+    """开启 L2 且核对耗时较长时，流式 SSE 必须推送阶段提示文案并周期性发送心跳。"""
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+
+    from app.api.settings import get_user_ai_service
+    from app.core.errors import register_exception_handlers
+
+    scanner = _StubScanner()
+    _patch_scanner(monkeypatch, scanner)
+
+    db_path = tmp_path / "stream_l2_heartbeat.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    draft_chunks = [f"第一段：{_PIECE * 22}\n\n", f"第二段：{_PIECE * 22}"]
+
+    async def _setup():
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with session_factory() as session:
+            proj = _make_project("proj-stream-l2-hb")
+            proj.outline_mode = "one-to-many"
+            ch = _make_chapter("proj-stream-l2-hb-ch1", proj.id, 1, "")
+            session.add_all([proj, ch])
+            await session.commit()
+
+    asyncio.run(_setup())
+
+    async def _fake_get_db(_request: Request):
+        async with session_factory() as session:
+            yield session
+
+    monkeypatch.setattr(chapters_module, "get_db", _fake_get_db)
+    monkeypatch.setattr(chapters_module, "GATE_SSE_HEARTBEAT_INTERVAL_SECONDS", 0.02)
+
+    async def _slow_l2(**kwargs):
+        await asyncio.sleep(0.08)
+        return []
+
+    monkeypatch.setattr(chapters_module, "run_contract_check_l2", _slow_l2)
+
+    fake_ai = _SelfHealRecordingAI(chunks=draft_chunks)
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(chapters_module.router)
+    app.dependency_overrides[get_user_ai_service] = lambda: fake_ai
+
+    @app.middleware("http")
+    async def _fake_auth(request: Request, call_next):
+        request.state.user_id = USER_ID
+        return await call_next(request)
+
+    try:
+        client = TestClient(app, raise_server_exceptions=False)
+        resp = client.post(
+            "/chapters/proj-stream-l2-hb-ch1/generate-stream",
+            json={
+                "target_word_count": 500,
+                "content_language": "zh",
+                "enable_contract_l2": True,
+            },
+        )
+        assert resp.status_code == 200
+        raw_body = resp.text
+        assert ": heartbeat" in raw_body, "等待 L2 期间必须发送 SSE 心跳保活"
+        events = _parse_sse_events(raw_body)
+        progress_messages = [
+            data.get("message", "")
+            for ev, data in events
+            if ev is None and data.get("type") == "progress"
+        ]
+        assert any(
+            "L2" in msg or "契约" in msg for msg in progress_messages
+        ), f"开启 L2 时必须推送明确阶段文案，实际消息：{progress_messages}"
     finally:
         app.dependency_overrides.clear()
         asyncio.run(engine.dispose())

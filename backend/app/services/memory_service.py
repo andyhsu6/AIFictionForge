@@ -8,8 +8,18 @@ from app.services.onnx_embedding import OnnxEmbeddingModel
 import os
 import hashlib
 import math
+from pathlib import Path
 
 logger = get_logger(__name__)
+
+
+def resolve_chroma_db_dir() -> str:
+    """解析 ChromaDB 持久化目录绝对路径，避免不同工作目录（cwd）导致双库分裂。"""
+    override = (os.environ.get("CHROMA_DB_DIR") or "").strip()
+    if override:
+        return str(Path(override).expanduser().resolve())
+    repo_root = Path(__file__).resolve().parents[3]
+    return str((repo_root / "data" / "chroma_db").resolve())
 
 
 def _collection_space(collection: Any) -> str:
@@ -63,8 +73,8 @@ class MemoryService:
             return
             
         try:
-            # 确保数据目录存在
-            chroma_dir = "data/chroma_db"
+            # 确保数据目录存在（固定为绝对路径，避免 cwd 变化产生双库）
+            chroma_dir = resolve_chroma_db_dir()
             os.makedirs(chroma_dir, exist_ok=True)
             
             # 初始化ChromaDB客户端(使用新API - PersistentClient)
