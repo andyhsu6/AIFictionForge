@@ -60,6 +60,11 @@
   "oldValue": "旧值",
   "planMissing": "预览任务已完成，但没有返回差异计划。",
   "previewProgress": "预览正在后台处理：{{status}}",
+  "qualityWarningNotice": "带降级提示的变更已默认取消勾选，请核对旧/新内容后按需手动勾选。",
+  "qualityWarnings": {
+    "length_drop": "内容大幅缩短",
+    "mostly_inferred": "多为行为推断"
+  },
   "reasons": {
     "chapter_invalid": "章节无效",
     "claim_invalid": "事实无效",

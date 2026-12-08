@@ -16,6 +16,10 @@ function isSelectableField(field: RefreshField): boolean {
   return field.action === 'add' || field.action === 'change';
 }
 
+function hasQualityWarnings(field: RefreshField): boolean {
+  return field.action === 'change' && Array.isArray(field.quality_warnings) && field.quality_warnings.length > 0;
+}
+
 function selectionKey(entityId: string, field: string): string {
   return `${entityId}:${field}`;
 }
@@ -118,7 +122,7 @@ export default function RefreshDiffModal({ open, plan, applying, result, onCance
     const keys = new Set<string>();
     for (const entity of plan.entities) {
       for (const field of entity.fields) {
-        if (isSelectableField(field)) keys.add(selectionKey(entity.id, field.field));
+        if (isSelectableField(field) && !hasQualityWarnings(field)) keys.add(selectionKey(entity.id, field.field));
       }
     }
     return keys;
@@ -173,6 +177,7 @@ export default function RefreshDiffModal({ open, plan, applying, result, onCance
     .map(code => t(`skipReasons.${code}`, { defaultValue: code }))
     .join('、');
   const hasSkippedBatches = skippedBatchCount > 0 || skippedBatches.length > 0;
+  const hasAnyQualityWarnings = plan.entities.some(entity => entity.fields.some(hasQualityWarnings));
 
   const content = (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -201,6 +206,9 @@ export default function RefreshDiffModal({ open, plan, applying, result, onCance
                 reasons: skippedReasons || '—',
               })}
             />
+          )}
+          {hasAnyQualityWarnings && (
+            <Alert type="warning" showIcon message={t('qualityWarningNotice')} />
           )}
           <Space wrap size={[8, 8]}>
             <Tag color="blue">{t('summary.add', { count: plan.summary.add })}</Tag>
@@ -270,6 +278,11 @@ export default function RefreshDiffModal({ open, plan, applying, result, onCance
                           )}
                           <Typography.Text type="secondary">{fieldLabel}</Typography.Text>
                           <Tag color={ACTION_COLORS[field.action]}>{t(`actions.${field.action}`)}</Tag>
+                          {hasQualityWarnings(field) && field.quality_warnings!.map(code => (
+                            <Tag color="gold" key={code}>
+                              {t(`qualityWarnings.${code}`, { defaultValue: code })}
+                            </Tag>
+                          ))}
                         </Space>
                         <div
                           onClick={toggle}

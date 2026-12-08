@@ -56,6 +56,7 @@ from app.services.world_facts import (
 from app.services.profile_facts import (
     ORG_EXCLUDED_FIELDS,
     PROFILE_FACTS_PROMPT_ENABLED,
+    assess_field_diff_quality,
     filter_org_profile_values,
     merge_profile_facts,
     render_profile,
@@ -178,7 +179,8 @@ _PROMPT_TEMPLATE_FACTS = """请根据下列章节正文，更新角色/组织档
 2. quote 必须从【章节正文】里逐字复制，至少 8 个字；禁止改写、拼接、补字，禁止含省略号。
    正文找不到就只能不写。
 3. chapter_number 必须是该引文实际所在的章号。
-4. inferred 只有 personality 允许为 true（由行为推断性格，quote 仍必须真实）；其余字段必须 false。
+4. inferred 只有 personality 允许为 true，且只能极少量兜底（正文只有行为描写、没有直述性格词时最多 1-2 条）；
+   其余字段必须 false。**优先输出 inferred: false 的直接证据特质**，严禁把同一性格换近义四字词反复输出。
 5. 每条 claim 只表达一个特质或一个事实，不写成叙述句，不含句末标点。
 6. 未在上面列出名称的角色一律不要输出。"""
 
@@ -432,12 +434,30 @@ class ProfileDiffCollector:
         return entry
 
     def record(
-        self, target: Character, field: str, old: Any, new: Any, action: str
+        self,
+        target: Character,
+        field: str,
+        old: Any,
+        new: Any,
+        action: str,
+        quality_warnings: Optional[List[str]] = None,
     ) -> None:
         entry = self.entity_entry(target)
         if action == "rejected":
             # 全量计数（收口不影响 rejected 统计）
             entry["stats"]["fields_rejected"] = entry["stats"].get("fields_rejected", 0) + 1
+
+        def _row_dict() -> Dict[str, Any]:
+            row: Dict[str, Any] = {
+                "field": field,
+                "old": old,
+                "new": new,
+                "action": action,
+            }
+            # 质量预警只挂在真实变更行上；无预警不写该键（保持旧行结构向后兼容）
+            if action == "change" and quality_warnings:
+                row["quality_warnings"] = list(quality_warnings)
+            return row
 
         rows = entry["fields"]
         index = next(
@@ -445,13 +465,13 @@ class ProfileDiffCollector:
         )
         if index is None:
             # 首次出现：占住该字段在计划里的位置
-            rows.append({"field": field, "old": old, "new": new, "action": action})
+            rows.append(_row_dict())
             return
 
         previous_action = rows[index]["action"]
         if action in ("add", "change"):
             # 同一实体可能被多个文本批返回：后者胜出（与 apply 的顺序回放同终态）
-            rows[index] = {"field": field, "old": old, "new": new, "action": action}
+            rows[index] = _row_dict()
             return
         # 其余动作（same/preserved/rejected）都不覆盖已有行：真实回放里它们不写字段值，
         # 保留首行既保证「同一字段只有一行」，也让已有的 add/change 可用值胜出。
@@ -487,6 +507,26 @@ def _render_world_profile(project: Any) -> str:
     return "\n".join(lines) or "- （尚无设定，需要从正文归纳）"
 
 
+def _diff_quality_warnings(
+    collector: Optional[ProfileDiffCollector],
+    field: str,
+    old: Any,
+    new: Any,
+    action: str,
+    facts_for_quality: Optional[List[Dict[str, Any]]],
+) -> Optional[List[str]]:
+    """issue #221：为差异行评估降级风险预警。
+
+    仅在预览采集器存在且该行是真实变更（``action == "change"``）时评估：
+    新增（旧值为空）与保留/同值行都不会「替换掉已有内容」，不构成降级。
+    无风险时返回 ``None``，让 ``record`` 不写 ``quality_warnings`` 键。
+    """
+    if collector is None or action != "change":
+        return None
+    warnings = assess_field_diff_quality(field, old, new, facts_for_quality)
+    return warnings or None
+
+
 def _apply_profile_values(
     target: Any,
     values: Dict[str, Any],
@@ -498,6 +538,7 @@ def _apply_profile_values(
     force: bool = False,
     dry_run: bool = False,
     collector: Optional[ProfileDiffCollector] = None,
+    facts_for_quality: Optional[List[Dict[str, Any]]] = None,
 ) -> bool:
     """逐字段写回：默认保护历史值，只有确认是 AI 写入过的字段才允许覆盖。
 
@@ -533,9 +574,17 @@ def _apply_profile_values(
 
         if force:
             if current != new_value:
+                action = "change" if current else "add"
                 if collector is not None:
                     collector.record(
-                        target, field, current, new_value, "change" if current else "add"
+                        target,
+                        field,
+                        current,
+                        new_value,
+                        action,
+                        quality_warnings=_diff_quality_warnings(
+                            collector, field, current, new_value, action, facts_for_quality
+                        ),
                     )
                 if not dry_run:
                     setattr(target, field, new_value)
@@ -572,9 +621,17 @@ def _apply_profile_values(
             logger.debug("保留用户手改字段: %s.%s", label, field)
             continue
         if current != new_value:
+            action = "change" if current else "add"
             if collector is not None:
                 collector.record(
-                    target, field, current, new_value, "change" if current else "add"
+                    target,
+                    field,
+                    current,
+                    new_value,
+                    action,
+                    quality_warnings=_diff_quality_warnings(
+                        collector, field, current, new_value, action, facts_for_quality
+                    ),
                 )
             if not dry_run:
                 setattr(target, field, new_value)
@@ -1487,6 +1544,9 @@ class CharacterProfileSyncService:
         # 统一在这里剔除；_apply_profile_values 不写空值，循环无需改动。
         values = filter_org_profile_values(values, bool(getattr(character, "is_organization", False)))
 
+        # issue #221：差异预览的质量预警需要该实体合并后的事实集合；
+        # legacy 路径没有事实，保持 None（assess 只在 personality 且给 facts 时判推断占比）。
+        merged_facts: Optional[List[Dict[str, Any]]] = None
         if PROFILE_FACTS_PROMPT_ENABLED and chapters_by_number:
             kind = "organization" if character.is_organization else "character"
             rendered, facts_stats, facts = resolve_profile_fields(
@@ -1535,6 +1595,7 @@ class CharacterProfileSyncService:
             force=force,
             dry_run=dry_run,
             collector=collector,
+            facts_for_quality=merged_facts,
         )
 
         org_changed = False
@@ -1597,6 +1658,7 @@ class CharacterProfileSyncService:
                 force=force,
                 dry_run=dry_run,
                 collector=collector,
+                facts_for_quality=merged_facts,
             )
 
             if dry_run:

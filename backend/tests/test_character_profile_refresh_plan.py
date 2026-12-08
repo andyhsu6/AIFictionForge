@@ -1740,3 +1740,144 @@ async def test_selection_skips_preserved_row_without_stale(db_session):
     character = await _character(db_session, "角色甲")
     assert character.personality == "占位手改"
     assert json.loads(character.ai_profile_snapshot) == {"personality": "占位旧AI值"}
+
+
+# --- ⑮ issue #221：差异预览的质量预警 ---------------------------------------
+
+_LONG_OLD_PERSONALITY = "占位旧性格描述文本占位旧性格描述文本占位旧性格描述文本"
+
+
+async def test_full_preview_flags_length_drop_and_replays_cleanly(db_session, monkeypatch):
+    """旧长文被明显更短的新值替换 → change 行带 length_drop，且整单 apply 正常回放。"""
+    await _two_batch_facts_project(
+        db_session,
+        monkeypatch,
+        personality=_LONG_OLD_PERSONALITY,
+        ai_profile_snapshot=json.dumps(
+            {"personality": _LONG_OLD_PERSONALITY}, ensure_ascii=False
+        ),
+    )
+
+    collector = ProfileDiffCollector()
+    await character_profile_sync_service.sync(
+        db=db_session,
+        user_id=USER_ID,
+        project_id=PROJECT_ID,
+        through_chapter=2,
+        ai_service=_ScriptedAIService([_BATCH_ONE, _BATCH_TWO]),
+        bypass_watermark=True,
+        dry_run=True,
+        collector=collector,
+    )
+    plan = {"entities": list(collector.entities.values())}
+
+    row = _row(next(iter(collector.entities.values())), "personality")
+    assert row["action"] == "change"
+    assert row["quality_warnings"] == ["length_drop"]
+    # 非 change 行（background 是 add）不写 quality_warnings 键
+    assert "quality_warnings" not in _row(plan["entities"][0], "background")
+
+    result = await character_profile_sync_service.apply_plan(
+        db=db_session, project_id=PROJECT_ID, plan=plan
+    )
+    assert result["applied"] == 1
+    assert result["stale"] == []
+    character = await _character(db_session, "角色甲")
+    assert character.personality == row["new"]
+
+
+async def test_preview_flags_mostly_inferred_personality_and_partial_apply_works(
+    db_session, monkeypatch
+):
+    """personality 事实以 inferred 为主 → change 行带 mostly_inferred，selection 回放正常。"""
+    import app.services.character_profile_sync_service as mod
+
+    monkeypatch.setattr(mod, "_PROMPT_CHAR_BUDGET", 100)
+
+    inferred_fact = {
+        "field": "personality",
+        "claim": "性情沉稳",
+        "quote": _Q1,
+        "chapter_number": 1,
+        "inferred": True,
+    }
+    second_inferred = {
+        "field": "personality",
+        "claim": "行事谨慎",
+        "quote": _Q2,
+        "chapter_number": 2,
+        "inferred": True,
+    }
+    await _seed(
+        db_session,
+        chapters=[
+            (1, f"角色甲登场。{_Q1}，没有多说一句。" + "占位正文" * 20),
+            (2, f"角色甲再次登场。{_Q2}再迈出去。" + "占位正文" * 20),
+        ],
+        characters=[
+            {
+                "name": "角色甲",
+                "personality": "占位旧性格",
+                "ai_profile_snapshot": json.dumps(
+                    {"personality": "占位旧性格"}, ensure_ascii=False
+                ),
+            }
+        ],
+    )
+
+    collector = ProfileDiffCollector()
+    await character_profile_sync_service.sync(
+        db=db_session,
+        user_id=USER_ID,
+        project_id=PROJECT_ID,
+        through_chapter=2,
+        ai_service=_ScriptedAIService(
+            [
+                _facts_only_payload("角色甲", [inferred_fact]),
+                _facts_only_payload("角色甲", [second_inferred]),
+            ]
+        ),
+        bypass_watermark=True,
+        dry_run=True,
+        collector=collector,
+    )
+    plan = {"entities": list(collector.entities.values())}
+    character = await _character(db_session, "角色甲")
+    row = _row(collector.entities[character.id], "personality")
+    assert row["action"] == "change"
+    assert row["quality_warnings"] == ["mostly_inferred"], "预警不影响行本身的结构"
+
+    result = await character_profile_sync_service.apply_plan(
+        db=db_session,
+        project_id=PROJECT_ID,
+        plan=plan,
+        selection=[{"entity_id": character.id, "fields": ["personality"]}],
+    )
+    assert result["applied"] == 1
+    assert result["stale"] == []
+    character = await _character(db_session, "角色甲")
+    assert character.personality == row["new"]
+
+
+async def test_preview_omits_quality_warnings_on_healthy_change(db_session):
+    """无降级风险的 change 行不写 quality_warnings 键，保持向后兼容。"""
+    await _seed(
+        db_session,
+        chapters=[(1, "角色甲登场。占位正文甲。")],
+        characters=[
+            {
+                "name": "角色甲",
+                "personality": "占位旧性格",
+                "ai_profile_snapshot": json.dumps(
+                    {"personality": "占位旧性格"}, ensure_ascii=False
+                ),
+            }
+        ],
+    )
+    _plan, collector, _stats = await _preview(
+        db_session, FakeAIService(_fields_payload("角色甲", personality="占位更完整的新性格描述"))
+    )
+    character = await _character(db_session, "角色甲")
+    row = _row(collector.entities[character.id], "personality")
+    assert row["action"] == "change"
+    assert "quality_warnings" not in row
