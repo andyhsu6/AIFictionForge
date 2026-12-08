@@ -50,7 +50,10 @@ from app.models.chapter import Chapter
 from app.models.project import Project
 from app.models.writing_style import WritingStyle
 from app.services.book_import_service import BookImportService
-from app.services.style_anchors import create_project_style_anchors
+from app.services.style_anchors import (
+    build_tail_anchor_ranges,
+    create_project_style_anchors,
+)
 from app.services.style_profile import profile_preset_id
 
 
@@ -171,13 +174,23 @@ async def backfill_projects(
             continue
 
         # 回填也要重建锚点，否则存量项目的生成侧没有原文语感锚点
+        anchor_ranges = (
+            profile.get("anchor_ranges")
+            or build_tail_anchor_ranges(chapters)
+            or profile.get("ranges")
+            or []
+        )
+        profile_dialogue_ratio = (
+            (profile.get("profile_data") or {}).get("metrics") or {}
+        ).get("dialogue_ratio")
         await create_project_style_anchors(
             db,
             project_id=project.id,
-            ranges=profile.get("ranges") or [],
+            ranges=anchor_ranges,
             chapter_contents={
                 chapter.chapter_number: chapter.content or "" for chapter in chapters
             },
+            profile_dialogue_ratio=profile_dialogue_ratio,
         )
 
         report["project_ids"].append(project.id)

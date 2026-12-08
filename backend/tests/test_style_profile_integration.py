@@ -13,6 +13,7 @@
 插件差异）。
 """
 import asyncio
+import json
 import os
 import uuid
 from types import SimpleNamespace
@@ -38,11 +39,13 @@ from app.schemas.writing_style import WritingStyleCreate, WritingStyleUpdate
 from app.services.book_import_service import BookImportService
 from app.services.cascade_cleanup import delete_project_children
 from app.services.import_export_service import ImportExportService
+from app.services.style_consistency import METRIC_KEYS
 from app.services.style_profile import (
     build_corpus_sample,
     build_style_sample,
     local_stats_fallback,
     profile_preset_id,
+    validate_style_profile,
 )
 
 USER_ID = "user-1"
@@ -723,5 +726,50 @@ def test_v2_multi_scene_map_reduce_tolerates_partial_batch_filter():
         assert "平实直接" in profile["prompt_content"]
         # 至少经历了 2 次 Map + 1 次 Reduce
         assert calls["count"] >= 3
+
+    _run(scenario)
+
+
+def test_extract_style_profile_persists_metrics_distribution_and_tail_anchor_ranges():
+    async def scenario(db):
+        project, _ = await seed_project(db, default_style_id=1)
+        svc = BookImportService()
+        profile = await svc._extract_style_profile(
+            db=db,
+            user_id=USER_ID,
+            project=project,
+            chapters=sample_chapters(10),
+            ai_service=fake_ai(VALID_PROFILE),
+        )
+
+        dist = profile["profile_data"].get("metrics_distribution")
+        assert isinstance(dist, dict)
+        for key in METRIC_KEYS:
+            assert key in dist
+            entry = dist[key]
+            assert entry["n"] == 10
+            assert entry["p10"] <= entry["p25"] <= entry["p50"] <= entry["p75"] <= entry["p90"]
+
+        assert [entry["chapter"] for entry in profile["anchor_ranges"]] == [5, 6, 7, 8, 9, 10]
+
+        style_id = await svc._upsert_project_profile_style(
+            db=db,
+            project=project,
+            user_id=USER_ID,
+            prompt_content=profile["prompt_content"],
+            description=profile["description"],
+            replace_default=True,
+            profile_data=profile["profile_data"],
+            profile_version=profile["profile_version"],
+        )
+        await db.commit()
+        assert style_id is not None
+
+        row = (
+            await db.execute(select(WritingStyle).where(WritingStyle.id == style_id))
+        ).scalar_one()
+        saved_data = json.loads(row.profile_json)
+        assert saved_data["metrics_distribution"] == dist
+        validate_style_profile(saved_data)
 
     _run(scenario)

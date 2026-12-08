@@ -1,10 +1,12 @@
 """issue #254：文笔画像的抽样、校验、渲染与本地兜底（纯函数，不碰 DB/AI）。"""
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from app.services.style_profile import (
     DO_DONT_ITEM_MAX_CHARS,
+    PROFILE_JSON_MAX_CHARS,
     build_style_sample,
     is_profile_preset_id,
     local_stats_fallback,
@@ -166,6 +168,26 @@ def test_validate_rejects_non_object():
         validate_style_profile(None)
     with pytest.raises(ValueError):
         validate_style_profile([])
+
+
+def test_validate_strips_metrics_distribution_before_size_cap():
+    """metrics_distribution 为服务端后置元字段，不应计入 JSON 字数上限。"""
+    data = _profile()
+    data["metrics_distribution"] = {
+        "avg_sentence_chars": [0.1] * 400,
+        "pad": "占" * 2000,
+    }
+    assert len(json.dumps(data, ensure_ascii=False)) > PROFILE_JSON_MAX_CHARS
+
+    validate_style_profile(data)
+
+
+@pytest.mark.parametrize("bad", [[], "not-a-dict", 3])
+def test_validate_rejects_non_dict_metrics_distribution(bad):
+    data = _profile()
+    data["metrics_distribution"] = bad
+    with pytest.raises(ValueError):
+        validate_style_profile(data)
 
 
 def test_render_is_deterministic_and_has_all_sections():

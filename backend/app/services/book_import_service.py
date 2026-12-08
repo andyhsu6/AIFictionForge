@@ -87,7 +87,11 @@ from app.services.style_profile import (
     validate_batch_observation,
     validate_style_profile,
 )
-from app.services.style_anchors import create_project_style_anchors
+from app.services.style_anchors import (
+    build_tail_anchor_ranges,
+    create_project_style_anchors,
+)
+from app.services.style_consistency import compute_chapter_metric_distribution
 from app.services.language_resolver import resolve_user_generation_language
 from app.services.txt_parser_service import txt_parser_service
 from app.services.relationship_service import (
@@ -1166,14 +1170,24 @@ class BookImportService:
                         )
                         if style_id is not None:
                             # 锚点只存定位与哈希，生成时再从章节正文取片段
+                            anchor_ranges = (
+                                style_profile.get("anchor_ranges")
+                                or build_tail_anchor_ranges(chapters_to_import)
+                                or style_profile.get("ranges")
+                                or []
+                            )
+                            profile_dialogue_ratio = (
+                                (style_profile.get("profile_data") or {}).get("metrics") or {}
+                            ).get("dialogue_ratio")
                             await create_project_style_anchors(
                                 db,
                                 project_id=project.id,
-                                ranges=style_profile.get("ranges") or [],
+                                ranges=anchor_ranges,
                                 chapter_contents={
                                     chapter.chapter_number: chapter.content or ""
                                     for chapter in chapters_to_import
                                 },
+                                profile_dialogue_ratio=profile_dialogue_ratio,
                             )
                         if style_id is None:
                             # 用户已手改画像（profile_edited），本次不覆盖
@@ -1598,14 +1612,24 @@ class BookImportService:
                                 profile_version=style_profile.get("profile_version"),
                             )
                             if style_id is not None:
+                                anchor_ranges = (
+                                    style_profile.get("anchor_ranges")
+                                    or build_tail_anchor_ranges(chapters_for_retry)
+                                    or style_profile.get("ranges")
+                                    or []
+                                )
+                                profile_dialogue_ratio = (
+                                    (style_profile.get("profile_data") or {}).get("metrics") or {}
+                                ).get("dialogue_ratio")
                                 await create_project_style_anchors(
                                     db,
                                     project_id=project.id,
-                                    ranges=style_profile.get("ranges") or [],
+                                    ranges=anchor_ranges,
                                     chapter_contents={
                                         chapter.chapter_number: chapter.content or ""
                                         for chapter in chapters_for_retry
                                     },
+                                    profile_dialogue_ratio=profile_dialogue_ratio,
                                 )
                             retry_results["style_profile"] = 1 if style_id is not None else 0
                             if style_id is None:
@@ -4465,6 +4489,7 @@ class BookImportService:
             else local_stats_fallback(metrics_sample)["metrics"]
         )
         fingerprint = analyze_corpus_fingerprint(chapters)
+        metrics_distribution = compute_chapter_metric_distribution(chapters)
 
         batches = build_multi_scene_batches(chapters, mode=extract_mode)
         if not batches:
@@ -4670,6 +4695,14 @@ class BookImportService:
         data = reconcile_advice_with_metrics(merged_data, measured_metrics)
 
         active_chars = int((active_sample.meta or {}).get("char_count") or 0) or sample_chars
+        profile_data: dict[str, Any] = {
+            **data,
+            "source": "local" if degraded else "model",
+            "metrics_source": "measured",
+        }
+        if metrics_distribution:
+            profile_data["metrics_distribution"] = metrics_distribution
+        anchor_ranges = build_tail_anchor_ranges(chapters)
         return {
             "skipped": False,
             "prompt_content": render_style_profile(
@@ -4682,13 +4715,10 @@ class BookImportService:
             "degraded": degraded,
             "confidence": data.get("confidence"),
             "sample_chars": active_chars,
-            "profile_data": {
-                **data,
-                "source": "local" if degraded else "model",
-                "metrics_source": "measured",
-            },
+            "profile_data": profile_data,
             "profile_version": int(data.get("version") or 1),
             "ranges": list(active_sample.meta.get("ranges") or []),
+            "anchor_ranges": anchor_ranges,
         }
 
     @staticmethod

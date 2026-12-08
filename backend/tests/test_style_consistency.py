@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -28,9 +29,11 @@ from app.models.writing_style import WritingStyle
 from app.services.style_cliche_lexicon import DEFAULT_CLICHE_PHRASES
 from app.services.style_consistency import (
     METRIC_KEYS,
+    _distribution_band,
     build_style_check_for_project,
     check_text_against_profile,
     compare_with_profile,
+    compute_chapter_metric_distribution,
     compute_text_metrics,
 )
 from app.services.style_profile import profile_preset_id
@@ -484,3 +487,200 @@ def test_v2_fingerprint_signature_words_exempted_from_cliche_penalty():
         assert result["metrics"]["cliche_density"] == 0.0
 
     _run(scenario)
+
+
+# ---------------------------------------------------------------------------
+# issue #282：章节级指标分布区间（metrics_distribution）
+# ---------------------------------------------------------------------------
+
+def _distribution_chapter(sentence_chars: int, repeats: int = 40) -> str:
+    """构造足够长的占位章节：句长固定，去空白后远超 200 字。"""
+    return ("字" * sentence_chars + "。") * repeats
+
+
+def test_compute_chapter_metric_distribution_percentiles_and_input_types():
+    chapters = [
+        _distribution_chapter(5),  # 普通字符串 → 句长 6
+        {"content": _distribution_chapter(6)},  # 字典 → 句长 7
+        SimpleNamespace(content=_distribution_chapter(7)),  # ORM 类对象 → 句长 8
+        SimpleNamespace(content=_distribution_chapter(8)),  # 句长 9
+        _distribution_chapter(9),  # 句长 10
+        "太短了。",  # 去空白 4 字 < 200，跳过
+        {"content": "   \n  "},  # 空白，跳过
+        {"content": None},  # 无正文，跳过
+    ]
+
+    dist = compute_chapter_metric_distribution(chapters)
+
+    assert set(dist) == set(METRIC_KEYS)
+    entry = dist["avg_sentence_chars"]
+    assert entry["n"] == 5
+    assert entry["min"] == pytest.approx(6.0)
+    assert entry["max"] == pytest.approx(10.0)
+    # 升序 [6, 7, 8, 9, 10] 的线性插值分位数
+    assert entry["p10"] == pytest.approx(6.4)
+    assert entry["p25"] == pytest.approx(7.0)
+    assert entry["p50"] == pytest.approx(8.0)
+    assert entry["p75"] == pytest.approx(9.0)
+    assert entry["p90"] == pytest.approx(9.6)
+    # 比例类与计数类都按各自精度保留
+    assert dist["short_sentence_ratio"]["p50"] == pytest.approx(1.0)
+    assert dist["paragraph_chars_p50"]["n"] == 5
+
+
+def test_compute_chapter_metric_distribution_empty_when_no_eligible_chapter():
+    assert compute_chapter_metric_distribution([]) == {}
+    assert (
+        compute_chapter_metric_distribution(
+            ["短。", {"content": ""}, SimpleNamespace(content=None), SimpleNamespace()]
+        )
+        == {}
+    )
+
+
+def test_distribution_band_suppresses_flat_tolerance_alert():
+    metrics = compute_text_metrics(TEXT)
+    profile = {
+        # 扁平口径下期望值是实际值的 5 倍，必然告警
+        "metrics": {"avg_sentence_chars": metrics["avg_sentence_chars"] * 5},
+        "metrics_distribution": {
+            "avg_sentence_chars": {
+                "n": 5,
+                "p10": 2.0,
+                "p25": 3.0,
+                "p50": 8.0,
+                "p75": 6.0,
+                "p90": 8.0,
+                "min": 2.0,
+                "max": 8.0,
+            }
+        },
+    }
+
+    result = check_text_against_profile(TEXT, profile)
+
+    assert result["alerts"] == []
+    assert result["ok"] is True
+    assert result["score"] == pytest.approx(1.0)
+
+
+def test_distribution_band_alerts_only_beyond_absolute_tolerance():
+    profile = {
+        "metrics": {"avg_sentence_chars": 5.0},
+        # 百分位全部等于 5 → 区间 [5.0, 5.0]
+        "metrics_distribution": {
+            "avg_sentence_chars": {
+                "n": 5,
+                "p10": 5.0,
+                "p25": 5.0,
+                "p50": 5.0,
+                "p75": 5.0,
+                "p90": 5.0,
+            }
+        },
+    }
+
+    # 超出 0.03，未超过 DEFAULT_ABSOLUTE_TOLERANCE (0.05) → 不告警
+    assert compare_with_profile({"avg_sentence_chars": 5.03}, profile) == []
+
+    alerts = compare_with_profile({"avg_sentence_chars": 5.2}, profile)
+    assert len(alerts) == 1
+    alert = alerts[0]
+    assert alert["metric"] == "avg_sentence_chars"
+    assert alert["band"] == [5.0, 5.0]
+    assert alert["deviation"] == pytest.approx(0.04, abs=1e-3)
+
+
+def test_distribution_falls_back_to_flat_tolerance():
+    metrics = {"short_sentence_ratio": 0.2}
+
+    def profile_with(entry):
+        return {
+            "metrics": {"short_sentence_ratio": 0.1},
+            "metrics_distribution": {"short_sentence_ratio": entry},
+        }
+
+    band_entry = {
+        "n": 5,
+        "p10": 0.05,
+        "p25": 0.05,
+        "p50": 0.1,
+        "p75": 0.25,
+        "p90": 0.25,
+    }
+    # n >= 5 且区间覆盖 0.2 → 分布判定不告警
+    assert compare_with_profile(metrics, profile_with(band_entry)) == []
+
+    # 以下分布数据不可用 → 回退扁平容差（相对偏差 1.0 > 0.25 且绝对差 0.1 > 0.05）
+    fallback_entries = [
+        {**band_entry, "n": 4},  # 章节数不足
+        {"n": 5, "p10": 0.05, "p25": 0.05, "p75": 0.25},  # 缺 p90
+        {"n": 5, "p10": "x", "p25": 0.05, "p75": 0.25, "p90": 0.25},  # 非数值
+        {**band_entry, "n": True},  # bool 不算合法章节数
+    ]
+    for entry in fallback_entries:
+        alerts = compare_with_profile(metrics, profile_with(entry))
+        assert [alert["metric"] for alert in alerts] == ["short_sentence_ratio"]
+        assert "band" not in alerts[0]
+
+    # 画像完全无分布字段 → 扁平判定
+    assert compare_with_profile(
+        metrics, {"metrics": {"short_sentence_ratio": 0.1}}
+    ) != []
+
+
+def test_distribution_band_clamps_domain():
+    ratio_band = _distribution_band(
+        "dialogue_ratio",
+        {
+            "metrics_distribution": {
+                "dialogue_ratio": {
+                    "n": 5,
+                    "p10": -0.5,
+                    "p25": -0.2,
+                    "p75": 1.4,
+                    "p90": 2.0,
+                }
+            }
+        },
+    )
+    assert ratio_band == (0.0, 1.0)
+
+    count_band = _distribution_band(
+        "avg_sentence_chars",
+        {
+            "metrics_distribution": {
+                "avg_sentence_chars": {
+                    "n": 5,
+                    "p10": -10.0,
+                    "p25": -5.0,
+                    "p75": 10.0,
+                    "p90": 20.0,
+                }
+            }
+        },
+    )
+    assert count_band is not None
+    assert count_band[0] == 0.0
+    assert count_band[1] == pytest.approx(32.5)
+
+
+def test_distribution_band_defensive_on_inverted_range():
+    # iqr 被夹到 0 后 low(50) > high(10) → 视为不可用
+    assert (
+        _distribution_band(
+            "avg_sentence_chars",
+            {
+                "metrics_distribution": {
+                    "avg_sentence_chars": {
+                        "n": 5,
+                        "p10": 50.0,
+                        "p25": 60.0,
+                        "p75": 10.0,
+                        "p90": 5.0,
+                    }
+                }
+            },
+        )
+        is None
+    )

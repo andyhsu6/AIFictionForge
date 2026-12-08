@@ -818,6 +818,10 @@ def validate_style_profile(data: Any, *, sampled_text: Optional[str] = None) -> 
     if fingerprint is not None and not isinstance(fingerprint, dict):
         raise ValueError("fingerprint 必须是对象")
 
+    metrics_distribution = data.get("metrics_distribution")
+    if metrics_distribution is not None and not isinstance(metrics_distribution, dict):
+        raise ValueError("metrics_distribution 必须是对象")
+
     _check_no_quotes(data)
 
     if sampled_text:
@@ -825,12 +829,13 @@ def validate_style_profile(data: Any, *, sampled_text: Optional[str] = None) -> 
         if overlap_paths:
             raise ValueError(f"疑似复述原文：{', '.join(overlap_paths)}")
 
-    # 剥离服务端后置附加的元字段（fingerprint / source / metrics_source），
-    # 避免导出后再导入时因附加指纹导致超过模型 JSON 字数上限
+    # 剥离服务端后置附加的元字段（fingerprint / source / metrics_source /
+    # metrics_distribution），避免导出后再导入时因附加指纹或分布统计导致超过
+    # 模型 JSON 字数上限
     core_payload = {
         key: value
         for key, value in data.items()
-        if key not in ("fingerprint", "source", "metrics_source")
+        if key not in ("fingerprint", "source", "metrics_source", "metrics_distribution")
     }
     serialized = json.dumps(core_payload, ensure_ascii=False)
     if len(serialized) > max_json_chars:

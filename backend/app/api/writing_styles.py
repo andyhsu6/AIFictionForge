@@ -28,7 +28,10 @@ from ..schemas.writing_style import (
 )
 from ..logger import get_logger
 from ..services.book_import_service import BookImportService
-from ..services.style_anchors import create_project_style_anchors
+from ..services.style_anchors import (
+    build_tail_anchor_ranges,
+    create_project_style_anchors,
+)
 from ..services.style_profile import (
     PROFILE_EDITED_STYLE_TYPE,
     is_profile_preset_id,
@@ -428,7 +431,7 @@ async def reextract_project_profile(
         confidence = profile.get("confidence")
         degraded = bool(profile.get("degraded"))
         profile_version = profile.get("profile_version")
-        ranges = profile.get("ranges") or []
+        ranges = profile.get("anchor_ranges") or profile.get("ranges") or []
 
     # 现有画像行（如有）
     existing = (
@@ -500,11 +503,17 @@ async def reextract_project_profile(
         return {**diff, "updated": False, "style_id": None, "kept_reason": "user_edited"}
 
     if ranges is not None:
+        profile_dialogue_ratio = (
+            (new_profile.get("metrics") or {}).get("dialogue_ratio")
+            if isinstance(new_profile, dict)
+            else None
+        )
         await create_project_style_anchors(
             db,
             project_id=project_id,
             ranges=ranges,
             chapter_contents={chapter.chapter_number: chapter.content or "" for chapter in db_chapters},
+            profile_dialogue_ratio=profile_dialogue_ratio,
         )
     await db.commit()
 
@@ -688,14 +697,24 @@ async def generate_project_profile_volumes(
                     )
                     if style_id is None:
                         raise RuntimeError("全书画像写入被手改保护拒绝")
+                    anchor_ranges = (
+                        full_profile.get("anchor_ranges")
+                        or build_tail_anchor_ranges(db_chapters)
+                        or full_profile.get("ranges")
+                        or []
+                    )
+                    profile_dialogue_ratio = (
+                        (full_profile.get("profile_data") or {}).get("metrics") or {}
+                    ).get("dialogue_ratio")
                     await create_project_style_anchors(
                         db,
                         project_id=project_id,
-                        ranges=full_profile.get("ranges") or [],
+                        ranges=anchor_ranges,
                         chapter_contents={
                             chapter.chapter_number: chapter.content or ""
                             for chapter in db_chapters
                         },
+                        profile_dialogue_ratio=profile_dialogue_ratio,
                     )
                 full_profile_created = True
         except Exception as exc:
