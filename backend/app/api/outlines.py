@@ -42,6 +42,7 @@ from app.services.foreshadow_service import foreshadow_service
 from app.services.relationship_service import relationship_display_name
 from app.services.memory_service import memory_service
 from app.services.cascade_cleanup import delete_chapter_children
+from app.services.outline_metadata_service import normalize_characters
 from app.logger import get_logger
 from app.api.settings import get_user_ai_service
 from app.utils.sse_response import SSEResponse, create_sse_response, WizardProgressTracker
@@ -856,34 +857,10 @@ class JSONParseError(Exception):
 
 
 def _normalize_character_entries(raw_characters: Any) -> list:
-    """标准化大纲 characters 字段，兼容旧字符串格式。"""
+    """标准化大纲 characters 字段，复用统一的 (name.casefold(), entity_type) 去重规则。"""
     if not isinstance(raw_characters, list):
         return []
-
-    normalized = []
-    seen = set()
-    org_keywords = ("宗", "门", "派", "阁", "会", "帮", "盟", "国", "军", "司", "院", "族", "府", "殿", "教", "堂", "队", "集团", "组织", "势力")
-
-    for item in raw_characters:
-        if isinstance(item, dict):
-            name = str(item.get("name") or "").strip()
-            item_type = str(item.get("type") or "character").strip().lower()
-        else:
-            name = str(item or "").strip()
-            item_type = "organization" if any(keyword in name for keyword in org_keywords) else "character"
-
-        if not name:
-            continue
-        if item_type not in {"character", "organization"}:
-            item_type = "character"
-
-        key = (name, item_type)
-        if key in seen:
-            continue
-        seen.add(key)
-        normalized.append({"name": name, "type": item_type})
-
-    return normalized
+    return normalize_characters(raw_characters)
 
 
 def _normalize_outline_data(outline_data: list, expected_count: int, start_index: int) -> list:

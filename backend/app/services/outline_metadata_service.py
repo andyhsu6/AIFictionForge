@@ -10,21 +10,42 @@
 - 单批失败只累加 failed 计数，不中断整个任务；
 - 不新增数据库列：写回仍是 `structure` 的 JSON 文本。
 """
+from __future__ import annotations
+
+import asyncio
 import json
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
+from collections import Counter
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Dict,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+)
+from weakref import WeakValueDictionary
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_write_lock import db_write_lock
 from app.core.errors import ApiError
 from app.logger import get_logger
-from app.models.character import Character
-from app.models.outline import Outline
-from app.models.project import Project
 from app.services.language_resolver import (
     append_language_instruction,
     resolve_user_generation_language,
 )
+
+if TYPE_CHECKING:
+    from app.models.character import Character
+    from app.models.outline import Outline
+    from app.models.project import Project
 
 logger = get_logger(__name__)
 
@@ -43,6 +64,34 @@ _ORG_KEYWORDS = (
 )
 
 ProgressCallback = Callable[[str, int, int], Awaitable[None]]
+
+# 同一项目的补全任务串行化（weakref 自驱逐）：避免双重提交时两次任务
+# 各自读到旧快照、互相覆盖产出。
+_project_backfill_locks: "WeakValueDictionary[str, asyncio.Lock]" = WeakValueDictionary()
+
+
+@asynccontextmanager
+async def _project_backfill_lock(project_id: str) -> AsyncIterator[asyncio.Lock]:
+    lock = _project_backfill_locks.get(project_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _project_backfill_locks[project_id] = lock
+    async with lock:
+        yield lock
+
+
+async def _reset_clean_read_transaction(db: AsyncSession) -> None:
+    """结束只读 SQLAlchemy 事务，让 SQLite WAL 能看到其他会话刚提交的写入。
+
+    严格用 `is True` 判断，避免把 AsyncMock（测试替身）当成真实事务而误调 rollback。
+    """
+    in_tx = getattr(db, "in_transaction", None)
+    if not callable(in_tx) or in_tx() is not True:
+        return
+    if getattr(db, "new", None) or getattr(db, "dirty", None) or getattr(db, "deleted", None):
+        return
+    await db.rollback()
+
 
 
 def _is_placeholder_text(value: Any) -> bool:
@@ -139,30 +188,86 @@ def _normalize_text_list(value: Any) -> List[str]:
     return normalized
 
 
-def _normalize_characters(value: Any) -> List[Dict[str, str]]:
-    """characters 规范化：type 仅允许 character/organization，按名称去重。"""
-    if not isinstance(value, list):
+def _is_empty_extra_value(value: Any) -> bool:
+    """角色条目附加属性是否等同于空值（None/占位文本/空容器）。"""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return _is_placeholder_text(value)
+    if isinstance(value, (list, tuple, set, dict)):
+        return _is_missing_value(value)
+    return False
+
+
+def normalize_characters(
+    value: Any,
+    *,
+    infer_type_from_string: bool = True,
+    allow_scalar: bool = False,
+    fallback_name_keys: Tuple[str, ...] = (),
+) -> List[Dict[str, Any]]:
+    """characters 规范化：type 仅允许 character/organization，按 (name, type) 去重。
+
+    - `allow_scalar`：单条对象/字符串也接受；
+    - `fallback_name_keys`：`name` 缺失时依次尝试的名称键（不参与附加属性）；
+    - `infer_type_from_string`：字符串条目按组织关键词推断 organization。
+    """
+    if allow_scalar and value is not None and not isinstance(value, (list, tuple)):
+        entries: Sequence[Any] = [value]
+    elif isinstance(value, (list, tuple)):
+        entries = value
+    else:
         return []
 
-    normalized: List[Dict[str, str]] = []
-    seen = set()
-    for entry in value:
-        name = _character_name(entry)
-        if not name or _is_placeholder_text(name):
-            continue
-
+    normalized: List[Dict[str, Any]] = []
+    stored_by_key: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for entry in entries:
+        extra: Dict[str, Any] = {}
+        used_name_key: Optional[str] = None
         if isinstance(entry, dict):
-            item_type = str(entry.get("type") or "character").strip().lower()
-        else:
-            item_type = "organization" if any(k in name for k in _ORG_KEYWORDS) else "character"
-        if item_type not in ("character", "organization"):
-            item_type = "character"
+            name = str(entry.get("name") or "").strip()
+            if not name or _is_placeholder_text(name):
+                name = ""
+                for key in fallback_name_keys:
+                    candidate = str(entry.get(key) or "").strip()
+                    if candidate and not _is_placeholder_text(candidate):
+                        name = candidate
+                        used_name_key = key
+                        break
+            if not name or _is_placeholder_text(name):
+                continue
 
-        key = name.casefold()
-        if key in seen:
+            entity_type = str(entry.get("type") or "character").strip().lower()
+            if entity_type not in ("character", "organization"):
+                entity_type = "character"
+
+            for key, item in entry.items():
+                if key in ("name", "type") or key == used_name_key:
+                    continue
+                if _is_empty_extra_value(item):
+                    continue
+                extra[key] = item.strip() if isinstance(item, str) else item
+        else:
+            name = str(entry or "").strip()
+            if not name or _is_placeholder_text(name):
+                continue
+            if infer_type_from_string and any(k in name for k in _ORG_KEYWORDS):
+                entity_type = "organization"
+            else:
+                entity_type = "character"
+
+        dedup_key = (name.casefold(), entity_type)
+        stored = stored_by_key.get(dedup_key)
+        if stored is not None:
+            # 首次出现的 name 大小写与属性优先，后续重复只回填首次缺失的属性
+            for key, item in extra.items():
+                stored.setdefault(key, item)
             continue
-        seen.add(key)
-        normalized.append({"name": name, "type": item_type})
+
+        item_out: Dict[str, Any] = {"name": name, "type": entity_type}
+        item_out.update(extra)
+        stored_by_key[dedup_key] = item_out
+        normalized.append(item_out)
     return normalized
 
 
@@ -185,7 +290,7 @@ def normalize_structure_metadata(raw: dict) -> dict:
 
     return {
         "scenes": _normalize_text_list(raw.get("scenes")),
-        "characters": _normalize_characters(raw.get("characters")),
+        "characters": normalize_characters(raw.get("characters")),
         "key_points": _normalize_text_list(key_points_source),
         "emotion": _normalize_scalar(raw.get("emotion") if raw.get("emotion") is not None else raw.get("emotional_tone")),
         "goal": _normalize_scalar(raw.get("goal") if raw.get("goal") is not None else raw.get("narrative_goal")),
@@ -206,7 +311,7 @@ def _load_structure(raw_structure: Any) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def _build_characters_info(characters: Sequence[Character]) -> str:
+def _build_characters_info(characters: Sequence[Any]) -> str:
     """项目已有角色/组织清单，供 AI 对齐人名。"""
     if not characters:
         return "暂无已有角色"
@@ -219,9 +324,9 @@ def _build_characters_info(characters: Sequence[Character]) -> str:
 
 
 def _build_batch_prompt(
-    project: Project,
-    characters: Sequence[Character],
-    batch: Sequence[Tuple[Outline, dict]],
+    project: Any,
+    characters: Sequence[Any],
+    batch: Sequence[Tuple[Any, dict]],
     language: str,
 ) -> str:
     """构造单批补全提示词：只要求返回缺失字段的 JSON 数组。"""
@@ -272,8 +377,33 @@ characters 中角色名优先使用【已有角色与组织】里的现成名称
     return append_language_instruction(prompt, language)
 
 
-def _index_response_items(raw: Any) -> Dict[int, dict]:
-    """把 AI 返回（数组，或包着数组的对象）按 order_index 建索引。"""
+def _coerce_order_index(raw_value: Any) -> Optional[int]:
+    """把 AI 返回的 order_index 规整为整数：接受 int、整数值 float 与整数字符串，拒绝 bool/非整数。"""
+    if raw_value is None or isinstance(raw_value, bool):
+        return None
+    if isinstance(raw_value, int):
+        return raw_value
+    if isinstance(raw_value, float):
+        return int(raw_value) if raw_value.is_integer() else None
+    if isinstance(raw_value, str):
+        text = raw_value.strip()
+        if not text:
+            return None
+        try:
+            return int(text)
+        except ValueError:
+            return None
+    return None
+
+
+def _index_response_items(
+    raw: Any, expected_indices: Optional[set[int]] = None
+) -> Dict[int, dict]:
+    """把 AI 返回（数组，或包着数组的对象）按 order_index 建索引。
+
+    无法安全归属的项一律丢弃并告警：非 dict、order_index 缺失/无法解析为整数、未知
+    order_index、重复 order_index（歧义项绝不写回，避免跨大纲误写）。
+    """
     items = raw
     if isinstance(raw, dict):
         items = next((value for value in raw.values() if isinstance(value, list)), None)
@@ -281,14 +411,40 @@ def _index_response_items(raw: Any) -> Dict[int, dict]:
         return {}
 
     indexed: Dict[int, dict] = {}
+    duplicate_indices: set[int] = set()
+    unknown_indices: set[int] = set()
+    invalid_count = 0
     for item in items:
         if not isinstance(item, dict):
+            invalid_count += 1
             continue
-        try:
-            order_index = int(item.get("order_index"))
-        except (TypeError, ValueError):
+        order_index = _coerce_order_index(item.get("order_index"))
+        if order_index is None:
+            invalid_count += 1
+            continue
+        if expected_indices is not None and order_index not in expected_indices:
+            unknown_indices.add(order_index)
+            continue
+        if order_index in indexed:
+            duplicate_indices.add(order_index)
+            indexed.pop(order_index, None)
+            continue
+        if order_index in duplicate_indices:
             continue
         indexed[order_index] = item
+
+    if duplicate_indices:
+        logger.warning(
+            "大纲元数据补全检测到 AI 返回重复 order_index=%s，跳过歧义项避免跨大纲写入",
+            sorted(duplicate_indices),
+        )
+    if unknown_indices:
+        logger.warning(
+            "大纲元数据补全忽略 AI 返回的未知 order_index=%s",
+            sorted(unknown_indices),
+        )
+    if invalid_count:
+        logger.warning("大纲元数据补全忽略 %s 条缺少有效 order_index 的 AI 返回项", invalid_count)
     return indexed
 
 
@@ -305,6 +461,16 @@ def _merge_metadata(structure: dict, item: dict) -> bool:
     return updated
 
 
+def _snapshot_outline(outline: Outline) -> SimpleNamespace:
+    """把 ORM 行拍平成纯数据快照：后续 rollback/commit 使其过期也不会触发隐式 IO。"""
+    return SimpleNamespace(
+        id=outline.id,
+        order_index=outline.order_index,
+        title=outline.title,
+        content=outline.content,
+    )
+
+
 async def fill_missing_metadata(
     db: AsyncSession,
     project_id: str,
@@ -318,6 +484,13 @@ async def fill_missing_metadata(
 ) -> dict:
     """批量补全项目大纲的缺失元数据。
 
+    并发约定：
+    - 同一项目同一时刻只跑一个补全任务（`_project_backfill_lock`）；
+    - AI 调用期间**不持有** `db_write_lock`；
+    - 写回前在 `db_write_lock` 内重读并按最新内容只补仍缺失的字段，因此 AI 等待
+      期间的人工修改或并发补全不会被覆盖；歧义（order_index 重复/缺失/未知）项
+      一律跳过并告警，避免跨大纲误写。
+
     Args:
         db: 数据库会话（每批 commit）。
         project_id: 项目 ID，用于定位大纲、项目上下文与已有角色。
@@ -329,91 +502,183 @@ async def fill_missing_metadata(
 
     Returns:
         {"total": n, "filled": n, "skipped": n, "failed": n}
-        total = skipped（已完整）+ filled（补全成功）+ failed（未补全/批次失败）。
+        total = skipped（已完整）+ filled（补全成功）+ failed（未补全/歧义/批次失败）。
     """
-    project_result = await db.execute(select(Project).where(Project.id == project_id))
-    project = project_result.scalar_one_or_none()
-    if not project:
-        raise ApiError(code="not_found.project")
+    async with _project_backfill_lock(project_id):
+        from app.models.character import Character
+        from app.models.outline import Outline
+        from app.models.project import Project
 
-    query = select(Outline).where(Outline.project_id == project_id)
-    if outline_ids:
-        query = query.where(Outline.id.in_(list(outline_ids)))
-    query = query.order_by(Outline.order_index)
-    outline_result = await db.execute(query)
-    outlines = list(outline_result.scalars().all())
+        await _reset_clean_read_transaction(db)
 
-    total = len(outlines)
-    targets: List[Tuple[Outline, dict]] = []
-    skipped = 0
-    for outline in outlines:
-        structure = _load_structure(outline.structure)
-        if missing_metadata_fields(structure):
-            targets.append((outline, structure))
-        else:
-            skipped += 1
+        project_result = await db.execute(select(Project).where(Project.id == project_id))
+        project = project_result.scalar_one_or_none()
+        if not project:
+            raise ApiError(code="not_found.project")
 
-    filled = 0
-    failed = 0
-    if not targets:
-        return {"total": total, "filled": filled, "skipped": skipped, "failed": failed}
+        query = select(Outline).where(Outline.project_id == project_id)
+        if outline_ids:
+            query = query.where(Outline.id.in_(list(outline_ids)))
+        query = query.order_by(Outline.order_index)
+        outline_result = await db.execute(query)
+        outlines = list(outline_result.scalars().all())
 
-    language = await resolve_user_generation_language(
-        db, getattr(project, "user_id", None), content_language
-    )
-
-    characters_result = await db.execute(
-        select(Character)
-        .where(Character.project_id == project_id)
-        .order_by(Character.name)
-        .limit(MAX_EXISTING_CHARACTERS)
-    )
-    existing_characters = list(characters_result.scalars().all())
-
-    for batch_start in range(0, len(targets), BATCH_SIZE):
-        batch = targets[batch_start:batch_start + BATCH_SIZE]
-        prompt = _build_batch_prompt(project, existing_characters, batch, language)
-
-        try:
-            raw_response = await ai_service.call_with_json_retry(
-                prompt=prompt,
-                max_retries=2,
-                provider=provider,
-                model=model,
-                expected_type="array",
+        total = len(outlines)
+        order_counts = Counter(
+            outline.order_index
+            for outline in outlines
+            if outline.order_index is not None and not isinstance(outline.order_index, bool)
+        )
+        duplicate_order_indices = {idx for idx, count in order_counts.items() if count > 1}
+        for dup_idx in sorted(duplicate_order_indices):
+            dup_ids = [outline.id for outline in outlines if outline.order_index == dup_idx]
+            logger.warning(
+                "大纲元数据补全检测到数据库重复 order_index=%s（project_id=%s, outline_ids=%s），跳过歧义项避免跨大纲写入",
+                dup_idx,
+                project_id,
+                dup_ids,
             )
-        except Exception as exc:  # 单批失败不打断整个任务
-            logger.warning(f"大纲元数据补全批次失败（{len(batch)} 条）: {exc}")
-            raw_response = None
 
-        if raw_response is None:
-            failed += len(batch)
-        else:
-            indexed = _index_response_items(raw_response)
-            batch_filled = 0
-            for outline, structure in batch:
-                item = indexed.get(outline.order_index) if outline.order_index is not None else None
-                if item is not None and _merge_metadata(structure, item):
-                    outline.structure = json.dumps(structure, ensure_ascii=False)
-                    batch_filled += 1
-            try:
-                await db.commit()
-            except Exception as exc:
-                logger.warning(f"大纲元数据写回失败，本批按失败计（{len(batch)} 条）: {exc}")
-                await db.rollback()
-                batch_filled = 0
-            filled += batch_filled
-            failed += len(batch) - batch_filled
-
-        if progress is not None:
-            processed = min(batch_start + len(batch), len(targets))
-            try:
-                await progress(
-                    f"已处理 {processed}/{len(targets)} 条大纲元数据",
-                    processed,
-                    len(targets),
+        skipped = 0
+        failed = 0
+        targets: List[Tuple[SimpleNamespace, dict]] = []
+        for outline in outlines:
+            structure = _load_structure(outline.structure)
+            if not missing_metadata_fields(structure):
+                skipped += 1
+                continue
+            if outline.order_index is None or isinstance(outline.order_index, bool):
+                logger.warning(
+                    "大纲元数据补全跳过缺失 order_index 的大纲（project_id=%s, outline_id=%s）",
+                    project_id,
+                    outline.id,
                 )
-            except Exception as exc:  # 进度回调异常不影响任务结果
-                logger.warning(f"大纲元数据进度回调失败: {exc}")
+                failed += 1
+                continue
+            if outline.order_index in duplicate_order_indices:
+                failed += 1
+                continue
+            targets.append((_snapshot_outline(outline), structure))
+
+        filled = 0
+        if not targets:
+            return {"total": total, "filled": filled, "skipped": skipped, "failed": failed}
+
+        project_snap = SimpleNamespace(
+            id=project.id,
+            user_id=getattr(project, "user_id", None),
+            title=getattr(project, "title", ""),
+            theme=getattr(project, "theme", None),
+            genre=getattr(project, "genre", None),
+            world_time_period=getattr(project, "world_time_period", None),
+            world_location=getattr(project, "world_location", None),
+            world_atmosphere=getattr(project, "world_atmosphere", None),
+            world_rules=getattr(project, "world_rules", None),
+        )
+        lock_user_id = str(getattr(project_snap, "user_id", None) or project_id)
+
+        language = await resolve_user_generation_language(
+            db, project_snap.user_id, content_language
+        )
+
+        characters_result = await db.execute(
+            select(Character)
+            .where(Character.project_id == project_id)
+            .order_by(Character.name)
+            .limit(MAX_EXISTING_CHARACTERS)
+        )
+        character_snaps = [
+            SimpleNamespace(name=char.name, is_organization=getattr(char, "is_organization", False))
+            for char in characters_result.scalars().all()
+        ]
+
+        for batch_start in range(0, len(targets), BATCH_SIZE):
+            batch = targets[batch_start:batch_start + BATCH_SIZE]
+            prompt = _build_batch_prompt(project_snap, character_snaps, batch, language)
+
+            try:
+                raw_response = await ai_service.call_with_json_retry(
+                    prompt=prompt,
+                    max_retries=2,
+                    provider=provider,
+                    model=model,
+                    expected_type="array",
+                )
+            except Exception as exc:  # 单批失败不打断整个任务
+                logger.warning(f"大纲元数据补全批次失败（{len(batch)} 条）: {exc}")
+                raw_response = None
+
+            if raw_response is None:
+                failed += len(batch)
+            else:
+                expected_indices = {snap.order_index for snap, _ in batch}
+                indexed = _index_response_items(raw_response, expected_indices=expected_indices)
+                batch_filled = 0
+                batch_skipped = 0
+                batch_failed = 0
+                async with db_write_lock(lock_user_id):
+                    await _reset_clean_read_transaction(db)
+                    batch_ids = [snap.id for snap, _ in batch]
+                    fresh_result = await db.execute(
+                        select(Outline)
+                        .where(Outline.project_id == project_id, Outline.id.in_(batch_ids))
+                        .execution_options(populate_existing=True)
+                    )
+                    fresh_by_id = {row.id: row for row in fresh_result.scalars().all()}
+                    for snap, _ in batch:
+                        fresh_outline = fresh_by_id.get(snap.id)
+                        if fresh_outline is None:
+                            logger.warning(
+                                "大纲元数据补全重读未找到大纲（project_id=%s, outline_id=%s），按失败计",
+                                project_id,
+                                snap.id,
+                            )
+                            batch_failed += 1
+                            continue
+                        if fresh_outline.order_index != snap.order_index:
+                            logger.warning(
+                                "大纲元数据补全检测到 order_index 变化（project_id=%s, outline_id=%s, expected=%s, actual=%s），按失败计",
+                                project_id,
+                                snap.id,
+                                snap.order_index,
+                                fresh_outline.order_index,
+                            )
+                            batch_failed += 1
+                            continue
+                        latest_structure = _load_structure(fresh_outline.structure)
+                        if not missing_metadata_fields(latest_structure):
+                            # AI 等待期间已被其他会话补全：保留其内容，不覆盖
+                            batch_skipped += 1
+                            continue
+                        item = indexed.get(snap.order_index)
+                        if item is not None and _merge_metadata(latest_structure, item):
+                            fresh_outline.structure = json.dumps(latest_structure, ensure_ascii=False)
+                            batch_filled += 1
+                        else:
+                            batch_failed += 1
+                    if batch_filled > 0:
+                        try:
+                            await db.commit()
+                        except Exception as exc:
+                            logger.warning(
+                                f"大纲元数据写回失败，本批按失败计（{batch_filled} 条）: {exc}"
+                            )
+                            await db.rollback()
+                            batch_failed += batch_filled
+                            batch_filled = 0
+                filled += batch_filled
+                skipped += batch_skipped
+                failed += batch_failed
+
+            if progress is not None:
+                processed = min(batch_start + len(batch), len(targets))
+                try:
+                    await progress(
+                        f"已处理 {processed}/{len(targets)} 条大纲元数据",
+                        processed,
+                        len(targets),
+                    )
+                except Exception as exc:  # 进度回调异常不影响任务结果
+                    logger.warning(f"大纲元数据进度回调失败: {exc}")
 
     return {"total": total, "filled": filled, "skipped": skipped, "failed": failed}

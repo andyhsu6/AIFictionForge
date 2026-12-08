@@ -270,3 +270,32 @@ def test_read_side_does_not_fake_estimated_words():
     assert resolve_plan(_Chapter(None, json.dumps({"key_events": ["A"]})))["estimated_words"] == 0
     assert from_expansion_plan({"key_events": ["A"]})["estimated_words"] == 0
 
+
+# ==================== 跨来源去重 ====================
+
+
+def test_from_structure_dedupes_characters_case_insensitively_by_name_and_type():
+    plan = from_structure({
+        "characters": [
+            {"name": "RoleA", "type": "character"},
+            {"name": "rolea", "type": "character"},
+            {"name": "RoleA", "type": "organization"},
+            {"name": "ROLEA", "type": "ORGANIZATION"},
+            "青云宗",
+            "青云宗",
+        ],
+    })
+
+    assert plan["character_focus"] == ["RoleA"]
+    assert plan["organization_focus"] == ["RoleA", "青云宗"]
+
+
+def test_from_expansion_plan_dedupes_character_and_organization_focus_case_insensitively():
+    plan = from_expansion_plan({
+        "character_focus": ["RoleA", "rolea", "未设定", "RoleB"],
+        "organization_focus": ["GuildA", "guilda", "未知", "GuildB"],
+    })
+
+    assert plan["character_focus"] == ["RoleA", "RoleB"]
+    assert plan["organization_focus"] == ["GuildA", "GuildB"]
+

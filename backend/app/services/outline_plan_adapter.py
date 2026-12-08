@@ -21,6 +21,8 @@ from __future__ import annotations
 import json
 from typing import Any, Optional
 
+from app.services.outline_metadata_service import normalize_characters
+
 PLACEHOLDER_VALUES = {"", "未设定", "未知", "待定", "无", "none", "n/a"}
 
 #: 适配层认识的全部键（含输入别名），写入侧据此区分「未识别的旧键」。
@@ -90,26 +92,25 @@ def _to_int(value: Any) -> int:
         return 0
 
 
-def _split_characters(value: Any) -> tuple[list[str], list[str]]:
-    """拆分角色/组织名称；兼容 string[] 与 [{name, type}] 两种形态。"""
+def _split_characters(
+    value: Any,
+    *,
+    infer_type_from_string: bool = False,
+) -> tuple[list[str], list[str]]:
+    """拆分并去重角色/组织名称；复用 outline_metadata_service.normalize_characters 统一规则。"""
+    entries = normalize_characters(
+        value,
+        infer_type_from_string=infer_type_from_string,
+        allow_scalar=True,
+        fallback_name_keys=("content", "title"),
+    )
     characters: list[str] = []
     organizations: list[str] = []
-    if not value:
-        return characters, organizations
-    items = value if isinstance(value, (list, tuple)) else [value]
-    for item in items:
-        if isinstance(item, dict):
-            name = _text(item.get("name") or item.get("content") or item.get("title"))
-            if not name:
-                continue
-            if item.get("type") == "organization":
-                organizations.append(name)
-            else:
-                characters.append(name)
+    for entry in entries:
+        if entry["type"] == "organization":
+            organizations.append(entry["name"])
         else:
-            name = _text(item)
-            if name:
-                characters.append(name)
+            characters.append(entry["name"])
     return characters, organizations
 
 
@@ -185,7 +186,10 @@ def from_structure(
 ) -> dict:
     """把 1-1 的 `outline.structure` 转成 canonical plan。"""
     data = structure if isinstance(structure, dict) else {}
-    characters, organizations = _split_characters(data.get("characters"))
+    # 1-1 structure.characters 历史含纯字符串条目，与 outlines/metadata_service 一致按组织关键词推断
+    characters, organizations = _split_characters(
+        data.get("characters"), infer_type_from_string=True
+    )
     return _finalize(
         # 章节摘要优先；structure 自带的 summary 仅作兜底
         plot_summary=_text(summary) or data.get("summary"),
@@ -209,8 +213,17 @@ def from_expansion_plan(plan: Optional[dict], *, summary: str = "") -> dict:
     `plot_summary` 只在 summary 为空时兜底。
     """
     data = plan if isinstance(plan, dict) else {}
-    characters, organizations = _split_characters(data.get("character_focus"))
-    organizations = organizations or _text_list(data.get("organization_focus"))
+    characters, organizations = _split_characters(
+        data.get("character_focus"), infer_type_from_string=False
+    )
+    if not organizations:
+        org_entries = normalize_characters(
+            data.get("organization_focus"),
+            infer_type_from_string=False,
+            allow_scalar=True,
+            fallback_name_keys=("content", "title", "event"),
+        )
+        organizations = [entry["name"] for entry in org_entries]
     return _finalize(
         plot_summary=_text(summary) or data.get("plot_summary"),
         key_events=_text_list(data.get("key_events")) or data.get("key_points"),
