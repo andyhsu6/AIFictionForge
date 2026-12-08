@@ -28,7 +28,6 @@ from app.services.agent_plan_schema import (
     plannable_tool_names,
     validate_plan,
 )
-from app.services.ai_service import is_thinking_model
 from app.services.project_agent_service import (
     PLAN_MODE_INSTRUCTION,
     ProjectAgentService,
@@ -329,12 +328,11 @@ async def db_session(db_engine):
 
 
 class _FakeAgentAIService(AgentAIServiceStub):
-    """假 AI 出口：忠实复刻服务层用到的公开出口（provider / 思考型判断）。
+    """假 AI 出口：忠实复刻服务层用到的公开出口（provider）。
 
     预算窗口面继承自 `AgentAIServiceStub`（本文件另用 autouse fixture 钉住 60000，
-    见 `stub_history_budget`，那层隔离保留）。思考型判断必须真的读
-    `default_model` / `base_url`：本文件 issue #77 的用例
-    会逐次改这两个字段，恒 False 的桩会让那些断言真空通过。
+    见 `stub_history_budget`，那层隔离保留）。issue #278 起服务层不再按模型名
+    预判思考型，400 降级由 OpenAIClient 实测学习。
     """
 
     def __init__(self, *, default_model: str = "mock-model", base_url: str = "") -> None:
@@ -343,9 +341,6 @@ class _FakeAgentAIService(AgentAIServiceStub):
 
     def resolve_dispatch_provider(self, provider=None) -> str:
         return "openai"
-
-    def is_thinking_model_active(self) -> bool:
-        return is_thinking_model(self.default_model, self.base_url)
 
 
 @pytest.fixture
@@ -680,11 +675,11 @@ async def _closing_turn_calls(
 
 
 @pytest.mark.anyio
-async def test_thinking_model_closing_round_uses_auto_tool_choice(env):
-    """思考型模型（deepseek 名 / commandcode 网关）拒收 required ⇒ 收口轮必须回退 auto。
+async def test_closing_round_tool_choice_is_independent_of_model_name_and_gateway(env):
+    """issue #278：服务层不再按模型名或网关域名猜测 tool_choice。
 
-    收口轮工具集只留 propose_plan，auto 不削弱"模型仍能提交计划"的能力，
-    只解除网关对强制 tool_choice 的硬拒绝。
+    收口轮对支持 required 的 provider（openai/anthropic）统一发送 required；
+    若实际网关在运行期以 400 拒收，则由 OpenAIClient 按 (base_url, model) 记忆并原地降级为 auto。
     """
     calls = await _closing_turn_calls(
         env, model="deepseek-v4-flash", base_url="https://api.commandcode.ai/v1"
@@ -694,7 +689,7 @@ async def test_thinking_model_closing_round_uses_auto_tool_choice(env):
     assert [item["function"]["name"] for item in closing["tools"]] == [
         PROPOSE_PLAN_TOOL_NAME
     ]
-    assert closing["tool_choice"] == "auto"
+    assert closing["tool_choice"] == "required"
 
 
 @pytest.mark.anyio

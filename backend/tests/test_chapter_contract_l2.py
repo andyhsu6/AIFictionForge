@@ -256,44 +256,39 @@ async def test_run_contract_check_l2_degrades_safely_without_leaking_content(
 
 
 @pytest.mark.anyio
-async def test_run_contract_check_l2_thinking_vs_normal_model_budget() -> None:
-    # 1. 显式传入 deepseek-reasoner -> max_tokens=None
-    ai_reasoner = _FakeAIService(response={"content": '{"issues": []}'})
-    await run_contract_check_l2(
-        ai_service=ai_reasoner,
-        content="段落占位一。",
-        model="deepseek-reasoner",
-        max_tokens=512,
-    )
-    assert ai_reasoner.calls[0]["max_tokens"] is None
+async def test_run_contract_check_l2_delegates_budget_without_model_name_branch() -> None:
+    # issue #278：不再按模型名/网关域名分支决定 max_tokens。
+    # 1. 未显式传 max_tokens 时，所有模型统一传 None（交由 AIService 窗口分档预算管理）
+    for model, base_url in (
+        ("deepseek-reasoner", "https://api.example.com/v1"),
+        ("standard-model", "https://gateway.commandcode.ai/v1"),
+        ("standard-model", "https://api.example.com/v1"),
+    ):
+        ai = _FakeAIService(
+            response={"content": '{"issues": []}'},
+            default_model=model,
+            base_url=base_url,
+        )
+        await run_contract_check_l2(
+            ai_service=ai,
+            content="段落占位。",
+            model=model,
+        )
+        assert ai.calls[0]["max_tokens"] is None
 
-    # 2. 网关含 commandcode.ai -> max_tokens=None
-    ai_commandcode = _FakeAIService(
+    # 2. 显式传入 max_tokens 时，无论模型名如何都原样透传
+    ai_explicit = _FakeAIService(
         response={"content": '{"issues": []}'},
-        default_model="standard-model",
+        default_model="deepseek-reasoner",
         base_url="https://gateway.commandcode.ai/v1",
     )
     await run_contract_check_l2(
-        ai_service=ai_commandcode,
-        content="段落占位二。",
-        model=None,
+        ai_service=ai_explicit,
+        content="段落占位显式预算。",
+        model="deepseek-reasoner",
         max_tokens=512,
     )
-    assert ai_commandcode.calls[0]["max_tokens"] is None
-
-    # 3. 普通模型 -> 保留 max_tokens=512
-    ai_normal = _FakeAIService(
-        response={"content": '{"issues": []}'},
-        default_model="standard-model",
-        base_url="https://api.example.com/v1",
-    )
-    await run_contract_check_l2(
-        ai_service=ai_normal,
-        content="段落占位三。",
-        model="standard-model",
-        max_tokens=512,
-    )
-    assert ai_normal.calls[0]["max_tokens"] == 512
+    assert ai_explicit.calls[0]["max_tokens"] == 512
 
 
 class _FakeStreamAIService:

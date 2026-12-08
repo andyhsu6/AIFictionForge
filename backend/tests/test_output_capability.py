@@ -24,7 +24,6 @@ from app.services.ai_service import (
     AIService,
     THINKING_MODEL_DEFAULT_MAX_TOKENS,
     detect_context_window,
-    is_thinking_model,
 )
 
 MEASURED_GW = "https://api.commandcode.ai/provider/v1"
@@ -79,12 +78,6 @@ def test_characterization_context_window_prefers_longer_key():
     # gpt-4o / gpt-4.1 必须先于 gpt-4 命中（按键长度降序解析）
     assert detect_context_window("gpt-4o") == 128000
     assert detect_context_window("gpt-4.1") == 1047576
-
-
-def test_characterization_is_thinking_model_by_name_and_gateway():
-    assert is_thinking_model("deepseek-v4-flash", "https://api.commandcode.ai/v1") is True
-    assert is_thinking_model("deepseek-r1", "https://api.openai.com/v1") is True
-    assert is_thinking_model("gpt-4o", "https://api.openai.com/v1") is False
 
 
 def test_characterization_thinking_default_budget_constant():
@@ -210,6 +203,8 @@ def test_name_based_output_registry_is_gone():
     for symbol in (
         "detect_max_output_tokens",
         "ensure_thinking_model_min_tokens",
+        "resolve_effective_max_tokens",
+        "is_thinking_model",
         "_KNOWN_OUTPUT_LIMITS",
         "_DEFAULT_MAX_OUTPUT_TOKENS",
     ):

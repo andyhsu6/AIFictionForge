@@ -16,7 +16,6 @@ from typing import Any, Optional, Sequence
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.logger import get_logger
-from app.services.ai_service import is_thinking_model
 from app.services.chapter_verify_gate import SOURCE_PRIORITY, run_chapter_verify_gate_l1
 from app.services.partial_rewrite_helpers import (
     _clean_partial_generated_text,
@@ -314,10 +313,6 @@ async def run_surgical_self_heal(
     sanitized_style = strip_anchor_block(style_content) or None
     world_rules = getattr(project, "world_rules", None)
 
-    effective_model = model or getattr(ai_service, "default_model", None)
-    base_url = getattr(ai_service, "base_url", None)
-    thinking = is_thinking_model(effective_model, base_url)
-
     def _rollback(reason: str) -> tuple[str, dict[str, Any]]:
         rolled_report = copy.deepcopy(initial_copy)
         rolled_report["self_heal"] = _make_self_heal_summary(
@@ -352,7 +347,8 @@ async def run_surgical_self_heal(
             world_rules=world_rules,
             content_language=content_language,
         )
-        max_tokens = None if thinking else max(512, orig_len * 3)
+        # 统一交由 AIService 窗口分档预算管理，不再按模型名或字数硬算 max_tokens（issue #278）
+        max_tokens: Optional[int] = None
 
         remaining: Optional[float] = None
         if deadline is not None:
