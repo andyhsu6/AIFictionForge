@@ -72,10 +72,17 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"后台任务表检查失败（不影响启动）: {e}")
 
+    from app.api.chapters import start_batch_live_patrol, stop_batch_live_patrol
+
+    batch_patrol_task = start_batch_live_patrol()
+
     logger.info("应用启动完成")
-    
+
     yield
-    
+
+    # issue #331：停止批量任务存活巡检
+    await stop_batch_live_patrol(batch_patrol_task)
+
     # 清理MCP插件
     await mcp_client.cleanup()
     

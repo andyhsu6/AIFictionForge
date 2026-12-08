@@ -1,7 +1,7 @@
 """章节管理API"""
 from fastapi import APIRouter, Depends, HTTPException, Request, Query, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy import select, func, update
+from sqlalchemy import select, func, update, case, or_
 from sqlalchemy.orm import selectinload
 import json
 import asyncio
@@ -138,6 +138,15 @@ batch_background_tasks: set[asyncio.Task] = set()
 # worker 误标为「服务重启」（锁表时心跳写不进去，但协程并没有消失）。
 batch_background_tasks_by_id: Dict[str, asyncio.Task] = {}
 
+# issue #331：记录存活 worker 首次心跳失联的基准时间，避免 recovery 补刷 heartbeat_at
+# 把累计失联时长归零。仅在真实心跳写库成功、主协程推进进度或协程结束时清除。
+_batch_live_stale_since: Dict[str, datetime] = {}
+# 内部防串味：记录当前失联计时对应的协程对象，避免同 batch_id 复用于新协程时沿用旧计时
+_batch_live_stale_tasks: Dict[str, asyncio.Task] = {}
+# 内部去重：避免高频轮询在跨越 2x 阈值但未到下次心跳补刷点时重复刷屏 ERROR 日志
+_batch_live_stale_error_logged: set[str] = set()
+
+
 def _read_positive_int_env(name: str, default: int) -> int:
     """读取正整数环境变量；缺失/非数字/非正数时回落默认值。"""
     raw = (os.getenv(name) or "").strip()
@@ -166,6 +175,51 @@ ANALYSIS_TASK_STALE_SECONDS = _read_positive_int_env(
 # —— ticker（_batch_heartbeat_loop）每 60s 独立刷新心跳，协程长时间执行也不会窒息；
 # 只有 worker 整体消失（重启/被杀）时心跳才会停止。模块常量便于测试 monkeypatch。
 BATCH_STALE_MINUTES = 10
+# 存活 worker 持续失联达到该阈值（分钟）后，写入用户可见的可取消提示到 error_message，
+# 仍保持 status='running' 不误杀真实存活协程（issue #331）。
+BATCH_LIVE_STALE_ALERT_MINUTES = _read_positive_int_env(
+    "BATCH_LIVE_STALE_ALERT_MINUTES", 60
+)
+# 存活批量任务后台轻量巡检间隔（秒）；内存中无活跃任务时零 DB 查询。
+BATCH_LIVE_PATROL_INTERVAL_SECONDS = _read_positive_int_env(
+    "BATCH_LIVE_PATROL_INTERVAL_SECONDS", 300
+)
+_BATCH_LIVE_STALE_HINT_PREFIX = "批量生成任务长时间未收到心跳更新"
+
+
+def _batch_now() -> datetime:
+    """批量任务看门狗当前时间入口（本地 naive，便于测试 monkeypatch 推进时钟）。"""
+    return datetime.now()
+
+
+def _format_live_stale_hint(stale_minutes: float) -> str:
+    return (
+        f"{_BATCH_LIVE_STALE_HINT_PREFIX}（已持续约 {int(stale_minutes)} 分钟），"
+        "后台协程仍在运行但可能卡住；若长时间无进展，可手动取消后重试"
+    )
+
+
+def _clear_live_stale_tracking(batch_id: str) -> bool:
+    """清理存活任务失联计时状态，返回此前是否处于失联跟踪中。"""
+    had = _batch_live_stale_since.pop(batch_id, None) is not None
+    _batch_live_stale_tasks.pop(batch_id, None)
+    _batch_live_stale_error_logged.discard(batch_id)
+    return had
+
+
+def _clear_live_stale_hint_expr():
+    """SQLAlchemy 表达式：仅当 error_message 是本模块写入的失联提示时置空，保留其他真实错误。"""
+    return case(
+        (
+            BatchGenerationTask.error_message.like(
+                f"{_BATCH_LIVE_STALE_HINT_PREFIX}%"
+            ),
+            None,
+        ),
+        else_=BatchGenerationTask.error_message,
+    )
+
+
 # 心跳 ticker 间隔（秒）。单章可能包含 600s 同步分析 + 生成 + 退避，必须远小于阈值。
 BATCH_HEARTBEAT_INTERVAL_SECONDS = 60
 # 流式生成门禁/L2 等待期间 SSE 心跳保活间隔（秒），避免代理或前端误判假死/断流。
@@ -370,6 +424,7 @@ def _on_batch_generation_task_done(
     batch_background_tasks.discard(task)
     if batch_background_tasks_by_id.get(batch_id) is task:
         batch_background_tasks_by_id.pop(batch_id, None)
+        _clear_live_stale_tracking(batch_id)
     if task.cancelled():
         return
     exc = task.exception()  # 必须取走，否则 Task exception was never retrieved
@@ -428,10 +483,14 @@ async def _batch_heartbeat_loop(
                             BatchGenerationTask.id == batch_id,
                             BatchGenerationTask.status == "running",
                         )
-                        .values(heartbeat_at=datetime.now())
+                        .values(
+                            heartbeat_at=_batch_now(),
+                            error_message=_clear_live_stale_hint_expr(),
+                        )
                         .execution_options(synchronize_session=False)
                     )
                     await session.commit()
+                    _clear_live_stale_tracking(batch_id)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -482,6 +541,7 @@ def _spawn_batch_generation(
     task = asyncio.create_task(_run_with_heartbeat())
     batch_background_tasks.add(task)
     batch_background_tasks_by_id[batch_id] = task
+    _clear_live_stale_tracking(batch_id)
     task.add_done_callback(
         lambda finished: _on_batch_generation_task_done(
             finished, batch_id=batch_id, user_id=user_id
@@ -3406,6 +3466,7 @@ async def _recover_stale_batch_tasks(
     tasks: list[BatchGenerationTask],
     *,
     stale_minutes: Optional[int] = None,
+    live_stale_alert_minutes: Optional[int] = None,
 ) -> set[str]:
     """将心跳超时的批量生成任务原子地恢复为失败状态。
 
@@ -3415,12 +3476,21 @@ async def _recover_stale_batch_tasks(
     issue #327：判死前先查进程内注册表 `batch_background_tasks_by_id`。SQLite 写锁被
     长时间占用时心跳根本写不进库，但协程仍在本进程运行——这类任务只补刷心跳，绝不
     误标「服务重启」。worker 真消失时注册表为空，行为与原先一致。
+
+    issue #331：补刷心跳不得把「累计失联时长」归零。存活 worker 首次被判失联的基准
+    时间记入 `_batch_live_stale_since`，超过告警阈值只写用户可见的可取消提示，仍保持
+    running 不误杀；真实心跳写库成功后才由调用方清除计时。
     """
     minutes = BATCH_STALE_MINUTES if stale_minutes is None else stale_minutes
-    now = datetime.now()
+    alert_minutes = (
+        BATCH_LIVE_STALE_ALERT_MINUTES
+        if live_stale_alert_minutes is None
+        else live_stale_alert_minutes
+    )
+    now = _batch_now()
     cutoff = now - timedelta(minutes=minutes)
     recovered_ids: set[str] = set()
-    live_task_ids: list[str] = []
+    live_updates: Dict[str, Dict[str, Any]] = {}
 
     for task in tasks:
         if task.status != "running":
@@ -3428,23 +3498,108 @@ async def _recover_stale_batch_tasks(
         # 回退链不含 created_at：created_at 存 UTC，其余是本地 naive，混用会早杀 8 小时；
         # 进入 running 时必然写 started_at。
         reference_time = task.heartbeat_at or task.started_at
-        if not reference_time or reference_time >= cutoff:
-            continue
-
         live = batch_background_tasks_by_id.get(task.id)
-        if live is not None and not live.done():
-            live_task_ids.append(task.id)
-            stale_for = (now - reference_time).total_seconds() / 60
-            if stale_for >= minutes * 2:
+        is_live = live is not None and not live.done()
+
+        if is_live:
+            # 同 batch_id 复用到新协程时，旧的失联计时不得沿用
+            if (
+                _batch_live_stale_tasks.get(task.id) is not None
+                and _batch_live_stale_tasks.get(task.id) is not live
+            ):
+                _clear_live_stale_tracking(task.id)
+
+            tracked_stale_since = _batch_live_stale_since.get(task.id)
+            heartbeat_is_stale = bool(reference_time and reference_time < cutoff)
+            if not heartbeat_is_stale and tracked_stale_since is None:
+                continue
+
+            stale_since = (
+                tracked_stale_since
+                if tracked_stale_since is not None
+                else reference_time
+            )
+            _batch_live_stale_since[task.id] = stale_since
+            _batch_live_stale_tasks[task.id] = live
+            stale_for = max(0.0, (now - stale_since).total_seconds() / 60)
+
+            already_has_hint = (task.error_message or "").startswith(
+                _BATCH_LIVE_STALE_HINT_PREFIX
+            )
+            can_write_hint = task.error_message is None or already_has_hint
+            reached_alert = stale_for >= alert_minutes
+            reached_2x = stale_for >= minutes * 2
+            hint_to_write = (
+                _format_live_stale_hint(stale_for)
+                if (
+                    reached_alert
+                    and can_write_hint
+                    and (not already_has_hint or heartbeat_is_stale)
+                )
+                else None
+            )
+
+            if reached_alert and (
+                (can_write_hint and not already_has_hint) or heartbeat_is_stale
+            ):
+                hint_note = (
+                    "已写入可取消提示"
+                    if hint_to_write is not None
+                    else "保留既有错误信息"
+                )
+                if reached_2x:
+                    _batch_live_stale_error_logged.add(task.id)
+                    logger.error(
+                        "❌ 批量任务 worker 仍存活但心跳已累计失联 %.0f 分钟"
+                        "（超过告警阈值 %d 分钟，%s）: %s",
+                        stale_for,
+                        alert_minutes,
+                        hint_note,
+                        task.id,
+                    )
+                else:
+                    logger.warning(
+                        "⚠️ 批量任务 worker 仍存活但心跳已累计失联 %.0f 分钟"
+                        "（超过告警阈值 %d 分钟，%s）: %s",
+                        stale_for,
+                        alert_minutes,
+                        hint_note,
+                        task.id,
+                    )
+            elif reached_2x and (
+                heartbeat_is_stale or task.id not in _batch_live_stale_error_logged
+            ):
+                _batch_live_stale_error_logged.add(task.id)
                 logger.error(
-                    "❌ 批量任务 worker 仍存活但心跳已陈旧 %.0f 分钟（疑似持锁或卡死）: %s",
+                    "❌ 批量任务 worker 仍存活但心跳已累计失联 %.0f 分钟"
+                    "（疑似持锁或卡死）: %s",
                     stale_for,
                     task.id,
                 )
-            else:
+            elif heartbeat_is_stale:
                 logger.warning(
-                    "⚠️ 批量任务心跳陈旧但 worker 仍存活，跳过陈旧回收: %s", task.id
+                    "⚠️ 批量任务心跳陈旧但 worker 仍存活，跳过陈旧回收"
+                    "（累计失联 %.0f 分钟）: %s",
+                    stale_for,
+                    task.id,
                 )
+
+            if heartbeat_is_stale or hint_to_write is not None:
+                live_updates[task.id] = {
+                    "refresh_heartbeat": heartbeat_is_stale,
+                    "error_message": hint_to_write,
+                }
+            # 存活 worker 绝不标 failed
+            continue
+
+        tracked_stale_since = _batch_live_stale_since.get(task.id)
+        _clear_live_stale_tracking(task.id)
+        effective_ref = (
+            min(reference_time, tracked_stale_since)
+            if (reference_time and tracked_stale_since)
+            else (reference_time or tracked_stale_since)
+        )
+        if not effective_ref or effective_ref >= cutoff:
             continue
 
         result = await db.execute(
@@ -3465,28 +3620,7 @@ async def _recover_stale_batch_tasks(
         if result.rowcount:
             recovered_ids.add(task.id)
 
-    # 存活 worker 的补刷：单独提交，且失败不得影响后续判定（锁表时可能写不进去）。
-    if live_task_ids:
-        try:
-            await db.execute(
-                update(BatchGenerationTask)
-                .where(
-                    BatchGenerationTask.id.in_(live_task_ids),
-                    BatchGenerationTask.status == "running",
-                )
-                .values(heartbeat_at=now)
-                .execution_options(synchronize_session=False)
-            )
-            await db.commit()
-            for task in tasks:
-                if task.id in live_task_ids:
-                    # 已用 UPDATE 落库；这里只同步内存快照，避免把请求会话的 ORM 对象
-                    # 标脏（万一后续 commit 会带出一次计划外 UPDATE）。
-                    set_committed_value(task, "heartbeat_at", now)
-        except Exception as exc:  # noqa: BLE001 - 补刷失败只降级为日志
-            await db.rollback()
-            logger.warning(f"⚠️ 补刷存活批量任务心跳失败: {exc}")
-
+    # 先提交僵尸回收，避免后续存活补刷异常 rollback 误伤已回收的僵尸任务。
     if recovered_ids:
         await db.commit()
         for task in tasks:
@@ -3494,7 +3628,124 @@ async def _recover_stale_batch_tasks(
                 await db.refresh(task)
         logger.warning(f"自动恢复陈旧批量生成任务: {len(recovered_ids)} 个")
 
+    # 存活 worker 的补刷/告警：独立事务，失败不得影响已提交的回收结果。
+    if live_updates:
+        try:
+            for task_id, spec in live_updates.items():
+                values: Dict[str, Any] = {}
+                if spec.get("refresh_heartbeat"):
+                    values["heartbeat_at"] = now
+                hint = spec.get("error_message")
+                if hint is not None:
+                    # 并发下绝不覆盖真实错误：仅当原值为空或本模块提示时才写入
+                    values["error_message"] = case(
+                        (
+                            or_(
+                                BatchGenerationTask.error_message.is_(None),
+                                BatchGenerationTask.error_message.like(
+                                    f"{_BATCH_LIVE_STALE_HINT_PREFIX}%"
+                                ),
+                            ),
+                            hint,
+                        ),
+                        else_=BatchGenerationTask.error_message,
+                    )
+                if not values:
+                    continue
+                await db.execute(
+                    update(BatchGenerationTask)
+                    .where(
+                        BatchGenerationTask.id == task_id,
+                        BatchGenerationTask.status == "running",
+                    )
+                    .values(**values)
+                    .execution_options(synchronize_session=False)
+                )
+                await db.commit()
+                for task in tasks:
+                    if task.id != task_id:
+                        continue
+                    if spec.get("refresh_heartbeat"):
+                        set_committed_value(task, "heartbeat_at", now)
+                    if hint is not None and (
+                        task.error_message is None
+                        or task.error_message.startswith(
+                            _BATCH_LIVE_STALE_HINT_PREFIX
+                        )
+                    ):
+                        set_committed_value(task, "error_message", hint)
+        except Exception as exc:  # noqa: BLE001 - 补刷失败只降级为日志
+            await db.rollback()
+            logger.warning(
+                f"⚠️ 补刷存活批量任务心跳/失联提示失败: {exc}"
+            )
+
     return recovered_ids
+
+
+async def _patrol_live_batch_tasks_once(*, engine=None) -> set[str]:
+    """轻量巡检一次：仅当内存中有存活批量协程时才查库，否则零开销。"""
+    active_ids = [
+        bid
+        for bid, task in list(batch_background_tasks_by_id.items())
+        if not task.done()
+    ]
+    if not active_ids:
+        return set()
+
+    if engine is None:
+        from app.database import get_engine as _get_engine
+
+        target_engine = await _get_engine("system")
+    else:
+        target_engine = engine
+
+    factory = async_sessionmaker(
+        target_engine, class_=AsyncSession, expire_on_commit=False
+    )
+    async with factory() as session:
+        result = await session.execute(
+            select(BatchGenerationTask).where(
+                BatchGenerationTask.id.in_(active_ids),
+                BatchGenerationTask.status == "running",
+            )
+        )
+        tasks = list(result.scalars().all())
+        if not tasks:
+            return set()
+        return await _recover_stale_batch_tasks(session, tasks)
+
+
+async def _batch_live_patrol_loop(
+    interval: float = BATCH_LIVE_PATROL_INTERVAL_SECONDS,
+) -> None:
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await _patrol_live_batch_tasks_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 巡检失败不得终止循环
+            logger.warning(f"⚠️ 批量任务存活巡检失败: {exc}")
+
+
+def start_batch_live_patrol(interval: Optional[float] = None) -> asyncio.Task:
+    patrol_interval = (
+        BATCH_LIVE_PATROL_INTERVAL_SECONDS if interval is None else interval
+    )
+    return asyncio.create_task(_batch_live_patrol_loop(patrol_interval))
+
+
+async def stop_batch_live_patrol(patrol_task: Optional[asyncio.Task]) -> None:
+    if patrol_task is None:
+        return
+    patrol_task.cancel()
+    try:
+        await patrol_task
+    except asyncio.CancelledError:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"⚠️ 批量任务存活巡检停止异常: {exc}")
 
 
 @router.post("/{chapter_id}/generate-background-legacy", summary="AI创作章节内容（后台任务，遗留重复实现）")
@@ -5251,6 +5502,7 @@ async def cancel_batch_generation(
         )
     await db.refresh(task)
 
+    _clear_live_stale_tracking(batch_id)
     logger.info(f"🛑 批量生成任务已取消: {batch_id}")
     
     return {
@@ -5269,10 +5521,14 @@ async def _touch_batch_heartbeat(db_session: AsyncSession, batch_id: str) -> Non
             BatchGenerationTask.id == batch_id,
             BatchGenerationTask.status == "running",
         )
-        .values(heartbeat_at=datetime.now())
+        .values(
+            heartbeat_at=_batch_now(),
+            error_message=_clear_live_stale_hint_expr(),
+        )
         .execution_options(synchronize_session=False)
     )
     await db_session.commit()
+    _clear_live_stale_tracking(batch_id)
 
 
 async def _update_batch_status_if_in(
@@ -5295,6 +5551,9 @@ async def _update_batch_status_if_in(
     }
     if error_message is not None:
         values["error_message"] = error_message
+    elif status == "completed":
+        # issue #331：成功完成的任务绝不残留此前的存活失联告警文案
+        values["error_message"] = _clear_live_stale_hint_expr()
     if clear_current:
         values["current_chapter_id"] = None
         values["current_chapter_number"] = None
@@ -5614,7 +5873,13 @@ async def execute_batch_generation_in_order(
                         async with write_lock:
                             task.completed_chapters += 1
                             task.current_retry_count = 0
+                            task.heartbeat_at = _batch_now()
+                            if (task.error_message or "").startswith(
+                                _BATCH_LIVE_STALE_HINT_PREFIX
+                            ):
+                                task.error_message = None
                             await db_session.commit()
+                            _clear_live_stale_tracking(batch_id)
                         chapter_counted = True
                     
                     # 如果启用同步分析
@@ -5673,7 +5938,13 @@ async def execute_batch_generation_in_order(
                     # 成功路径把重试计数归零落库（经历分析重试成功时尤其需要）。
                     async with write_lock:
                         task.current_retry_count = 0
+                        task.heartbeat_at = _batch_now()
+                        if (task.error_message or "").startswith(
+                            _BATCH_LIVE_STALE_HINT_PREFIX
+                        ):
+                            task.error_message = None
                         await db_session.commit()
+                        _clear_live_stale_tracking(batch_id)
 
                     logger.info(f"✅ 进度: {task.completed_chapters}/{task.total_chapters}")
                     
