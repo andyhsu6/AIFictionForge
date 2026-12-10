@@ -68,7 +68,7 @@
 - 🧠 **Story memory & semantic search**: per-project long-term memory backed by ChromaDB and local ONNX embeddings, with semantic search and data-consistency check/repair.
 
 ### Project Agent, Extensibility & Deployment
-- 🧭 **Project Agent & Plan Runner**: conversational project assistant with preflight dry-run validation, multi-step plan approval, server-side execution, and cancellation controls (see [plan runner semantics](docs/plan-runner-semantics.md)).
+- 🧭 **Project Creative Advisor (Project Agent)**: conversational story editor & lore advisor for querying chapters, outlines, characters, worldbuilding, foreshadowing, and consistency, with manual confirmation cards for lightweight lore edits.
 - 🛠️ **Writing skills & MCP plugins**: bundled writing skills (scan, analyze, write, deslop), skill chat & management, and MCP plugin integration.
 - 🤖 **Multiple AI providers, i18n & lightweight deployment**: OpenAI, Gemini, Claude, and any OpenAI-compatible endpoint (protocol compatibility only; the model you configure still needs a >=900,000 token window); zh/en UI with `content_language` control; local, email, or LinuxDO OAuth login; project (including volumes) and character/organization card import/export; SQLite-only single-port (8008) deployment with `frontend/package.json` as the single version source (see [releasing guide](docs/releasing.md)).
 
@@ -177,7 +177,7 @@ AIFictionForge/
 ├── frontend/               # React + TypeScript app
 │   ├── src/                # pages/, components/, services/, store/, locales/
 │   └── package.json        # Single source of truth for app version
-├── docs/                   # Contributor, i18n, model, plan-runner, and release guides
+├── docs/                   # Contributor, i18n, model, and release guides
 ├── scripts/                # Version consistency checker and release scripts
 ├── aistoryforge.sh         # Local backend/frontend dev service manager
 ├── CHANGELOG.md
@@ -223,5 +223,4 @@ This project is licensed under the [GNU General Public License v3.0](LICENSE).
 - [CONTRIBUTING.md](CONTRIBUTING.md) - how to contribute
 - [docs/i18n.md](docs/i18n.md) - internationalization guide
 - [docs/model-requirements.md](docs/model-requirements.md) - context-window measurement and blind spots
-- [docs/plan-runner-semantics.md](docs/plan-runner-semantics.md) - plan runner concurrency, timing, interruption
 - [docs/releasing.md](docs/releasing.md) - single-source versioning and two-step manual release flow

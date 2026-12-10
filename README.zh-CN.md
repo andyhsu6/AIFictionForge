@@ -68,7 +68,7 @@
 - 🧠 **长期故事记忆与语义检索**：基于 ChromaDB 与本地 ONNX Embedding 维护项目长期记忆，提供语义检索及数据一致性检查与修复。
 
 ### 智能代理、扩展与轻量化部署
-- 🧭 **项目 AI 助手与计划执行器（Project Agent & Plan Runner）**：支持对话式项目协同、预检干跑（dry-run）、多步计划审批后由服务端连续执行与取消中断控制（详见[计划执行器语义](docs/plan-runner-semantics.md)）。
+- 🧭 **随身责编（项目 AI 助手）**：面向小说作者的对话式创作顾问，支持检索全书设定、人物、大纲、伏笔与章节一致性，并通过可视化预览确认卡安全执行轻量设定微调。
 - 🛠️ **写作技能与 MCP 插件**：内置写作技能（扫描、分析、写作、去 AI 味）对话与管理，并支持 MCP 插件扩展。
 - 🤖 **多 AI 服务商、国际化与部署**：支持 OpenAI、Gemini、Claude 及任意 OpenAI 兼容端点（仅指协议兼容；所配置的模型仍需具备 >=900,000 token 上下文窗口）；中英双语 UI 与 `content_language` 生成语言控制；支持本地、邮箱或 LinuxDO OAuth 登录；支持项目（含分卷）及角色/组织卡片导入导出；SQLite 唯一数据库 + 后端 8008 单端口服务 + `frontend/package.json` 单一版本真源（详见[发版指南](docs/releasing.md)）。
 
@@ -177,7 +177,7 @@ AIFictionForge/
 ├── frontend/               # React + TypeScript 应用
 │   ├── src/                # pages/, components/, services/, store/, locales/
 │   └── package.json        # 应用版本号单一真源
-├── docs/                   # 贡献、国际化、模型要求、计划执行器与发版指南
+├── docs/                   # 贡献、国际化、模型要求与发版指南
 ├── scripts/                # 版本一致性校验与发版脚本
 ├── aistoryforge.sh         # 本机前后端开发服务管理脚本
 ├── CHANGELOG.md
@@ -223,5 +223,4 @@ AIFictionForge/
 - [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md) / [CONTRIBUTING.md](CONTRIBUTING.md) - 如何参与贡献
 - [docs/i18n.md](docs/i18n.md) - 国际化指南
 - [docs/model-requirements.md](docs/model-requirements.md) - 上下文窗口实测与盲区
-- [docs/plan-runner-semantics.md](docs/plan-runner-semantics.md) - 计划执行器的并发、时序与中断
 - [docs/releasing.md](docs/releasing.md) - 单一版本号真源与两段式人工发版流程
