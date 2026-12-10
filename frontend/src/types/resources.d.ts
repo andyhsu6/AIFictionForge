@@ -3287,15 +3287,16 @@ export default interface Resources {
     "cancel": "取消",
     "category": {
       "analysis": "思考摘要",
-      "default": "工具",
-      "project": "项目工具"
+      "default": "资料查阅",
+      "project": "项目资料"
     },
+    "checkingProjectData": "已查阅项目设定与资料",
     "collapse": "收起",
     "confirmChange": "确认修改",
     "deleteConversation": "删除对话",
     "deleteCurrentConfirm": "删除当前对话？",
-    "emptyStateHint": "例如：“把第三条大纲标题改得更有悬念”",
-    "emptyStateTitle": "可以查询和修改当前项目",
+    "emptyStateHint": "可以问我设定、梳理伏笔、查剧情冲突，或帮我微调角色和大纲",
+    "emptyStateTitle": "随时聊聊你的故事",
     "emptyValue": "（空）",
     "error": "错误：{{message}}",
     "executionAbortedByFailure": "本次执行因请求失败而中止。",
@@ -3328,18 +3329,16 @@ export default interface Resources {
       "world_time_period": "时代背景"
     },
     "historyConversations": "历史对话",
+    "legacyPlanSummaryLabel": "历史执行摘要",
     "newConversation": "新对话",
     "noChangesExecuted": "没有修改被执行，请检查预览后重试",
     "noConversations": "暂无历史对话",
     "partiallyExecuted": "{{completed}} 项修改已执行，{{failed}} 项未执行",
     "placeholder": {
-      "ask": "询问或修改当前项目……"
+      "ask": "聊聊剧情、查设定、找伏笔，或让我帮你记下新想法……"
     },
-    "preparingToolCalls": "🔧 准备调用 {{count}} 个工具...",
-    "preparingToolCalls_one": "🔧 准备调用 {{count}} 个工具...",
-    "preparingToolCalls_other": "🔧 准备调用 {{count}} 个工具...",
     "processChangeFailed": "处理修改失败",
-    "processLabel": "思考与调用过程",
+    "processLabel": "查阅与整理过程",
     "renameCancel": "取消",
     "renameConversation": "重命名对话",
     "renameFailed": "重命名失败，请重试",
@@ -3353,6 +3352,12 @@ export default interface Resources {
       "overwrite_existing_analysis": "该章节已有分析结果或故事记忆，继续执行会覆盖既有分析、记忆与伏笔联动。"
     },
     "send": "发送",
+    "shortcuts": {
+      "characters": "梳理主要角色的当前状态和关系",
+      "conflicts": "帮我检查最近章节的设定冲突",
+      "foreshadows": "还有哪些未回收的伏笔？",
+      "plotIdeas": "结合大纲，给我下一章的剧情推进建议"
+    },
     "status": {
       "cancelled": "已停止",
       "completed": "已完成",
@@ -3364,10 +3369,7 @@ export default interface Resources {
     "stepCount_one": "{{count}} 步",
     "stepCount_other": "{{count}} 步",
     "stop": "停止",
-    "stoppedGenerating": "已停止生成",
-    "tool": "工具",
-    "toolCall": "⚙️ {{name}} 调用",
-    "viewParams": "查看参数与结果"
+    "stoppedGenerating": "已停止生成"
   },
   "projectDetail": {
     "agent": {

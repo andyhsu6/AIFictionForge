@@ -132,14 +132,6 @@ function riskReasonOf(detail: Record<string, unknown> | undefined): unknown {
   return (risk as Record<string, unknown>).reason;
 }
 
-const DEBUG_DETAIL_HIDDEN_KEYS = new Set(['tool_call', 'risk']);
-
-function detailForDebugDump(detail: Record<string, unknown> | undefined): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(detail || {}).filter(([key]) => !DEBUG_DETAIL_HIDDEN_KEYS.has(key))
-  );
-}
-
 function isLegacyPlanToolCall(toolCall: AgentToolCall): boolean {
   return toolCall.tool_name === 'propose_plan';
 }
@@ -749,7 +741,7 @@ export default function ProjectAgentPanel({
   };
 
   const renderToolMessage = (item: AgentMessage) => {
-    let toolName: string = t('tool');
+    let toolName = '';
     let resultText = item.content;
     try {
       const parsed = JSON.parse(item.content) as { tool?: unknown; error?: unknown; result?: unknown };
@@ -784,7 +776,7 @@ export default function ProjectAgentPanel({
             <AssistantLogo size={20} />
           </div>
           <div style={{ maxWidth: 'calc(100% - 42px)', minWidth: 0, flex: 1 }}>
-            <Text type="secondary" style={{ fontSize: 11 }}>{t('toolCall', { name: toolName })}</Text>
+            <Text type="secondary" style={{ fontSize: 11 }}>{t('legacyPlanSummaryLabel')}</Text>
             <div
               data-testid="plan-summary-text"
               style={{
@@ -882,7 +874,6 @@ export default function ProjectAgentPanel({
                   const toolCall = step.tool_call_id
                     ? toolCalls.find(item => item.id === step.tool_call_id)
                     : undefined;
-                  const debugDetail = detailForDebugDump(step.detail);
                   const riskReason = riskReasonText(riskReasonOf(step.detail), t);
                   return (
                     <div key={step.id} style={{
@@ -906,16 +897,6 @@ export default function ProjectAgentPanel({
                         <Text type="secondary" style={{ display: 'block', fontSize: 12, marginTop: 5 }} data-testid="risk-reason">
                           {riskReason}
                         </Text>
-                      )}
-                      {Object.keys(debugDetail).length > 0 && (
-                        <details style={{ marginTop: 7, fontSize: 12 }}>
-                          <summary style={{ cursor: 'pointer', color: token.colorTextSecondary }}>{t('viewParams')}</summary>
-                          <pre style={{
-                            margin: '6px 0 0', padding: 8, borderRadius: 6,
-                            background: token.colorFillQuaternary, whiteSpace: 'pre-wrap',
-                            wordBreak: 'break-word', maxHeight: 220, overflow: 'auto',
-                          }}>{formatValue(debugDetail, t)}</pre>
-                        </details>
                       )}
                       {renderChangePreview(toolCall)}
                     </div>
@@ -993,6 +974,27 @@ export default function ProjectAgentPanel({
               <Text strong>{t('emptyStateTitle')}</Text><br />
               <Text type="secondary" style={{ fontSize: 12 }}>{t('emptyStateHint')}</Text>
             </div>
+            <div style={{
+              marginTop: 18, width: '100%', display: 'flex', flexDirection: 'column', gap: 8,
+            }}>
+              {([
+                ['foreshadows', t('shortcuts.foreshadows')],
+                ['conflicts', t('shortcuts.conflicts')],
+                ['plotIdeas', t('shortcuts.plotIdeas')],
+                ['characters', t('shortcuts.characters')],
+              ] as const).map(([key, prompt]) => (
+                <Button
+                  key={key}
+                  data-testid={`advisor-shortcut-${key}`}
+                  size="small"
+                  disabled={sending}
+                  onClick={() => void send(prompt)}
+                  style={{ height: 'auto', whiteSpace: 'normal', textAlign: 'left', padding: '6px 10px' }}
+                >
+                  {prompt}
+                </Button>
+              ))}
+            </div>
           </div>
         ) : messages.filter(item => item.role === 'user' || item.role === 'assistant' || item.role === 'tool').map((item, index, visibleMessages) => {
           if (item.role === 'tool') return renderToolMessage(item);
@@ -1035,7 +1037,7 @@ export default function ProjectAgentPanel({
                       ? (item.content
                           ? <MarkdownRenderer content={item.content} compact />
                           : (toolCallCount > 0
-                              ? <Text type="secondary" style={{ fontSize: 12 }}>{t('preparingToolCalls', { count: toolCallCount })}</Text>
+                              ? <Text type="secondary" style={{ fontSize: 12 }}>{t('checkingProjectData')}</Text>
                               : (sending && item.id === streamingMessageId
                                   ? <Spin size="small" />
                                   : null)))

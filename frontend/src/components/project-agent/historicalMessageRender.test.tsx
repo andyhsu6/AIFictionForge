@@ -52,7 +52,7 @@ const baseConversation = {
   execution_steps: [],
 };
 
-const toolLabel = () => i18n.t('preparingToolCalls', { ns: 'projectAgentPanel', count: 4 });
+const toolLabel = () => i18n.t('checkingProjectData', { ns: 'projectAgentPanel' });
 
 const renderPanel = async () => {
   const view = render(
