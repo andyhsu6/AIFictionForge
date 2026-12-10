@@ -4,6 +4,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import app.database  # noqa: F401  # 确保在 app.models 前初始化 Base，避免冷启动循环导入
 from app.mcp_server.config import MCPServerConfig
 from app.models.project import Project
 from app.models.user import User
