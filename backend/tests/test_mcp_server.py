@@ -138,3 +138,130 @@ def test_build_mcp_tools_default_project_makes_project_id_optional_and_read_only
     assert len(ro_tools) == 34  # list_projects + 33 read tools
     assert all(t.annotations.readOnlyHint is True for t in ro_tools)
 
+
+@pytest.mark.anyio
+async def test_mcp_server_dispatch_transactions_dry_run_and_guardrails():
+    import json
+    import mcp.types as mcp_types
+    import app.database as app_db
+    from app.mcp_server.server import create_mcp_server
+
+    db_path = f"/tmp/test_mcp_server_{uuid.uuid4().hex}.db"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
+    cache_before = dict(app_db._engine_cache)
+    mcp_app = create_mcp_server(MCPServerConfig(database_url=db_url))
+    try:
+        # Engine isolation: never mutates app.database._engine_cache
+        assert dict(app_db._engine_cache) == cache_before
+
+        async with mcp_app.engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        Session = async_sessionmaker(bind=mcp_app.engine, class_=AsyncSession, expire_on_commit=False)
+        async with Session() as s:
+            s.add(User(user_id="u1", username="writer", display_name="作者", linuxdo_id="l1", trust_level=0))
+            s.add(Project(id="p1", user_id="u1", title="山海奇谭", genre="奇幻", status="writing"))
+            await s.commit()
+
+        # 1. list_projects returns unescaped Chinese JSON (ensure_ascii=False)
+        res = await mcp_app.call_tool("list_projects", {})
+        assert res.isError is False
+        raw_text = res.content[0].text
+        assert "山海奇谭" in raw_text and "\\u" not in raw_text
+        payload = json.loads(raw_text)
+        assert payload["total"] == 1 and payload["items"][0]["id"] == "p1"
+
+        # 2. unknown / hidden tools fail fast
+        for bad_name in ("start_project_task", "manage_project_cover", "no_such_tool"):
+            err = await mcp_app.call_tool(bad_name, {"project_id": "p1"})
+            assert err.isError is True
+
+        # 3. empty/whitespace project_id fails clearly
+        err_empty = await mcp_app.call_tool("get_project_overview", {"project_id": "   "})
+        assert err_empty.isError is True
+
+        # 4. non-bool dry_run & dry_run=True on read-only tools rejected (Review Focus)
+        err_dry = await mcp_app.call_tool(
+            "manage_foreshadow",
+            {"project_id": "p1", "action": "create", "dry_run": "false", "data": {"title": "伏笔一", "content": "内容"}},
+        )
+        assert err_dry.isError is True
+        for ro_name, ro_args in (
+            ("list_projects", {"dry_run": True}),
+            ("get_project_overview", {"project_id": "p1", "dry_run": True}),
+        ):
+            err_ro_dry = await mcp_app.call_tool(ro_name, ro_args)
+            assert err_ro_dry.isError is True
+
+        # 5. Lowlevel SDK CallToolRequest handler pins validate_input=False + flat-field normalization + dry_run wrapper
+        handler = mcp_app.server.request_handlers[mcp_types.CallToolRequest]
+        sdk_resp = await handler(
+            mcp_types.CallToolRequest(
+                method="tools/call",
+                params=mcp_types.CallToolRequestParams(
+                    name="manage_foreshadow",
+                    arguments={
+                        "project_id": "p1",
+                        "action": "create",
+                        "dry_run": True,
+                        "title": "玉佩伏笔",
+                        "content": "初现端倪",
+                        "plant_chapter_number": 1,
+                    },
+                ),
+            )
+        )
+        assert sdk_resp.root.isError is False
+        dry_payload = json.loads(sdk_resp.root.content[0].text)
+        assert dry_payload["dry_run"] is True
+        assert dry_payload["preview"]["changes"]["plant_chapter_number"]["after"] == 1
+        check_empty = await mcp_app.call_tool("list_foreshadows", {"project_id": "p1"})
+        assert json.loads(check_empty.content[0].text)["total"] == 0
+
+        # 6. dry_run=False commits to independent session and normalizes DATA_KEY_ALIASES (plant_chapter -> plant_chapter_number)
+        write_res = await mcp_app.call_tool(
+            "manage_foreshadow",
+            {
+                "project_id": "p1",
+                "action": "create",
+                "dry_run": False,
+                "data": {"title": "玉佩伏笔", "content": "初现端倪", "plant_chapter": 1},
+            },
+        )
+        assert write_res.isError is False
+        assert json.loads(write_res.content[0].text)["after"]["plant_chapter_number"] == 1
+        check_saved = await mcp_app.call_tool("list_foreshadows", {"project_id": "p1"})
+        assert json.loads(check_saved.content[0].text)["total"] == 1
+
+        # 7. invalid write returns isError=True and rolls back cleanly
+        bad_write = await mcp_app.call_tool(
+            "update_project",
+            {"project_id": "p1", "status": "invalid_status"},
+        )
+        assert bad_write.isError is True
+        after_bad = await mcp_app.call_tool("get_project_overview", {"project_id": "p1"})
+        assert json.loads(after_bad.content[0].text)["project"]["status"] == "writing"
+
+        # 8. read_only=True runtime guard blocks writes even when called directly
+        ro_app = create_mcp_server(MCPServerConfig(database_url=db_url, read_only=True))
+        try:
+            ro_err = await ro_app.call_tool(
+                "update_project",
+                {"project_id": "p1", "title": "不应被修改"},
+            )
+            assert ro_err.isError is True
+        finally:
+            await ro_app.close()
+
+        # 9. live user disable (trust_level=-1) immediately rejects next call_tool (Review Focus)
+        async with Session() as s:
+            u = await s.get(User, "u1")
+            u.trust_level = -1
+            await s.commit()
+        disabled_res = await mcp_app.call_tool("list_projects", {})
+        assert disabled_res.isError is True
+    finally:
+        await mcp_app.close()
+        if os.path.exists(db_path):
+            os.remove(db_path)
+
+
