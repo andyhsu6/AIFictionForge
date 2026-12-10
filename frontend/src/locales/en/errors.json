@@ -25,7 +25,6 @@
   },
   "conflict": {
     "agent_modification_state": "This modification has already been processed or is in progress",
-    "agent_plan_running": "This conversation already has a plan running. Wait for it to finish or cancel it first",
     "agent_preview_stale": "The data has changed and the diff preview has been refreshed. Please confirm again",
     "agent_tool_unavailable": "The tool is no longer available",
     "batch_generation_running": "A batch generation task is already running for this project. Wait for it to finish or cancel it first",
@@ -164,8 +163,6 @@
   },
   "internal": {
     "agent_execution_failed": "AI writing assistant failed: {{error}}",
-    "agent_plan_not_available": "The background plan executor is not enabled, so approving a plan is temporarily unavailable",
-    "agent_plan_step_failed": "Plan step {{step}}/{{total}} failed; the remaining steps were aborted",
     "ai_chapter_plan_failed": "AI analysis failed: no chapter plan was generated",
     "ai_empty_response": "AI service returned an empty response",
     "ai_json_unparsable": "AI response could not be parsed as JSON: {{error}}",
@@ -191,7 +188,6 @@
   },
   "not_found": {
     "agent_conversation": "Conversation not found",
-    "agent_plan": "Plan task not found",
     "agent_tool_call": "Tool call not found",
     "api_route": "API route not found",
     "batch_task": "Batch generation task not found",
@@ -341,8 +337,6 @@
   },
   "unknown": "Unknown error",
   "validation": {
-    "agent_plan_invalid": "The stored plan is no longer usable: {{reason}}",
-    "agent_plan_step_selection": "The selected plan steps are invalid. Please choose again",
     "ai_config_missing": "Configure a model first in Settings → Text Model Config",
     "ai_model_below_minimum": "The context window of model {{model}} is below the required {{min_window}} tokens. Pick a compliant model in Settings → Text Model Config",
     "ai_model_capability_incomplete": "The context window verdict for model {{model}} is missing a valid value (incomplete cached data). Re-probe the model and try again",
