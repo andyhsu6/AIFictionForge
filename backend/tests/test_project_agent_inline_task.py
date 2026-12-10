@@ -1,7 +1,7 @@
 """PR-1：低风险后台任务必须在助手回合内直接启动。
 
 覆盖：免确认时 AgentToolCall 落 executed + 不弹确认卡 + 判定写进 step detail；
-回归：regenerate_chapter / replace_chapter_text / 已有分析结果的 analyze_chapter 仍需确认。
+回归：regenerate_chapter / 已有分析结果的 analyze_chapter 仍需确认。
 """
 import os
 import uuid
@@ -80,6 +80,7 @@ def make_service(db) -> ProjectAgentService:
         ai_service=AgentAIServiceStub(default_model="test-model"),
         project=Project(id="proj-1", user_id="test", title="测试项目"),
         user_id="test",
+        tool_profile="full",
     )
 
 
@@ -316,38 +317,6 @@ async def test_regenerate_chapter_still_needs_confirmation(db_session):
         select(AgentExecutionStep).where(AgentExecutionStep.tool_call_id == record.id)
     )).scalars().one()
     assert "覆盖既有分析" not in step.content
-
-
-@pytest.mark.anyio
-async def test_replace_chapter_text_still_needs_confirmation(db_session):
-    chapter = await seed_project_and_chapter(db_session)
-    conversation = await make_conversation(db_session)
-    svc = make_service(db_session)
-    registry_execute_calls: list = []
-    original_operational_execute = svc.registry.operational.execute
-
-    async def spy_execute(name, arguments):
-        registry_execute_calls.append(name)
-        return await original_operational_execute(name, arguments)
-
-    svc.registry.operational.execute = spy_execute
-
-    events, _ = await run_turn(svc, conversation, [
-        tool_call("replace_chapter_text", {
-            "chapter_id": chapter.id, "start_position": 6, "end_position": 10,
-            "expected_text": "beta", "new_text": "omega",
-        }),
-        answer("不该被走到"),
-    ], message="把第 1 章里的 beta 换成 omega")
-
-    assert registry_execute_calls == []
-    record = await only_tool_call(db_session)
-    assert (record.status, record.requires_confirmation, record.risk_level) == (
-        "waiting_confirmation", True, 2,
-    )
-    assert record.preview["changes"]["selected_text"]["before"] == "beta"
-    assert record.preview["changes"]["selected_text"]["after"] == "omega"
-    assert [e for e in events if e["type"] == "tool_executed"] == []
 
 
 @pytest.mark.anyio

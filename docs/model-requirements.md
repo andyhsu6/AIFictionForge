@@ -44,4 +44,3 @@ Eligibility is **not** decided by a hardcoded model list. A built-in registry on
 ## Related
 
 - Configuration keys for AI endpoints: [`backend/.env.example`](../backend/.env.example)
-- Plan runner runtime semantics: [`plan-runner-semantics.md`](plan-runner-semantics.md)

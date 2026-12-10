@@ -491,7 +491,7 @@ def test_no_spec_has_top_level_risk_below_confirmation_threshold():
     write_tools = {
         tool.name for tool in registry._tools.values() if tool.risk_level
     }
-    assert {"start_project_task", "replace_chapter_text", "update_project"} <= write_tools
+    assert {"start_project_task", "update_project"} <= write_tools
 
     spec_offenders = [
         (spec["name"], spec["risk_level"])

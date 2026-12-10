@@ -29,30 +29,11 @@ setup_logging(
 logger = get_logger(__name__)
 
 
-async def _run_plan_with_closing_ai_service(**kwargs):
-    """注册给 dispatch 的 run_plan 包装：detached runner 收尾需要一个用户级 AIService，
-    请求态实例传不进后台任务，所以调度时按 user_id 构建（失败则 None，收尾降级）。"""
-    from app.services.agent_plan_dispatch import build_closing_ai_service
-    from app.services.agent_plan_runner import run_plan
-
-    kwargs["ai_service"] = await build_closing_ai_service(str(kwargs.get("user_id") or ""))
-    return await run_plan(**kwargs)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
     # 注册MCP状态同步服务
     register_status_sync()
-
-    # 计划执行器注册（PR-2a 的 approve-plan 未注册时返回 501；revert 这一段即回滚）
-    try:
-        from app.api.project_agent import register_plan_runner
-
-        register_plan_runner(_run_plan_with_closing_ai_service)
-        logger.info("plan runner registered")
-    except Exception as exc:  # noqa: BLE001 —— 注册失败不得挡住启动
-        logger.warning(f"计划执行器注册失败（批准将返回 501）: {exc}")
 
     # 配置自检：DATABASE_URL 不是 SQLite 时立刻拒绝启动。
     # 下面的表检查包在宽 except 里（旧部署没跑迁移也要能启动），若不在这里先验一次，
@@ -97,14 +78,9 @@ async def lifespan(app: FastAPI):
 
 
 async def _sweep_interrupted_tasks(engine=None) -> int:
-    """启动期把上一进程遗留的运行中/待跑任务判失败。
+    """启动期把上一进程遗留的运行中/待跑任务及创作助手步骤统一判失败。
 
-    PR-4：agent_plan 额外写「可读中断说明」——它中断时收尾聚合永远不会产出，
-    用户只看得到一句 "failed" 就无从判断该重新做什么。**刻意不自动重发**：
-    analyze_chapter 会覆盖既有 PlotAnalysis/StoryMemory/伏笔，import 与 repair
-    同样非幂等，自动重放等于拿用户数据赌博。
-
-    返回被中断的 agent_plan 行数（供日志与测试断言）。
+    返回被标记为 failed 的 BackgroundTask 行数（供日志与测试断言）。
     """
     from app.database import get_engine
     from app.models.analysis_task import AnalysisTask
@@ -115,7 +91,6 @@ async def _sweep_interrupted_tasks(engine=None) -> int:
         AgentToolCall,
         _naive_utc_now,
     )
-    from sqlalchemy import select as sql_select
     from sqlalchemy import text
     from sqlalchemy import update as sql_update
 
@@ -137,55 +112,7 @@ async def _sweep_interrupted_tasks(engine=None) -> int:
                 await conn.execute(text(f"ALTER TABLE background_tasks ADD COLUMN {col} {decl}"))
                 logger.info(f"background_tasks 表已补列: {col}")
 
-        plan_rows = (
-            await conn.execute(
-                sql_select(
-                    BackgroundTask.id,
-                    BackgroundTask.progress_details,
-                ).where(
-                    BackgroundTask.task_type == "agent_plan",
-                    BackgroundTask.status.in_(["pending", "running"]),
-                )
-            )
-        ).all()
-        from app.services.agent_plan_runner import STATUS_MESSAGE_MAX_CHARS
-
-        for row in plan_rows:
-            details = dict(row.progress_details or {})
-            steps = details.get("step_results") or []
-            steps_done = int(details.get("steps_done") or len(steps))
-            steps_total = int(details.get("steps_total") or len(steps))
-            note = f"服务重启，计划执行已中断（已完成 {steps_done}/{steps_total} 步），结果未定稿，请重新发起"
-            await conn.execute(
-                sql_update(BackgroundTask)
-                .where(BackgroundTask.id == row.id)
-                .values(
-                    status="failed",
-                    error_message="服务重启，计划执行已中断",
-                    status_message=note[:STATUS_MESSAGE_MAX_CHARS],
-                    status_code="progress.agent_plan_interrupted",
-                    status_params={"steps_done": steps_done, "steps_total": steps_total},
-                    # 只追加 interrupted 块；写方（PR-2b）的 stage/message/step_results 原样保留
-                    progress_details={
-                        **details,
-                        "interrupted": {
-                            "reason": "服务重启",
-                            "stage": "interrupted_by_restart",
-                            "steps_done": steps_done,
-                            "steps_total": steps_total,
-                            "auto_retry": False,
-                            "at": interrupted_at.isoformat(timespec="seconds"),
-                        },
-                    },
-                    completed_at=interrupted_at,
-                    updated_at=interrupted_at,
-                )
-            )
-        if plan_rows:
-            logger.info(f"启动期中断计划任务: {len(plan_rows)} 个 agent_plan 已标记为 failed 并写入中断说明")
-
-        # 以下三条 UPDATE 为既有行为，逐字保留（计划行此时已是 failed，不会再命中）
-        await conn.execute(
+        swept_bg = await conn.execute(
             sql_update(BackgroundTask)
             .where(BackgroundTask.status.in_(["pending", "running"]))
             .values(
@@ -215,15 +142,10 @@ async def _sweep_interrupted_tasks(engine=None) -> int:
                 completed_at=interrupted_at,
             )
         )
-        # issue #257：上一进程遗留的创作助手回合。只清扫有 user_message 的步骤
-        # （plan runner 的步骤 user_message_id 为空，走上面的计划收尾），否则界面
-        # 打开会话时会在一条永远 running 的步骤上无限转圈。
+        # issue #257：清扫上一进程遗留的全部 running 创作助手步骤，避免界面打开会话时无限转圈。
         stale_turn_steps = await conn.execute(
             sql_update(AgentExecutionStep)
-            .where(
-                AgentExecutionStep.status == "running",
-                AgentExecutionStep.user_message_id.isnot(None),
-            )
+            .where(AgentExecutionStep.status == "running")
             .values(
                 status="failed",
                 content="本次执行已中断（服务重启），请重新发起。",
@@ -243,7 +165,7 @@ async def _sweep_interrupted_tasks(engine=None) -> int:
                 executed_at=interrupted_at,
             )
         )
-    return len(plan_rows)
+    return int(swept_bg.rowcount or 0)
 
 
 # 静态资源的 MIME 类型显式注册（issue #367）：必须在任何 StaticFiles/FileResponse
@@ -297,30 +219,6 @@ def _git_info() -> dict:
 GIT_INFO = _git_info()
 
 
-async def _count_running_plans(engine=None) -> int:
-    """当前在跑的 agent_plan 行数（PR-4：/health 用，全局口径，只返回整数）。
-
-    只数 running：pending 是"已批准还没开跑"，属 PR-2c 并发护栏的窗口期语义，
-    混进来会让"有没有计划在跑"这个运维问题答错。
-    """
-    from app.database import get_engine
-    from app.models.background_task import BackgroundTask
-    from sqlalchemy import func, select
-
-    if engine is None:
-        engine = await get_engine("system")
-    async with engine.connect() as conn:
-        return int(
-            (
-                await conn.execute(
-                    select(func.count())
-                    .select_from(BackgroundTask)
-                    .where(BackgroundTask.task_type == "agent_plan", BackgroundTask.status == "running")
-                )
-            ).scalar_one()
-        )
-
-
 def _health_engine():
     """测试注入点：返回 None 表示按生产路径自取 system 引擎。"""
     return None
@@ -329,8 +227,7 @@ def _health_engine():
 @app.get("/health")
 async def health_check():
     """健康检查"""
-    # 计数都必须有界：本端点被 aistoryforge.sh 以 curl -m 2 轮询，慢库不能拖住就绪判断。
-    # 两段计数并行执行：串行各自等 1s 会叠加成 2s，正好吃满 curl 的超时预算。
+    # 计数必须有界：本端点被 aistoryforge.sh 以 curl -m 2 轮询，慢库不能拖住就绪判断。
     async def _bounded_count(label: str, coro):
         try:
             return await asyncio.wait_for(coro, timeout=1.0)
@@ -338,16 +235,12 @@ async def health_check():
             logger.warning(f"/health 统计{label}失败（忽略）: {e}")
             return None
 
-    plans_running, active_tasks = await asyncio.gather(
-        _bounded_count("运行中计划", _count_running_plans(engine=_health_engine())),
-        _bounded_count("活跃任务", count_active_tasks(engine=_health_engine())),
-    )
+    active_tasks = await _bounded_count("活跃任务", count_active_tasks(engine=_health_engine()))
     http_proxy_mode = get_http_proxy_mode()
     return {
         "status": "ok",
         "branch": GIT_INFO["branch"],
         "commit": GIT_INFO["commit"],
-        "plans_running": plans_running,
         "active_tasks": active_tasks,
         "http_proxy_mode": http_proxy_mode,
     }

@@ -5,20 +5,19 @@
   "approvedExecuted_other": "Approved and executed {{count}} changes",
   "assistantName": "Lingchuang Creative Assistant",
   "assistantRequestFailed": "Failed to request the Lingchuang Creative Assistant",
-  "autoApprove": "Auto-approve changes",
-  "autoApproveEnabled": "Auto-approve changes enabled",
   "cancel": "Cancel",
   "category": {
     "analysis": "Thinking Summary",
-    "default": "Tool",
-    "project": "Project Tool"
+    "default": "Lookup",
+    "project": "Project Lore"
   },
+  "checkingProjectData": "Checked project lore and records",
   "collapse": "Collapse",
   "confirmChange": "Confirm Change",
   "deleteConversation": "Delete conversation",
   "deleteCurrentConfirm": "Delete this conversation?",
-  "emptyStateHint": "Example: \"Make the third outline heading more suspenseful\"",
-  "emptyStateTitle": "Query and modify the current project",
+  "emptyStateHint": "Ask about lore, track foreshadowing, spot plot conflicts, or refine characters and outlines",
+  "emptyStateTitle": "Let's talk about your story",
   "emptyValue": "(empty)",
   "error": "Error: {{message}}",
   "executionAbortedByFailure": "Execution aborted due to a request failure.",
@@ -51,40 +50,16 @@
     "world_time_period": "Era"
   },
   "historyConversations": "History conversations",
-  "manualApprove": "Manual approval",
-  "manualApproveEnabled": "Switched to manual approval",
+  "legacyPlanSummaryLabel": "Historical execution summary",
   "newConversation": "New conversation",
   "noChangesExecuted": "No changes were executed; please check the preview and retry",
   "noConversations": "No history conversations",
   "partiallyExecuted": "{{completed}} changes executed, {{failed}} not executed",
   "placeholder": {
-    "ask": "Ask about or modify the current project..."
+    "ask": "Discuss plot, check lore, review foreshadowing, or jot down a new idea..."
   },
-  "planApprove": "Approve plan",
-  "planApprovedToast": "Plan approved, running in the background",
-  "planApproveFailed": "Plan approval failed: {{message}}",
-  "planApproving": "Approving",
-  "planCancelFailed": "Failed to stop the plan: {{message}}",
-  "planCancelling": "Stopping",
-  "planCancelToast": "Plan cancellation requested",
-  "planCardTitle": "Execution plan",
-  "planEmptyTitle": "This plan could not be parsed",
-  "planMode": "Plan mode",
-  "planModeDisabled": "Plan mode off: complex requests are answered or executed step by step",
-  "planModeEnabled": "Plan mode on: complex requests generate a plan for confirmation",
-  "planObjective": "Objective: {{objective}}",
-  "planOverwriteWarning": "This step overwrites existing analysis / memory / foreshadowing",
-  "planQueueNotice": "The plan runs step by step in the background and can take tens of minutes. Manual generation requests you submit meanwhile queue up behind it and will not jump ahead.",
-  "planReject": "Do not run",
-  "planStepProgress": "Step {{current}} / {{total}}",
-  "planStepUntoggle": "Keep at least one step",
-  "planStop": "Stop plan",
-  "planUncancellableNotice": "Stopping the plan cancels steps that have not started yet, but a chapter analysis that is already running cannot be interrupted — it runs to completion.",
-  "planUnverifiableWarning": "Step targets cannot be verified at approval time; any failed step aborts the plan",
-  "preparingToolCalls_one": "🔧 Preparing to call {{count}} tool...",
-  "preparingToolCalls_other": "🔧 Preparing to call {{count}} tools...",
   "processChangeFailed": "Failed to process the change",
-  "processLabel": "Thinking and calling process",
+  "processLabel": "Lookup & review steps",
   "renameCancel": "Cancel",
   "renameConversation": "Rename conversation",
   "renameFailed": "Rename failed, please retry",
@@ -98,6 +73,12 @@
     "overwrite_existing_analysis": "This chapter already has analysis results or story memory. Continuing would overwrite the existing analysis, story memories and foreshadow links."
   },
   "send": "Send",
+  "shortcuts": {
+    "characters": "Summarize the current status and relationships of the main characters",
+    "conflicts": "Check recent chapters for lore or continuity conflicts",
+    "foreshadows": "Which foreshadowing threads are still unresolved?",
+    "plotIdeas": "Suggest plot ideas for the next chapter based on the outline"
+  },
   "status": {
     "cancelled": "Stopped",
     "completed": "Completed",
@@ -108,8 +89,5 @@
   "stepCount_one": "{{count}} step",
   "stepCount_other": "{{count}} steps",
   "stop": "Stop",
-  "stoppedGenerating": "Stopped generating",
-  "tool": "Tool",
-  "toolCall": "⚙️ {{name}} call",
-  "viewParams": "View parameters and result"
+  "stoppedGenerating": "Stopped generating"
 }

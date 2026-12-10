@@ -25,11 +25,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.database import Base
 from app.models.outline import Outline
 from app.models.project import Project
-from app.services.agent_plan_schema import (
-    PlanValidationError,
-    plannable_tool_names,
-    validate_plan,
-)
 from app.services.project_agent_tools import ProjectAgentToolRegistry
 
 PROJECT_ID = "proj-list-outlines-1"
@@ -114,38 +109,13 @@ async def test_non_compact_keeps_content(seeded):
     }]
 
 
-def test_validate_plan_accepts_offset_and_compact():
-    """(d) 提案期不再把 offset/compact 判成「不支持的字段」。"""
-    registry = ProjectAgentToolRegistry(SimpleNamespace(id=PROJECT_ID), None)  # 构造不查库
-    definitions = registry.definitions()
-    schemas = {item["function"]["name"]: item["function"]["parameters"] for item in definitions}
-
-    step = {
-        "id": "s1", "tool": "list_outlines",
-        "arguments": {"limit": 20, "offset": 40, "compact": True},
-    }
-    plan = validate_plan(
-        {"objective": "placeholder objective", "steps": [step]},
-        allowed_tools=plannable_tool_names(definitions),
-        tool_schemas=schemas,
-    )
-    assert plan["steps"][0]["arguments"]["compact"] is True
-
-
-def test_validate_plan_still_rejects_unknown_outline_fields():
-    """反向守卫：不知道的键仍要在提案期拒掉（别把 schema 放宽成任意键）。"""
+def test_list_outlines_schema_exposes_offset_and_compact():
+    """(d) 模型可见的 schema 暴露 offset 与 compact。"""
     registry = ProjectAgentToolRegistry(SimpleNamespace(id=PROJECT_ID), None)
-    definitions = registry.definitions()
-    schemas = {item["function"]["name"]: item["function"]["parameters"] for item in definitions}
-
-    step = {
-        "id": "s1", "tool": "list_outlines",
-        "arguments": {"cursor": "abc"},
-    }
-    with pytest.raises(PlanValidationError) as exc_info:
-        validate_plan(
-            {"objective": "placeholder objective", "steps": [step]},
-            allowed_tools=plannable_tool_names(definitions),
-            tool_schemas=schemas,
-        )
-    assert "cursor" in str(exc_info.value)
+    definition = next(
+        item["function"] for item in registry.definitions()
+        if item["function"]["name"] == "list_outlines"
+    )
+    properties = definition["parameters"]["properties"]
+    assert properties["offset"]["type"] == "integer"
+    assert properties["compact"]["type"] == "boolean"

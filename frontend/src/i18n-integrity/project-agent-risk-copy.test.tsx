@@ -197,33 +197,17 @@ describe('confirmation card is localized, not server-translated (I1)', () => {
   });
 });
 
-describe('debug dump no longer leaks the raw risk JSON (I2)', () => {
-  it('shows arguments but not the risk internals in <pre>', async () => {
+describe('debug dump is completely hidden from non-technical authors (I2)', () => {
+  it('renders no raw JSON <details> or <pre> even when arguments and risk are present', async () => {
     window.localStorage.setItem('lng', 'en');
     await i18n.changeLanguage('en');
     await mountPanel([CONFIRMATION_STEP]);
 
-    await waitFor(() => expect(document.querySelectorAll('pre').length).toBe(1));
-    const dump = document.querySelector('pre') as HTMLElement;
-    expect(dump.textContent).toContain('arguments');
-    expect(dump.textContent).not.toContain('risk_level');
-    expect(dump.textContent).not.toContain('"risk"');
-    expect(dump.textContent).not.toContain('overwrite_existing_analysis');
-    // tool_call has its own renderer, so it stays out of the dump as before.
-    expect(dump.textContent).not.toContain('"tool_call"');
-  });
-
-  it('still offers the dump when risk was the only other key', async () => {
-    // Guards the hasDetail/dump filter staying in sync: a step whose only payload is
-    // the audit risk must not grow an expander that opens onto an empty block.
-    window.localStorage.setItem('lng', 'en');
-    await i18n.changeLanguage('en');
-    await mountPanel([{
-      ...CONFIRMATION_STEP,
-      detail: { risk: CONFIRMATION_STEP.detail?.risk },
-    }]);
-
     await waitFor(() => expect(screen.getByTestId('risk-reason')).toBeTruthy());
-    expect(document.querySelectorAll('pre').length).toBe(0);
+    expect(document.querySelectorAll('details')).toHaveLength(0);
+    expect(document.querySelectorAll('pre')).toHaveLength(0);
+    expect(document.body.textContent).not.toContain('risk_level');
+    expect(document.body.textContent).not.toContain('overwrite_existing_analysis');
+    expect(document.body.textContent).not.toContain('"tool_call"');
   });
 });

@@ -125,9 +125,6 @@ for key, label in (("analysis", "分析"), ("batch", "批量"), ("background", "
     v = tasks.get(key)
     if isinstance(v, int) and not isinstance(v, bool) and v > 0:
         items.append(f"{label}={v}")
-p = d.get("plans_running")
-if isinstance(p, int) and not isinstance(p, bool) and p > 0:
-    items.append(f"计划={p}")
 print(" ".join(items))
 ' 2>/dev/null || true)"
   [ -n "$parsed" ] || return 0

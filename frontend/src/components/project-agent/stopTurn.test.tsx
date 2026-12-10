@@ -22,8 +22,6 @@ vi.mock('../../services/api', async (importOriginal) => {
       deleteConversation: vi.fn(),
       confirmToolCall: vi.fn(),
       rejectToolCall: vi.fn(),
-      approvePlan: vi.fn(),
-      cancelPlan: vi.fn(),
       cancelTurn: vi.fn(),
       chatStream: vi.fn(),
     },

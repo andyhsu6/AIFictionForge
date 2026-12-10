@@ -38,10 +38,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.database import Base
 from app.models.foreshadow import Foreshadow
 from app.models.project import Project
-from app.services.agent_plan_schema import (
-    PROPOSE_PLAN_TOOL_DESCRIPTION,
-    validate_plan,
-)
 from app.services.project_agent_extended_tools import ProjectAgentExtendedTools
 from app.services.project_agent_tools import ProjectAgentToolRegistry
 
@@ -111,18 +107,6 @@ def _definitions() -> dict[str, dict]:
     }
 
 
-def _schemas() -> dict[str, dict]:
-    return {name: function["parameters"] for name, function in _definitions().items()}
-
-
-def _plan(arguments: dict) -> dict:
-    return {
-        "objective": "retire duplicate ledger rows",
-        "steps": [
-            {"id": "s1", "tool": "manage_foreshadow", "arguments": arguments},
-        ],
-    }
-
 
 async def _load(db, foreshadow_id: str) -> Foreshadow | None:
     return (await db.execute(
@@ -142,27 +126,12 @@ def test_manage_foreshadow_description_names_the_retire_actions():
     assert "reason" in description
 
 
-def test_propose_plan_description_documents_retire_actions():
-    description = PROPOSE_PLAN_TOOL_DESCRIPTION
-    assert "manage_foreshadow" in description
-    assert "abandon" in description
-    assert "delete" in description
-    assert "reason" in description
-
-
 @pytest.mark.anyio
-async def test_abandon_plan_step_validates_and_retires_the_row(ledger):
+async def test_abandon_action_retires_the_row(ledger):
     arguments = {
         "action": "abandon", "foreshadow_id": RETIRE_ID,
         "data": {"reason": REASON},
     }
-    plan = validate_plan(
-        _plan(arguments),
-        allowed_tools={"manage_foreshadow"},
-        tool_schemas=_schemas(),
-    )
-    assert plan["steps"][0]["arguments"] == arguments
-
     result = await ledger.extended.execute("manage_foreshadow", dict(arguments))
 
     row = await _load(ledger.db, RETIRE_ID)
@@ -174,18 +143,11 @@ async def test_abandon_plan_step_validates_and_retires_the_row(ledger):
 
 
 @pytest.mark.anyio
-async def test_delete_plan_step_validates_and_removes_the_row(ledger):
+async def test_delete_action_removes_the_row(ledger):
     arguments = {
         "action": "delete", "foreshadow_id": TWIN_ID,
         "data": {"reason": REASON},
     }
-    plan = validate_plan(
-        _plan(arguments),
-        allowed_tools={"manage_foreshadow"},
-        tool_schemas=_schemas(),
-    )
-    assert plan["steps"][0]["arguments"] == arguments
-
     result = await ledger.extended.execute("manage_foreshadow", dict(arguments))
 
     assert await _load(ledger.db, TWIN_ID) is None   # truly removed

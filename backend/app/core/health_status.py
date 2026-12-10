@@ -19,9 +19,7 @@ _ACTIVE_STATUSES = ("pending", "running")
 async def count_active_tasks(engine=None) -> Dict[str, int]:
     """统计三张任务表里 pending/running 的行数。
 
-    `background` 排除 `task_type == "agent_plan"`：那部分由 /health 的
-    `plans_running` 单独统计，否则会与计划计数重复。异常不在这里吞，
-    由调用方（/health）降级为 None。
+    异常不在这里吞，由调用方（/health）降级为 None。
     """
     from app.models.analysis_task import AnalysisTask
     from app.models.background_task import BackgroundTask
@@ -52,10 +50,7 @@ async def count_active_tasks(engine=None) -> Dict[str, int]:
             conn,
             select(func.count())
             .select_from(BackgroundTask)
-            .where(
-                BackgroundTask.status.in_(_ACTIVE_STATUSES),
-                BackgroundTask.task_type != "agent_plan",
-            ),
+            .where(BackgroundTask.status.in_(_ACTIVE_STATUSES)),
         )
 
     return {"analysis": analysis, "batch": batch, "background": background}

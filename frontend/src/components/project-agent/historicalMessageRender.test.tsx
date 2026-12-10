@@ -22,8 +22,6 @@ vi.mock('../../services/api', async (importOriginal) => {
       deleteConversation: vi.fn(),
       confirmToolCall: vi.fn(),
       rejectToolCall: vi.fn(),
-      approvePlan: vi.fn(),
-      cancelPlan: vi.fn(),
       cancelTurn: vi.fn(() => Promise.resolve({ conversation_id: 'conv-1', cancelled: false, settled: true, repaired_steps: 0, message: 'ok' })),
       chatStream: vi.fn(),
     },
@@ -54,7 +52,7 @@ const baseConversation = {
   execution_steps: [],
 };
 
-const toolLabel = () => i18n.t('preparingToolCalls', { ns: 'projectAgentPanel', count: 4 });
+const toolLabel = () => i18n.t('checkingProjectData', { ns: 'projectAgentPanel' });
 
 const renderPanel = async () => {
   const view = render(
