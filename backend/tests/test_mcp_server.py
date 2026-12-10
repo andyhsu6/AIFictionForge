@@ -95,3 +95,46 @@ async def test_identity_resolution_cases_and_live_disable():
         await engine.dispose()
         if os.path.exists(db_path):
             os.remove(db_path)
+
+
+def test_build_mcp_tools_counts_annotations_and_injection():
+    from app.mcp_server.schema_adapter import LIST_PROJECTS_TOOL_NAME, build_mcp_tools
+
+    tools = build_mcp_tools(default_project_id=None, read_only=False)
+    assert len(tools) == 51  # list_projects + 50 mcp_local tools
+    by_name = {t.name: t for t in tools}
+
+    lp = by_name[LIST_PROJECTS_TOOL_NAME]
+    assert lp.annotations.readOnlyHint is True
+    assert lp.annotations.destructiveHint is False
+    assert lp.annotations.openWorldHint is False
+    assert "project_id" not in lp.inputSchema["properties"]
+
+    read_tool = by_name["get_project_overview"]
+    assert "project_id" in read_tool.inputSchema["properties"]
+    assert "project_id" in read_tool.inputSchema.get("required", [])
+    assert "dry_run" not in read_tool.inputSchema["properties"]
+    assert read_tool.annotations.readOnlyHint is True
+    assert read_tool.annotations.destructiveHint is False
+
+    write_tool = by_name["manage_foreshadow"]
+    assert "project_id" in write_tool.inputSchema["properties"]
+    assert "project_id" in write_tool.inputSchema.get("required", [])
+    assert write_tool.inputSchema["properties"]["dry_run"]["type"] == "boolean"
+    assert "dry_run" in write_tool.description
+    assert write_tool.annotations.readOnlyHint is False
+    assert write_tool.annotations.destructiveHint is True
+    assert write_tool.annotations.openWorldHint is False
+
+
+def test_build_mcp_tools_default_project_makes_project_id_optional_and_read_only_filters():
+    from app.mcp_server.schema_adapter import build_mcp_tools
+
+    tools_with_default = build_mcp_tools(default_project_id="p-1", read_only=False)
+    overview = next(t for t in tools_with_default if t.name == "get_project_overview")
+    assert "project_id" not in overview.inputSchema.get("required", [])
+
+    ro_tools = build_mcp_tools(default_project_id=None, read_only=True)
+    assert len(ro_tools) == 34  # list_projects + 33 read tools
+    assert all(t.annotations.readOnlyHint is True for t in ro_tools)
+
