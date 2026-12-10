@@ -40,7 +40,7 @@ from app.services.project_agent_selectors import (
 
 
 ToolHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
-ToolProfile = Literal["web_advisor", "full"]
+ToolProfile = Literal["web_advisor", "mcp_local", "full"]
 
 WEB_ADVISOR_HIDDEN_TOOLS: frozenset[str] = frozenset({
     "manage_chapter",
@@ -53,6 +53,17 @@ WEB_ADVISOR_HIDDEN_TOOLS: frozenset[str] = frozenset({
     "manage_story_memories",
     "manage_project_cover",
 })
+
+MCP_LOCAL_HIDDEN_TOOLS: frozenset[str] = frozenset({
+    "start_project_task",
+    "manage_project_cover",
+})
+
+_PROFILE_HIDDEN_TOOLS: dict[str, frozenset[str]] = {
+    "full": frozenset(),
+    "web_advisor": WEB_ADVISOR_HIDDEN_TOOLS,
+    "mcp_local": MCP_LOCAL_HIDDEN_TOOLS,
+}
 
 
 @dataclass(frozen=True)
@@ -132,6 +143,171 @@ def normalize_tool_preview(
     return {**preview, "changes": changes}
 
 
+def _build_all_tools() -> list[ProjectAgentTool]:
+    text = {"type": ["string", "null"]}
+    integer = {"type": ["integer", "null"]}
+    required_text = {"type": "string", "minLength": 1, "pattern": r".*\S.*"}
+    identifier = {"type": "string", "minLength": 1, "pattern": r".*\S.*"}
+    tools = [
+        ProjectAgentTool(
+            "get_project_overview",
+            "获取当前项目基本信息、世界设定和数据数量。",
+            _object_schema({}),
+        ),
+        ProjectAgentTool(
+            "list_outlines",
+            "查询当前项目的大纲列表，可按标题或正文关键词筛选。可按 offset 分页，limit 上限 100；"
+            "响应含 total（项目内匹配大纲总数）/returned/offset。"
+            "大纲多时用 compact=true 配合 offset 分页逐页读：compact 的 items 是数组，"
+            "字段顺序为 [id, order_index, title]，不含 content（正文用 get_outline_detail 取）；"
+            "非 compact 仍返回完整条目。",
+            _object_schema({
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "offset": {"type": "integer", "minimum": 0},
+                "compact": {"type": "boolean"},
+            }),
+        ),
+        ProjectAgentTool(
+            "get_outline_detail",
+            "按大纲ID或序号获取当前项目的一条完整大纲。",
+            _selector_schema({
+                "outline_id": identifier,
+                "order_index": {"type": "integer", "minimum": 1},
+            }, "outline_id", "order_index"),
+        ),
+        ProjectAgentTool(
+            "list_characters",
+            "查询当前项目的角色或组织，可按名称筛选。",
+            _object_schema({
+                "query": {"type": "string"},
+                "entity_type": {"type": "string", "enum": ["all", "character", "organization"]},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+            }),
+        ),
+        ProjectAgentTool(
+            "get_character_detail",
+            "按角色ID或名称获取当前项目的角色/组织详情。",
+            _selector_schema({
+                "character_id": identifier,
+                "name": {"type": "string"},
+            }, "character_id", "name"),
+        ),
+        ProjectAgentTool(
+            "list_chapters",
+            "查询当前项目章节列表和摘要，不返回完整正文。可按 offset 分页，limit 上限 100；"
+            "响应含 total（项目内匹配章节总数）/returned/offset。",
+            _object_schema({
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "offset": {"type": "integer", "minimum": 0},
+            }),
+        ),
+        ProjectAgentTool(
+            "get_chapter_detail",
+            "按章节ID或章节号获取章节详情，可返回完整正文。",
+            _selector_schema({
+                "chapter_id": identifier,
+                "chapter_number": {"type": "integer", "minimum": 1},
+                "include_content": {"type": "boolean"},
+            }, "chapter_id", "chapter_number"),
+        ),
+        ProjectAgentTool(
+            "list_relationships",
+            "查询当前项目的角色关系。",
+            _object_schema({"limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
+        ),
+        ProjectAgentTool(
+            "list_foreshadows",
+            "查询当前项目伏笔，可按状态筛选；limit 上限 500，默认 50，offset 默认 0。"
+            "台账大（数百条）时用 compact=true 配合 offset 分页逐页读：compact 的 items 是数组，"
+            "字段顺序为 [id, title, status, 埋入章节号, 计划回收章节号, 实际回收章节号]，尾部 null 省略；"
+            "响应含 total/returned/offset。非 compact 仍返回完整条目。"
+            "overdue=true 只返回已超期条目（status=planted 且目标回收章早于当前章节），"
+            "可与 status/offset/compact 同时使用。",
+            _object_schema({
+                "status": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+                "offset": {"type": "integer", "minimum": 0},
+                "compact": {"type": "boolean"},
+                "overdue": {"type": "boolean"},
+            }),
+        ),
+        ProjectAgentTool(
+            "update_project",
+            "修改当前项目的基本信息或世界设定。调用后必须等待用户确认。",
+            _object_schema({
+                "title": required_text, "description": text, "theme": text, "genre": text,
+                "target_words": integer,
+                "status": {"type": "string", "enum": ["planning", "writing", "revising", "completed"]},
+                "world_time_period": text,
+                "world_location": text, "world_atmosphere": text, "world_rules": text,
+                "chapter_count": integer, "narrative_perspective": text,
+                "character_count": integer,
+            }),
+            risk_level=2,
+            resources=("projects",),
+        ),
+        ProjectAgentTool(
+            "update_outline",
+            "按ID或序号修改当前项目的大纲标题、内容和结构化元数据。"
+            "结构化元数据（scenes/characters/key_points/key_events/emotion/goal）是顶层扁平字段，"
+            "只覆盖传入的键，未传的键保持不变；不是必填。调用后必须等待用户确认。",
+            _selector_schema({
+                "outline_id": identifier,
+                "order_index": {"type": "integer", "minimum": 1},
+                "title": required_text,
+                "content": text,
+                **OUTLINE_METADATA_PROPERTIES,
+            }, "outline_id", "order_index"),
+            risk_level=2,
+            resources=("outlines", "chapters"),
+        ),
+        ProjectAgentTool(
+            "update_character",
+            "按ID或名称修改当前项目角色信息。调用后必须等待用户确认。",
+            _selector_schema({
+                "character_id": identifier, "character_name": {"type": "string", "pattern": r".*\S.*"},
+                "name": required_text, "age": text, "gender": text, "role_type": text,
+                "personality": text, "background": text, "appearance": text,
+                "preferences": text,
+                "organization_type": text, "organization_purpose": text,
+                "avatar_url": text, "status_changed_chapter": integer,
+                "current_state": text, "state_updated_chapter": integer,
+                "status": {"type": "string", "enum": ["active", "deceased", "missing", "retired", "destroyed"]},
+                "traits": text,
+            }, "character_id", "character_name"),
+            risk_level=2,
+            resources=("characters",),
+        ),
+        ProjectAgentTool(
+            "update_chapter",
+            "按ID或章节号修改章节标题、摘要或状态，不修改正文；只传需要修改的字段，"
+            "未修改的字段必须省略，清空摘要请显式传空字符串；一对一模式会同步对应大纲。"
+            "调用后必须等待用户确认。",
+            _selector_schema({
+                "chapter_id": identifier,
+                "chapter_number": {"type": "integer", "minimum": 1},
+                "title": required_text, "summary": text,
+                "status": {"type": "string", "enum": ["draft", "pending", "writing", "completed"]},
+            }, "chapter_id", "chapter_number"),
+            risk_level=2,
+            resources=("chapters", "outlines"),
+        ),
+    ]
+    tools.extend(ProjectAgentTool(**spec) for spec in EXTENDED_TOOL_SPECS)
+    tools.extend(ProjectAgentTool(**spec) for spec in OPERATIONAL_TOOL_SPECS)
+    return tools
+
+
+def build_tool_catalog(profile: ToolProfile = "full") -> tuple[ProjectAgentTool, ...]:
+    """按 profile 返回无状态工具目录（不依赖 Project 或 DB session）。"""
+    hidden = _PROFILE_HIDDEN_TOOLS.get(profile)
+    if hidden is None:
+        raise ValueError(f"不支持的工具 profile：{profile}")
+    return tuple(tool for tool in _build_all_tools() if tool.name not in hidden)
+
+
 class ProjectAgentToolRegistry:
     """工具执行上下文被固定绑定到当前用户已验证的项目。"""
 
@@ -162,173 +338,13 @@ class ProjectAgentToolRegistry:
         *,
         profile: ToolProfile = "full",
     ):
-        if profile not in ("web_advisor", "full"):
-            raise ValueError(f"不支持的工具 profile：{profile}")
+        catalog = build_tool_catalog(profile)
         self.project = project
         self.db = db
         self.profile: ToolProfile = profile
         self.extended = ProjectAgentExtendedTools(project, db)
         self.operational = ProjectAgentOperationalTools(project, db)
-        tools = self._build_tools()
-        if profile == "web_advisor":
-            tools = [tool for tool in tools if tool.name not in WEB_ADVISOR_HIDDEN_TOOLS]
-        self._tools = {tool.name: tool for tool in tools}
-
-    def _build_tools(self) -> list[ProjectAgentTool]:
-        text = {"type": ["string", "null"]}
-        integer = {"type": ["integer", "null"]}
-        required_text = {"type": "string", "minLength": 1, "pattern": r".*\S.*"}
-        identifier = {"type": "string", "minLength": 1, "pattern": r".*\S.*"}
-        tools = [
-            ProjectAgentTool(
-                "get_project_overview",
-                "获取当前项目基本信息、世界设定和数据数量。",
-                _object_schema({}),
-            ),
-            ProjectAgentTool(
-                "list_outlines",
-                "查询当前项目的大纲列表，可按标题或正文关键词筛选。可按 offset 分页，limit 上限 100；"
-                "响应含 total（项目内匹配大纲总数）/returned/offset。"
-                "大纲多时用 compact=true 配合 offset 分页逐页读：compact 的 items 是数组，"
-                "字段顺序为 [id, order_index, title]，不含 content（正文用 get_outline_detail 取）；"
-                "非 compact 仍返回完整条目。",
-                _object_schema({
-                    "query": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
-                    "offset": {"type": "integer", "minimum": 0},
-                    "compact": {"type": "boolean"},
-                }),
-            ),
-            ProjectAgentTool(
-                "get_outline_detail",
-                "按大纲ID或序号获取当前项目的一条完整大纲。",
-                _selector_schema({
-                    "outline_id": identifier,
-                    "order_index": {"type": "integer", "minimum": 1},
-                }, "outline_id", "order_index"),
-            ),
-            ProjectAgentTool(
-                "list_characters",
-                "查询当前项目的角色或组织，可按名称筛选。",
-                _object_schema({
-                    "query": {"type": "string"},
-                    "entity_type": {"type": "string", "enum": ["all", "character", "organization"]},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
-                }),
-            ),
-            ProjectAgentTool(
-                "get_character_detail",
-                "按角色ID或名称获取当前项目的角色/组织详情。",
-                _selector_schema({
-                    "character_id": identifier,
-                    "name": {"type": "string"},
-                }, "character_id", "name"),
-            ),
-            ProjectAgentTool(
-                "list_chapters",
-                "查询当前项目章节列表和摘要，不返回完整正文。可按 offset 分页，limit 上限 100；"
-                "响应含 total（项目内匹配章节总数）/returned/offset。",
-                _object_schema({
-                    "query": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
-                    "offset": {"type": "integer", "minimum": 0},
-                }),
-            ),
-            ProjectAgentTool(
-                "get_chapter_detail",
-                "按章节ID或章节号获取章节详情，可返回完整正文。",
-                _selector_schema({
-                    "chapter_id": identifier,
-                    "chapter_number": {"type": "integer", "minimum": 1},
-                    "include_content": {"type": "boolean"},
-                }, "chapter_id", "chapter_number"),
-            ),
-            ProjectAgentTool(
-                "list_relationships",
-                "查询当前项目的角色关系。",
-                _object_schema({"limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
-            ),
-            ProjectAgentTool(
-                "list_foreshadows",
-                "查询当前项目伏笔，可按状态筛选；limit 上限 500，默认 50，offset 默认 0。"
-                "台账大（数百条）时用 compact=true 配合 offset 分页逐页读：compact 的 items 是数组，"
-                "字段顺序为 [id, title, status, 埋入章节号, 计划回收章节号, 实际回收章节号]，尾部 null 省略；"
-                "响应含 total/returned/offset。非 compact 仍返回完整条目。"
-                "overdue=true 只返回已超期条目（status=planted 且目标回收章早于当前章节），"
-                "可与 status/offset/compact 同时使用。",
-                _object_schema({
-                    "status": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 500},
-                    "offset": {"type": "integer", "minimum": 0},
-                    "compact": {"type": "boolean"},
-                    "overdue": {"type": "boolean"},
-                }),
-            ),
-            ProjectAgentTool(
-                "update_project",
-                "修改当前项目的基本信息或世界设定。调用后必须等待用户确认。",
-                _object_schema({
-                    "title": required_text, "description": text, "theme": text, "genre": text,
-                    "target_words": integer,
-                    "status": {"type": "string", "enum": ["planning", "writing", "revising", "completed"]},
-                    "world_time_period": text,
-                    "world_location": text, "world_atmosphere": text, "world_rules": text,
-                    "chapter_count": integer, "narrative_perspective": text,
-                    "character_count": integer,
-                }),
-                risk_level=2,
-                resources=("projects",),
-            ),
-            ProjectAgentTool(
-                "update_outline",
-                "按ID或序号修改当前项目的大纲标题、内容和结构化元数据。"
-                "结构化元数据（scenes/characters/key_points/key_events/emotion/goal）是顶层扁平字段，"
-                "只覆盖传入的键，未传的键保持不变；不是必填。调用后必须等待用户确认。",
-                _selector_schema({
-                    "outline_id": identifier,
-                    "order_index": {"type": "integer", "minimum": 1},
-                    "title": required_text,
-                    "content": text,
-                    **OUTLINE_METADATA_PROPERTIES,
-                }, "outline_id", "order_index"),
-                risk_level=2,
-                resources=("outlines", "chapters"),
-            ),
-            ProjectAgentTool(
-                "update_character",
-                "按ID或名称修改当前项目角色信息。调用后必须等待用户确认。",
-                _selector_schema({
-                    "character_id": identifier, "character_name": {"type": "string", "pattern": r".*\S.*"},
-                    "name": required_text, "age": text, "gender": text, "role_type": text,
-                    "personality": text, "background": text, "appearance": text,
-                    "preferences": text,
-                    "organization_type": text, "organization_purpose": text,
-                    "avatar_url": text, "status_changed_chapter": integer,
-                    "current_state": text, "state_updated_chapter": integer,
-                    "status": {"type": "string", "enum": ["active", "deceased", "missing", "retired", "destroyed"]},
-                    "traits": text,
-                }, "character_id", "character_name"),
-                risk_level=2,
-                resources=("characters",),
-            ),
-            ProjectAgentTool(
-                "update_chapter",
-                "按ID或章节号修改章节标题、摘要或状态，不修改正文；只传需要修改的字段，"
-                "未修改的字段必须省略，清空摘要请显式传空字符串；一对一模式会同步对应大纲。"
-                "调用后必须等待用户确认。",
-                _selector_schema({
-                    "chapter_id": identifier,
-                    "chapter_number": {"type": "integer", "minimum": 1},
-                    "title": required_text, "summary": text,
-                    "status": {"type": "string", "enum": ["draft", "pending", "writing", "completed"]},
-                }, "chapter_id", "chapter_number"),
-                risk_level=2,
-                resources=("chapters", "outlines"),
-            ),
-        ]
-        tools.extend(ProjectAgentTool(**spec) for spec in EXTENDED_TOOL_SPECS)
-        tools.extend(ProjectAgentTool(**spec) for spec in OPERATIONAL_TOOL_SPECS)
-        return tools
+        self._tools = {tool.name: tool for tool in catalog}
 
     def definitions(self) -> list[dict[str, Any]]:
         return [tool.as_model_tool() for tool in self._tools.values()]
