@@ -30,7 +30,6 @@ from app.models.project_agent import (
     AgentToolCall,
     _naive_utc_now,
 )
-from app.services import agent_plan_runner as plan_runner
 from app.services import project_agent_service as agent_service_module
 from app.services.project_agent_service import ProjectAgentService
 from support.agent_stubs import AgentAIServiceStub
@@ -326,19 +325,6 @@ def make_service(db) -> ProjectAgentService:
     )
 
 
-@pytest.fixture
-async def db_factory():
-    """runner 的 `_finalize_tool_call` 收的是 session_factory，不是 session。"""
-    db_path = f"/tmp/test_agent_order_factory_{uuid.uuid4().hex}.db"
-    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    yield async_sessionmaker(bind=engine, expire_on_commit=False)
-    await engine.dispose()
-    import os
-    if os.path.exists(db_path):
-        os.remove(db_path)
-
 
 @pytest.mark.anyio
 async def test_stream_chat_writes_last_message_at_on_naive_utc_basis(
@@ -437,37 +423,6 @@ async def test_claim_tool_call_confirmed_at_written_on_naive_utc_basis(
     assert claimed.status == "executing"
     assert_naive_utc(claimed.confirmed_at, "agent_tool_calls.confirmed_at")
 
-
-@pytest.mark.anyio
-async def test_finalize_tool_call_executed_at_written_on_naive_utc_basis(
-    db_factory, monkeypatch
-):
-    """护栏 6：runner `_finalize_tool_call`（计划收尾 Core 直写）的 executed_at 必须 UTC。"""
-    monkeypatch.setattr(
-        plan_runner, "datetime", _LocalBasisDatetime, raising=False
-    )
-    async with db_factory() as db:
-        db.add(Project(id="proj-1", user_id="test", title="p"))
-        conv = AgentConversation(user_id="test", project_id="proj-1", title="t")
-        db.add(conv)
-        await db.flush()
-        row = AgentToolCall(
-            conversation_id=conv.id, user_id="test", project_id="proj-1",
-            tool_name="propose_plan", arguments={}, status="executing",
-        )
-        db.add(row)
-        await db.commit()
-        row_id = row.id
-
-    finalized = await plan_runner._finalize_tool_call(
-        db_factory, row_id, status="executed", result={}, error_message=None,
-    )
-    assert finalized is True, "收尾未命中 executing 行 ⇒ 空断言"
-    async with db_factory() as db:
-        stamped = (await db.execute(
-            select(AgentToolCall.executed_at).where(AgentToolCall.id == row_id)
-        )).scalar_one()
-    assert_naive_utc(stamped, "agent_tool_calls.executed_at")
 
 
 @pytest.mark.anyio

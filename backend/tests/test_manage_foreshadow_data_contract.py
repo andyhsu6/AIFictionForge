@@ -25,7 +25,6 @@ from app.database import Base
 from app.models.chapter import Chapter
 from app.models.foreshadow import Foreshadow
 from app.models.project import Project
-from app.services.agent_plan_schema import PlanValidationError, validate_plan
 from app.services.project_agent_extended_tools import (
     ProjectAgentExtendedTools,
     normalize_data_aliases,
@@ -81,9 +80,6 @@ async def seeded_with_chapter(seeded):
     return project, db
 
 
-def _plan(steps: list[dict]) -> dict:
-    return {"objective": "placeholder objective", "steps": steps}
-
 
 def _registry_schemas() -> dict[str, dict]:
     registry = ProjectAgentToolRegistry(SimpleNamespace(id="p1"), None)  # 构造不查库
@@ -133,56 +129,7 @@ def test_foreshadow_schema_properties_are_write_fields_plus_context_keys():
     assert not (ProjectAgentExtendedTools.FORESHADOW_FIELDS & FORESHADOW_CONTEXT_KEYS)
 
 
-# --- (b) 提案期：别名放行、真正未知字段仍拒 ------------------------------------
-
-
-def test_validate_plan_accepts_plant_chapter_alias_on_create():
-    """(b1) issue #223 真实形状：data.plant_chapter / data.target_chapter 必须放行。"""
-    step = {
-        "id": "s1", "tool": "manage_foreshadow",
-        "arguments": {
-            "action": "create",
-            "data": {
-                "title": "placeholder foreshadow", "content": "placeholder content",
-                "plant_chapter": 3, "target_chapter": 20,
-            },
-        },
-    }
-    plan = validate_plan(_plan([step]), allowed_tools={"manage_foreshadow"},
-                         tool_schemas=_registry_schemas())
-    # raw arguments 原样透传（执行期再归一），提案期不得再拒绝。
-    assert plan["steps"][0]["arguments"]["data"]["plant_chapter"] == 3
-
-
-def test_validate_plan_accepts_plant_chapter_alias_on_update():
-    """(b2) update 同样放行别名（严格动作，走 STRICT_DATA_FIELDS 归一后同判）。"""
-    step = {
-        "id": "s1", "tool": "manage_foreshadow",
-        "arguments": {
-            "action": "update", "foreshadow_id": FORESHADOW_ID,
-            "data": {"plant_chapter": 7, "target_chapter": 33},
-        },
-    }
-    plan = validate_plan(_plan([step]), allowed_tools={"manage_foreshadow"},
-                         tool_schemas=_registry_schemas())
-    assert plan["steps"][0]["arguments"]["data"]["target_chapter"] == 33
-
-
-def test_validate_plan_rejects_unknown_foreshadow_data_key():
-    """(b3) 真正未知的字段仍然拒绝，消息含「不支持的字段」与字段名。"""
-    step = {
-        "id": "s1", "tool": "manage_foreshadow",
-        "arguments": {
-            "action": "update", "foreshadow_id": FORESHADOW_ID,
-            "data": {"plant_year": 2025},
-        },
-    }
-    with pytest.raises(PlanValidationError) as exc_info:
-        validate_plan(_plan([step]), allowed_tools={"manage_foreshadow"},
-                      tool_schemas=_registry_schemas())
-    message = str(exc_info.value)
-    assert "不支持的字段" in message
-    assert "data.plant_year" in message
+# --- (b) 别名归一 ------------------------------------------------------------
 
 
 def test_normalize_data_aliases_maps_foreshadow_chapter_aliases():

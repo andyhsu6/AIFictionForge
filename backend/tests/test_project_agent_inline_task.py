@@ -80,6 +80,7 @@ def make_service(db) -> ProjectAgentService:
         ai_service=AgentAIServiceStub(default_model="test-model"),
         project=Project(id="proj-1", user_id="test", title="测试项目"),
         user_id="test",
+        tool_profile="full",
     )
 
 

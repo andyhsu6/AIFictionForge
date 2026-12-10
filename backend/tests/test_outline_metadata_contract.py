@@ -30,7 +30,6 @@ from app.models.chapter import Chapter
 from app.models.outline import Outline
 from app.models.project import Project
 from app.api.outlines import _normalize_character_entries
-from app.services.agent_plan_schema import PlanValidationError, validate_plan
 from app.services.outline_metadata_service import (
     normalize_characters,
     normalize_structure_metadata,
@@ -79,61 +78,10 @@ async def project(db_session):
     return row
 
 
-def _plan(steps: list[dict]) -> dict:
-    return {"objective": "placeholder objective", "steps": steps}
-
-
-def _registry_schemas() -> dict[str, dict]:
-    """registry.definitions() 是模型唯一能看到的面，验收也用它。"""
-    registry = ProjectAgentToolRegistry(SimpleNamespace(id="p1"), None)
-    return {
-        item["function"]["name"]: item["function"]["parameters"]
-        for item in registry.definitions()
-    }
-
-
-def _create_step(**overrides) -> dict:
-    arguments = {
-        "action": "create",
-        "title": "placeholder outline",
-        "content": "placeholder outline content",
-        "order_index": 1,
-        **overrides,
-    }
-    return {"id": "s1", "tool": "manage_outline", "arguments": arguments}
-
-
 async def _outline(db, outline_id: str) -> Outline:
     row = (await db.execute(select(Outline).where(Outline.id == outline_id))).scalar_one()
     await db.refresh(row)
     return row
-
-
-# --- (a)/(b) 提案期契约 --------------------------------------------------------
-
-
-def test_validate_plan_accepts_outline_create_with_top_level_metadata():
-    plan = validate_plan(
-        _plan([_create_step(**METADATA)]),
-        allowed_tools={"manage_outline"},
-        tool_schemas=_registry_schemas(),
-    )
-    arguments = plan["steps"][0]["arguments"]
-    assert arguments["scenes"] == METADATA["scenes"]
-    assert arguments["characters"] == METADATA["characters"]
-
-
-def test_validate_plan_rejects_metadata_wrapped_in_data():
-    step = _create_step(data={"scenes": ["placeholder scene"]})
-    with pytest.raises(PlanValidationError) as exc_info:
-        validate_plan(
-            _plan([step]),
-            allowed_tools={"manage_outline"},
-            tool_schemas=_registry_schemas(),
-        )
-    message = str(exc_info.value)
-    assert "s1" in message
-    assert "不支持的字段 data" in message
 
 
 # --- (c) 预览 ----------------------------------------------------------------

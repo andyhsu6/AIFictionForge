@@ -91,3 +91,71 @@ async def test_web_advisor_rejects_hidden_and_removed_tools_in_preview_and_execu
             await registry.preview(blocked, {})
         with pytest.raises(ValueError):
             await registry.execute(blocked, {})
+
+
+def test_agent_chat_request_ignores_legacy_plan_mode_and_keeps_auto_approve():
+    from app.schemas.project_agent import AgentChatRequest
+
+    req = AgentChatRequest(message="查一下大纲", plan_mode=True)  # type: ignore[call-arg]
+    assert req.auto_approve is False
+    assert not hasattr(req, "plan_mode")
+
+
+@pytest.mark.anyio
+async def test_project_agent_service_defaults_to_web_advisor_profile(db_session):
+    from app.services.project_agent_service import ProjectAgentService, SYSTEM_PROMPT
+
+    service = ProjectAgentService(
+        db=db_session,
+        ai_service=None,  # type: ignore[arg-type]
+        project=_sample_project(),
+        user_id="u-test",
+    )
+    assert service.tool_profile == "web_advisor"
+    assert service.registry.profile == "web_advisor"
+    assert len(service.registry.definitions()) == 43
+    assert "propose_plan" not in SYSTEM_PROMPT
+    assert "plan_mode" not in SYSTEM_PROMPT
+    assert "随身责编" in SYSTEM_PROMPT
+
+    full_service = ProjectAgentService(
+        db=db_session,
+        ai_service=None,  # type: ignore[arg-type]
+        project=_sample_project(),
+        user_id="u-test",
+        tool_profile="full",
+    )
+    assert full_service.registry.profile == "full"
+    assert len(full_service.registry.definitions()) == 52
+
+
+def test_agent_plan_config_and_error_codes_removed():
+    from app.config import settings
+    from app.core.errors import ERROR_REGISTRY
+
+    removed_config_keys = (
+        "agent_plan_max_steps",
+        "agent_plan_wall_clock_seconds",
+        "agent_plan_step_poll_timeout_seconds",
+        "agent_plan_poll_interval_seconds",
+        "agent_plan_step_grace_seconds",
+        "agent_plan_status_message_max_chars",
+        "agent_plan_summary_max_chars",
+        "agent_plan_running_guardrail_enabled",
+        "agent_plan_round_budget",
+    )
+    for key in removed_config_keys:
+        assert not hasattr(settings, key), f"Config key {key} should be removed"
+
+    removed_error_codes = (
+        "conflict.agent_plan_running",
+        "internal.agent_plan_not_available",
+        "internal.agent_plan_step_failed",
+        "not_found.agent_plan",
+        "validation.agent_plan_invalid",
+        "validation.agent_plan_step_selection",
+    )
+    for code in removed_error_codes:
+        assert code not in ERROR_REGISTRY, f"Error code {code} should be removed"
+
+    assert "progress.agent_plan_interrupted" in ERROR_REGISTRY

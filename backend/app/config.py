@@ -114,17 +114,6 @@ class Settings(BaseSettings):
     # MCP配置
     mcp_max_rounds: int = 3  # MCP工具调用最大轮数（全局统一控制）
 
-    # 计划执行器预算（架构计划 A §3 / PR-2c）——默认值必须与
-    # app/services/agent_plan_runner.py 的模块常量逐字一致，两者不一致时以常量优先规则生效。
-    agent_plan_max_steps: int = 40                 # 一份计划最多步数
-    agent_plan_wall_clock_seconds: float = 7200.0  # 计划级总时长上限（秒）
-    agent_plan_step_poll_timeout_seconds: float = 900.0   # 单步等子任务终态上限
-    agent_plan_poll_interval_seconds: float = 2.0         # 子任务轮询间隔
-    agent_plan_step_grace_seconds: float = 3.0            # 步间宽限：等 SQLite WAL 对其他会话可见（PR-4）
-    agent_plan_status_message_max_chars: int = 120        # status_message 是 String(500)
-    agent_plan_summary_max_chars: int = 8000               # 聚合 tool 消息/收尾文案上限
-    agent_plan_running_guardrail_enabled: bool = True      # §7 护栏总开关（回滚用）
-    agent_plan_round_budget: int = 5                       # 规划回合工具轮数上限（消费方 = PR-2a 的 service，不走 runner `_limit`；issue #96: 3→5）
     # 单回合（用户发一句话到出结果）墙钟上限，单位秒；超时由取消链路收口成
     # 「已超过上限，已自动停止」而不是无限转圈。<=0 表示不设预算（回滚开关）。issue #257
     agent_turn_timeout_seconds: float = 300.0
