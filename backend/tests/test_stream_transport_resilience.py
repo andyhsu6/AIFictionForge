@@ -737,7 +737,7 @@ async def _make_task_engine():
 
 
 @pytest.mark.anyio
-async def test_count_active_tasks_excludes_agent_plans():
+async def test_count_active_tasks_counts_all_background_rows():
     from app.core.health_status import count_active_tasks
     from app.models.analysis_task import AnalysisTask
     from app.models.background_task import BackgroundTask
@@ -811,7 +811,7 @@ async def test_count_active_tasks_excludes_agent_plans():
     finally:
         await engine.dispose()
 
-    assert counts == {"analysis": 2, "batch": 1, "background": 1}
+    assert counts == {"analysis": 2, "batch": 1, "background": 2}
 
 
 def test_get_http_proxy_mode_respects_trust_env_and_no_proxy(monkeypatch):
