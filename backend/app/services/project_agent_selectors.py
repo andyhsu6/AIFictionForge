@@ -47,10 +47,10 @@ def merge_flat_data_fields(
 ) -> tuple[dict[str, Any], frozenset[str]]:
     """Move whitelisted top-level fields under ``data`` (issue #94).
 
-    ``propose_plan`` steps carry free-form ``arguments``, so a model may pass a
-    manage_* tool's payload fields flat instead of nesting them under ``data``.
-    Only ``fields`` (the tool's own whitelist) may be moved, and only when
-    ``data`` is missing/empty — the nested path is returned unchanged.
+    Models may pass a ``manage_*`` tool's payload fields flat instead of
+    nesting them under ``data``. Only ``fields`` (the tool's own whitelist)
+    may be moved, and only when ``data`` is missing/empty — the nested path
+    is returned unchanged.
 
     Returns ``(effective_arguments, moved_keys)``.  Top-level copies are kept
     because selectors (``chapter_number``, ``character_id``, ...) may be read

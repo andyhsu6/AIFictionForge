@@ -212,20 +212,6 @@ OPERATIONAL_TOOL_SPECS: list[dict[str, Any]] = [
         "resources": ("chapters", "foreshadows"),
     },
     {
-        "name": "replace_chapter_text",
-        "description": "用新文本替换章节正文中的精确片段；执行前必须确认并校验原文未变化。",
-        "parameters": _schema({
-            "chapter_id": ID,
-            "chapter_number": {"type": "integer", "minimum": 1},
-            "start_position": {"type": "integer", "minimum": 0},
-            "end_position": {"type": "integer", "minimum": 1},
-            "expected_text": {"type": "string", "minLength": 1},
-            "new_text": {"type": "string", "minLength": 1},
-        }, ["start_position", "end_position", "expected_text", "new_text"]),
-        "risk_level": 2,
-        "resources": ("chapters", "projects"),
-    },
-    {
         "name": "manage_project_cover",
         "description": "生成或清除当前项目封面；生成会使用用户已有封面配置，执行前必须确认。",
         "parameters": _schema({
@@ -372,7 +358,7 @@ class ProjectAgentOperationalTools:
             arguments, FLAT_DATA_FIELDS.get(name, _NO_FLAT_DATA_FIELDS)
         )
         action = str(arguments.get("action") or "")
-        if name in {"import_outlines_json", "import_characters_json", "replace_chapter_text"}:
+        if name in {"import_outlines_json", "import_characters_json"}:
             action = "execute"
         if not action:
             raise ValueError("缺少 action")
@@ -411,7 +397,7 @@ class ProjectAgentOperationalTools:
             arguments, FLAT_DATA_FIELDS.get(name, _NO_FLAT_DATA_FIELDS)
         )
         action = str(arguments.get("action") or "")
-        if name in {"import_outlines_json", "import_characters_json", "replace_chapter_text"}:
+        if name in {"import_outlines_json", "import_characters_json"}:
             action = "execute"
         preview_handler = getattr(self, f"_{name}_preview_{action}", None)
         handler = getattr(self, f"_{name}_{action}", None)
@@ -1110,31 +1096,6 @@ class ProjectAgentOperationalTools:
             pass
         after = {"memories": 0, "analyses": 0, "analysis_tasks": 0}
         return chapter.id, after, f"已删除第{chapter.chapter_number}章《{chapter.title}》分析数据"
-
-    async def _replace_chapter_text_preview_execute(self, arguments: dict[str, Any]):
-        chapter = await self._find_chapter(arguments)
-        content = chapter.content or ""
-        start, end = arguments["start_position"], arguments["end_position"]
-        if start < 0 or end > len(content) or start >= end:
-            raise ValueError("替换位置超出章节正文范围")
-        expected = arguments["expected_text"]
-        if content[start:end] != expected:
-            raise ValueError("指定位置的原文与 expected_text 不一致，请重新读取章节")
-        new_text = arguments["new_text"]
-        after_content = content[:start] + new_text + content[end:]
-        before = {"selected_text": expected, "word_count": chapter.word_count or 0}
-        after = {"selected_text": new_text, "word_count": len(after_content)}
-        return before, after, f"替换第{chapter.chapter_number}章《{chapter.title}》正文片段", chapter.id
-
-    async def _replace_chapter_text_execute(self, arguments: dict[str, Any]):
-        chapter = await self._find_chapter(arguments)
-        content = chapter.content or ""
-        start, end = arguments["start_position"], arguments["end_position"]
-        old_count = chapter.word_count or 0
-        chapter.content = content[:start] + arguments["new_text"] + content[end:]
-        chapter.word_count = len(chapter.content)
-        self.project.current_words = max(0, (self.project.current_words or 0) - old_count + chapter.word_count)
-        return chapter.id, {"word_count": chapter.word_count}, f"已替换第{chapter.chapter_number}章《{chapter.title}》正文片段"
 
     async def _manage_project_cover_preview_generate(self, arguments: dict[str, Any]):
         if self.project.cover_status == "generating":
