@@ -1164,28 +1164,42 @@ class CharacterProfileSyncService:
         }
 
     @staticmethod
-    def _normalize_selection(selection: Iterable[Any]) -> Dict[str, set[str]]:
-        """把 selection 收成 `{entity_id: {field}}`。
+    def _normalize_selection(
+        selection: Iterable[Any],
+    ) -> Dict[str, Tuple[set[str], Dict[str, str]]]:
+        """把 selection 收成 `{entity_id: ({field}, {field: override_text})}`。
 
-        未知字段（不在 `PROFILE_FIELDS`）直接丢弃；未知实体由回放时的计划遍历自然忽略。
-        兼容 dict 与带 `entity_id`/`fields` 属性的对象（API 层直接传 pydantic 模型也成立）。
+        未知字段（不在 `PROFILE_FIELDS`）与纯空白 override 直接丢弃；同一 `entity_id`
+        重复出现时合并其 `fields` 与 `overrides`。兼容 dict 与 pydantic 模型对象。
         """
-        selected: Dict[str, set[str]] = {}
+        selected: Dict[str, Tuple[set[str], Dict[str, str]]] = {}
         for item in selection or []:
             if isinstance(item, dict):
                 entity_id = item.get("entity_id")
                 fields = item.get("fields")
+                overrides = item.get("overrides")
             else:
                 entity_id = getattr(item, "entity_id", None)
                 fields = getattr(item, "fields", None)
+                overrides = getattr(item, "overrides", None)
             if not isinstance(entity_id, str) or not entity_id.strip():
                 continue
             if not isinstance(fields, (list, tuple, set)):
                 continue
-            bucket = selected.setdefault(entity_id.strip(), set())
+            key = entity_id.strip()
+            bucket, override_map = selected.setdefault(key, (set(), {}))
             for field in fields:
                 if isinstance(field, str) and field in PROFILE_FIELDS:
                     bucket.add(field)
+            if isinstance(overrides, dict):
+                for field, value in overrides.items():
+                    if (
+                        isinstance(field, str)
+                        and field in PROFILE_FIELDS
+                        and isinstance(value, str)
+                        and value.strip()
+                    ):
+                        override_map[field] = value.strip()
         return selected
 
     async def _apply_plan_selection(
@@ -1196,7 +1210,13 @@ class CharacterProfileSyncService:
         plan: Dict[str, Any],
         selection: Iterable[Any],
     ) -> Dict[str, Any]:
-        """字段级回放：只处理选中的 entity+field，逐字段校验旧值后写入。"""
+        """字段级回放：只处理选中的 entity+field，逐字段校验旧值后写入。
+
+        - 显式选中的 `preserved` 行允许覆写并刷新快照（整单回放仍跳过 `preserved`）；
+        - 若某字段在 `overrides` 中携带非空融合文本，则写入融合文本且**不修改**
+          `ai_profile_snapshot[field]`，确保下轮同步自动识别为用户手改并保护；
+        - 无论是否带 `overrides`，先执行旧值/stale 校验，再处理等值短路与写入。
+        """
         selected = self._normalize_selection(selection)
         applied = 0
         fields_written = 0
@@ -1215,10 +1235,11 @@ class CharacterProfileSyncService:
             if not isinstance(entity, dict):
                 continue
             entity_id = entity.get("id")
-            wanted = selected.get(entity_id) if isinstance(entity_id, str) else None
-            if not wanted:
+            entry_sel = selected.get(entity_id) if isinstance(entity_id, str) else None
+            if not entry_sel or not entry_sel[0]:
                 # 未选中的实体整条跳过：字段、快照、facts 都不动
                 continue
+            wanted, field_overrides = entry_sel
 
             character = await self._plan_character(db, project_id, entity_id)
             if character is None:
@@ -1245,28 +1266,48 @@ class CharacterProfileSyncService:
                 if field not in wanted:
                     # 未知字段/未选中字段：忽略，既不改值也不进 stale
                     continue
-                action = row.get("action")
-                if action not in ("add", "change", "same"):
-                    # preserved/rejected：选中也不写（与整单口径一致）
+                if character.is_organization and field in ORG_EXCLUDED_FIELDS:
+                    # 组织不设 personality / preferences，即便带 override 也跳过
                     continue
+                action = row.get("action")
+                if action not in ("add", "change", "same", "preserved"):
+                    # rejected：选中也不写
+                    continue
+
                 current = getattr(character, field, None)
-                if action in ("add", "change"):
-                    # 逐字段旧值校验：计划生成后该字段被改过 → 跳过该字段（实体其余字段照写）
+                # 先做旧值/stale 校验，再处理 override_text（防止通过 overrides 绕过并发过期保护）
+                if action in ("add", "change", "preserved"):
                     if (current or "") != (row.get("old") or ""):
                         stale_fields.append(field)
                         continue
-                    new_value = row.get("new")
-                    if isinstance(new_value, str) and new_value.strip():
-                        setattr(character, field, new_value.strip())
-                        fields_written += 1
-                    snapshot[field] = new_value
-                    snapshot_touched = True
-                    processed = True
-                    applied_fields.add(field)
-                else:  # same：当前值等于 new 时只刷新快照（幂等）
+                else:  # same
                     if (current or "") != (row.get("new") or ""):
                         stale_fields.append(field)
                         continue
+
+                override_text = field_overrides.get(field)
+                if override_text:
+                    # 等值短路：融合文本与当前库值一致时不计入 fields_written 也不改快照
+                    if override_text == (current or "").strip():
+                        continue
+                    setattr(character, field, override_text)
+                    fields_written += 1
+                    processed = True
+                    applied_fields.add(field)
+                    # 不修改 snapshot[field]，保持快照保护不变量
+                    continue
+
+                if action in ("add", "change", "preserved"):
+                    new_value = row.get("new")
+                    if isinstance(new_value, str) and new_value.strip():
+                        cleaned = new_value.strip()
+                        setattr(character, field, cleaned)
+                        fields_written += 1
+                        snapshot[field] = cleaned
+                        snapshot_touched = True
+                        processed = True
+                        applied_fields.add(field)
+                else:  # same：当前值等于 new 时只刷新快照（幂等）
                     snapshot[field] = row.get("new")
                     snapshot_touched = True
                     processed = True

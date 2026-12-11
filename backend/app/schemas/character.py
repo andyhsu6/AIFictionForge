@@ -181,6 +181,10 @@ class CharacterProfileRefreshSelectionItem(BaseModel):
         default_factory=list,
         description="要应用的档案字段（personality/background/appearance/preferences/current_state）",
     )
+    overrides: Optional[Dict[str, str]] = Field(
+        None,
+        description="可选的单字段融合编辑覆盖文本：{field: merged_text}；仅对 fields 中选中的字段生效",
+    )
 
 
 class CharacterProfileRefreshApplyRequest(BaseModel):
