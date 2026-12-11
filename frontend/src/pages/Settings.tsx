@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, type ReactNode } from 'react';
 import { Card, Form, Input, Button, Select, Slider, InputNumber, App, Space, Typography, Spin, Modal, Alert, Grid, Tabs, List, Tag, Popconfirm, Empty, Row, Col, Switch, theme } from 'antd';
-import { SaveOutlined, DeleteOutlined, ReloadOutlined, InfoCircleOutlined, CheckCircleOutlined, CloseCircleOutlined, ThunderboltOutlined, PlusOutlined, EditOutlined, CopyOutlined, WarningOutlined, PictureOutlined, GlobalOutlined } from '@ant-design/icons';
+import { SaveOutlined, DeleteOutlined, ReloadOutlined, InfoCircleOutlined, CheckCircleOutlined, CloseCircleOutlined, ThunderboltOutlined, PlusOutlined, EditOutlined, CopyOutlined, PictureOutlined, GlobalOutlined } from '@ant-design/icons';
 import { settingsApi } from '../services/api';
 import type { SettingsUpdate, APIKeyPreset, PresetCreateRequest, APIKeyPresetConfig } from '../types';
 import i18n, { normalizeLanguage } from '../i18n';
@@ -945,9 +945,6 @@ export default function SettingsPage({ embedded = false }: SettingsPageProps) {
     // 失败时由 catch 重新写入本次的证据。
     setPresetGateRejection(null);
     try {
-      // 获取预设配置用于比较
-      const preset = presets.find(p => p.id === presetId);
-      
       await settingsApi.activatePreset(presetId);
       message.success(t('toast.presetActivated', { name: presetName }));
       

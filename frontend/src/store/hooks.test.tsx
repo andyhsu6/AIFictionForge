@@ -276,7 +276,7 @@ describe('useChapterSync.generateChapterContentStream', () => {
 
     const { result } = renderHook(() => useChapterSync(), { wrapper });
     await result.current.generateChapterContentStream(
-      'ch-1', undefined, 1, 4000, undefined, undefined, undefined, undefined, undefined, true
+      'ch-1', undefined, 1, 4000, undefined, undefined, undefined, undefined, true
     );
 
     const streamCall = fetchMock.mock.calls.find(([input]) =>

@@ -18,8 +18,6 @@ import {
   BulbOutlined,
   CloudOutlined,
   MoonOutlined,
-  ThunderboltOutlined,
-  SettingOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { useStore } from '../store';

@@ -48,7 +48,7 @@
 ## ✨ 特性
 
 ### 创作规划与长篇分卷架构
-- 🧙 **项目创建向导与书架**：AI 根据简短描述一键生成大纲、角色与世界观，提供**灵感模式**辅助构思，书架支持自定义上传封面图与创作进度展示。
+- 🧙 **项目创建向导与书架**：AI 根据简短描述一键生成大纲、角色与世界观，书架支持自定义上传封面图与创作进度展示。
 - 🗂️ **大纲与长篇分卷（Volume）管理**：支持 **1-1 / 1-N** 双大纲模式与结构化分场大纲兼容；支持按卷组织大纲与章节（提供分卷视图），生成时自动注入卷级剧情弧、时间跨度与边界约束，在 RAG 检索中优先保留本卷记忆，并支持大纲导入/导出。
 - 🌐 **世界观设定与硬红线约束**：维护世界背景与证据溯源的原子化世界事实，自动提取世界观规则 `<hard_limits>` 护栏并注入全章生成、续写与局部重写链路。
 
@@ -69,7 +69,7 @@
 
 ### 智能代理、扩展与轻量化部署
 - 🧭 **随身责编（项目 AI 助手）**：面向小说作者的对话式创作顾问，支持检索全书设定、人物、大纲、伏笔与章节一致性，并通过可视化预览确认卡安全执行轻量设定微调。
-- 🛠️ **写作技能与 MCP 插件**：内置写作技能（扫描、分析、写作、去 AI 味）对话与管理，支持 MCP 插件扩展，并提供零常驻后台的本地 `stdio` MCP Server（`python -m app.mcp_server`，详见 [docs/mcp-server.md](docs/mcp-server.md)）。
+- 🛠️ **本地 stdio MCP Server**：提供零常驻后台的本地 `stdio` MCP Server（`python -m app.mcp_server`，详见 [docs/mcp-server.md](docs/mcp-server.md)），向外部 AI 编程客户端开放项目读写工具。
 - 🤖 **多 AI 服务商、国际化与部署**：支持 OpenAI、Gemini、Claude 及任意 OpenAI 兼容端点（仅指协议兼容；所配置的模型仍需具备 >=900,000 token 上下文窗口）；中英双语 UI 与 `content_language` 生成语言控制；支持本地、邮箱或 LinuxDO OAuth 登录；支持项目（含分卷）及角色/组织卡片导入导出；SQLite 唯一数据库 + 后端 8008 单端口服务 + `frontend/package.json` 单一版本真源（详见[发版指南](docs/releasing.md)）。
 
 ## 📸 项目预览
@@ -170,7 +170,7 @@ SESSION_COOKIE_SECURE=true                   # HTTP 部署登录 Cookie 不保�
 AIFictionForge/
 ├── backend/                 # FastAPI 服务
 │   ├── alembic/            # SQLite 数据库迁移脚本
-│   ├── app/                # api/, models/, services/, skills/, middleware/
+│   ├── app/                # api/, models/, services/, mcp_server/, middleware/
 │   ├── embedding/onnx/     # 本地 ONNX Embedding 模型文件
 │   ├── tests/              # 后端单元与集成测试套件
 │   └── requirements.txt
@@ -197,7 +197,7 @@ AIFictionForge/
 3. **规划分卷、大纲与世界观**：按分卷组织大纲与章节（支持 1-1 / 1-N 模式），完善角色（含存活状态与习惯偏好）、组织、关系、职业等级与世界观规则（`<hard_limits>`）。
 4. **配置文笔风格与词库规则**：提取**文笔画像 v2** 与原文语感锚点，并在**词库管理**或项目**词库配置**中定制禁词规则、豁免词与简繁纯度检查。
 5. **单章精写、批量生成与阅读**：按目标字数与推理预算执行单章生成或批量自动生成，并在内置章节阅读器中审阅成稿。
-6. **质检审校与协同迭代**：查看**章节分析**、零 Token `cfl` 扫描与 `ChapterVerifyGate` L1 门禁报告（硬禁词、套话密度、跨章复读），追踪伏笔，或借助**项目 AI 助手**、写作技能与 MCP 插件协作演进。
+6. **质检审校与协同迭代**：查看**章节分析**、零 Token `cfl` 扫描与 `ChapterVerifyGate` L1 门禁报告（硬禁词、套话密度、跨章复读），追踪伏笔，或借助**项目 AI 助手**与外部 MCP 客户端协作演进。
 
 ### API 文档
 

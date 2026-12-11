@@ -113,5 +113,75 @@ async def test_confirm_legacy_mcp_tool_call_returns_unavailable():
         await engine.dispose()
 
 
+@pytest.mark.anyio
+async def test_ghost_custom_templates_are_filtered_from_read_and_export():
+    from types import SimpleNamespace
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.api.prompt_templates import (
+        export_templates,
+        get_all_templates,
+        get_templates_by_category,
+    )
+    from app.database import Base
+    from app.models.prompt_template import PromptTemplate
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    Session = async_sessionmaker(bind=engine, expire_on_commit=False)
+    try:
+        async with Session() as db:
+            db.add_all(
+                [
+                    PromptTemplate(
+                        user_id="u-ghost",
+                        template_key="SKILL_STORY_LONG_WRITE",
+                        template_name="旧 Skill 模板",
+                        template_content="legacy skill",
+                        category="Skill·长篇",
+                        is_active=True,
+                    ),
+                    PromptTemplate(
+                        user_id="u-ghost",
+                        template_key="INSPIRATION_TITLE_SYSTEM",
+                        template_name="旧灵感模板",
+                        template_content="legacy inspiration",
+                        category="灵感模式",
+                        is_active=True,
+                    ),
+                    PromptTemplate(
+                        user_id="u-ghost",
+                        template_key="MCP_TOOL_TEST",
+                        template_name="旧 MCP 模板",
+                        template_content="legacy mcp",
+                        category="MCP测试",
+                        is_active=True,
+                    ),
+                ]
+            )
+            await db.commit()
+
+            req = SimpleNamespace(state=SimpleNamespace(user_id="u-ghost"))
+            retired = {"SKILL_STORY_LONG_WRITE", "INSPIRATION_TITLE_SYSTEM", "MCP_TOOL_TEST"}
+
+            all_resp = await get_all_templates(request=req, category=None, is_active=None, db=db)
+            assert not ({t.template_key for t in all_resp.templates} & retired)
+            assert "Skill·长篇" not in all_resp.categories
+            assert "灵感模式" not in all_resp.categories
+            assert "MCP测试" not in all_resp.categories
+
+            cat_resp = await get_templates_by_category(request=req, db=db)
+            cat_keys = {t.template_key for group in cat_resp for t in group.templates}
+            assert not (cat_keys & retired)
+
+            exp_resp = await export_templates(request=req, db=db)
+            exp_keys = {t.template_key for t in exp_resp.templates}
+            assert not (exp_keys & retired)
+    finally:
+        await engine.dispose()
+
+
+
 
 
