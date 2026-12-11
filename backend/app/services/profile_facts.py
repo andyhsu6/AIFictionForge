@@ -21,6 +21,7 @@ import json
 import os
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -968,11 +969,20 @@ def _merge_background_with_anchors(items: list[dict], limit: int) -> list[dict]:
     return [fact for _, fact in combined]
 
 
-def merge_profile_facts(existing: Any, new_facts: list[dict]) -> str | None:
+def merge_profile_facts(
+    existing: Any,
+    new_facts: list[dict],
+    *,
+    replace_chapters: Iterable[int] | None = None,
+    replace_fields: Iterable[str] | None = None,
+) -> str | None:
     """把新事实并入已有溯源 JSON，返回新的 JSON 串（无事实时返回 None）。
 
-    合并规则（issue #221）：
+    合并规则（issue #221 / #375）：
 
+    - 传入 ``replace_chapters`` 时，先从 ``existing`` 中剔除 ``chapter_number`` 落入该集合
+      的旧事实（若同时传入 ``replace_fields``，则仅剔除所选字段；``replace_fields=None``
+      表示全部字段，显式空集合不剔除任何字段；无合法章号的历史事实默认保留）。
     - 按 ``(field, normalize_quote(claim))`` 去重；同 key 时保留最新 ``quote`` /
       ``chapter_number``，但**不允许推断覆盖直接证据**：若已有条目
       ``inferred=False`` 而新条目 ``inferred=True``，保持 ``inferred=False``。
@@ -982,6 +992,16 @@ def merge_profile_facts(existing: Any, new_facts: list[dict]) -> str | None:
       ``_merge_non_background_facts``——已有具体事实优先于同等长度的新事实，
       ``personality`` 的推断项最多补位 ``MAX_INFERRED_PERSONALITY_FACTS`` 条。
     """
+    replace_chapters_set = (
+        {ch for ch in replace_chapters if _is_positive_int(ch)}
+        if replace_chapters is not None
+        else set()
+    )
+    replace_fields_set = (
+        None
+        if replace_fields is None
+        else {f for f in replace_fields if f in FACT_FIELDS}
+    )
     merged: dict[str, list[dict]] = {field: [] for field in FACT_FIELDS}
     seen: dict[str, dict[str, dict]] = {field: {} for field in FACT_FIELDS}
     # 记录同 key 条目的来源与顺序，供 _merge_non_background_facts 判定「已有优先」
@@ -998,6 +1018,14 @@ def merge_profile_facts(existing: Any, new_facts: list[dict]) -> str | None:
             claim = fact.get("claim")
             if field not in FACT_FIELDS or not isinstance(claim, str):
                 continue
+            if is_existing and replace_chapters_set:
+                ch = fact.get("chapter_number")
+                if (
+                    _is_positive_int(ch)
+                    and ch in replace_chapters_set
+                    and (replace_fields_set is None or field in replace_fields_set)
+                ):
+                    continue
             key = normalize_quote(claim)
             if not key:
                 continue

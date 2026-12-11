@@ -1081,3 +1081,67 @@ def test_assess_field_diff_quality_flags_length_drop_and_mostly_inferred():
         {"field": "personality", "claim": "乙", "inferred": False},
     ]
     assert assess_field_diff_quality("personality", "占位旧", "占位旧", balanced) == []
+
+
+# --------------------------------------------------------------------------- #
+# issue #375 PR 1：merge_profile_facts 按章节与字段替换旧事实
+# --------------------------------------------------------------------------- #
+def test_merge_profile_facts_replace_chapters_evicts_stale_chapter_facts():
+    from app.services.profile_facts import merge_profile_facts
+
+    existing = json.dumps(
+        [
+            {"field": "background", "claim": "旧版可调遣七十二处暗哨", "chapter_number": 84},
+            {"field": "background", "claim": "早年曾任北境参军", "chapter_number": 12},
+            {"field": "background", "claim": "无章号历史身世"},
+        ],
+        ensure_ascii=False,
+    )
+    new_facts = [
+        {"field": "background", "claim": "获授三路暗哨调遣权", "chapter_number": 84},
+    ]
+    merged = merge_profile_facts(existing, new_facts, replace_chapters={84})
+    claims = [f["claim"] for f in json.loads(merged)]
+    assert "旧版可调遣七十二处暗哨" not in claims
+    assert "获授三路暗哨调遣权" in claims
+    assert "早年曾任北境参军" in claims
+    assert "无章号历史身世" in claims
+
+
+def test_merge_profile_facts_replace_chapters_with_empty_new_facts_returns_none():
+    from app.services.profile_facts import merge_profile_facts
+
+    existing = json.dumps(
+        [{"field": "appearance", "claim": "左额有旧疤", "chapter_number": 10}],
+        ensure_ascii=False,
+    )
+    assert merge_profile_facts(existing, [], replace_chapters=[10]) is None
+
+
+def test_merge_profile_facts_replace_fields_scopes_eviction_to_selected_fields():
+    from app.services.profile_facts import merge_profile_facts
+
+    existing = json.dumps(
+        [
+            {"field": "background", "claim": "旧版第84章身世", "chapter_number": 84},
+            {"field": "appearance", "claim": "旧版第84章外貌", "chapter_number": 84},
+        ],
+        ensure_ascii=False,
+    )
+    new_facts = [
+        {"field": "background", "claim": "新版第84章身世", "chapter_number": 84},
+    ]
+    merged = merge_profile_facts(
+        existing,
+        new_facts,
+        replace_chapters={84},
+        replace_fields={"background"},
+    )
+    by_field = {f["field"]: f["claim"] for f in json.loads(merged)}
+    assert by_field["background"] == "新版第84章身世"
+    assert by_field["appearance"] == "旧版第84章外貌"
+
+    # 显式传入空 replace_fields 集合时不得回退为全字段替换
+    kept = merge_profile_facts(existing, [], replace_chapters={84}, replace_fields=set())
+    assert len(json.loads(kept)) == 2
+
