@@ -3,6 +3,8 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete, or_
+import asyncio
+import httpx
 from typing import List, Literal, Optional
 import json
 from datetime import datetime, timedelta, timezone
@@ -38,6 +40,8 @@ from app.schemas.character import (
     CharacterProfileRefreshRequest,
     CharacterProfileRefreshPreviewRequest,
     CharacterProfileRefreshApplyRequest,
+    CharacterProfileMergeFieldRequest,
+    CharacterProfileMergeFieldResponse,
 )
 from app.schemas.import_export import (
     ExportOptions,
@@ -52,6 +56,7 @@ from app.services.style_anchors import (
     MIN_ANCHOR_COUNT,
     MAX_ANCHOR_COUNT,
 )
+from app.services.profile_facts import ORG_EXCLUDED_FIELDS
 from app.services.character_profile_sync_service import (
     character_profile_sync_service,
     ProfileDiffCollector,
@@ -1112,6 +1117,104 @@ async def apply_character_profile_refresh(
         await db.commit()
 
     return result
+
+
+_MERGE_FIELD_LABELS = {
+    "personality": "性格特点（简练稳定的性格特质短语，可用顿号分隔）",
+    "background": "背景故事（出身、经历、身份与人际脉络）",
+    "appearance": "外貌特征（稳定的长相、体型与常驻装束）",
+    "preferences": "习惯与偏好（香氛、饮食忌口、随身器物与固定习惯）",
+    "current_state": "当前状态（近期处境、心理状态与阶段性变化）",
+}
+_PROFILE_MERGE_FIELD_TIMEOUT_SECONDS = 45.0
+
+
+@router.post(
+    "/{project_id}/characters/refresh-merge-field",
+    response_model=CharacterProfileMergeFieldResponse,
+    summary="单字段 AI 融合（旧值 + 新建议 → 融合草案，不写库）",
+)
+async def merge_character_profile_field(
+    project_id: str,
+    request: Request,
+    payload: CharacterProfileMergeFieldRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """轻量单字段融合端点：把当前档案旧值与 AI 建议融合为一条去重文本，纯推理不写库。"""
+    user_id = getattr(request.state, "user_id", None)
+    await verify_project_access(project_id, user_id, db)
+
+    character = (
+        await db.execute(
+            select(Character).where(
+                Character.id == payload.entity_id,
+                Character.project_id == project_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if character is None:
+        raise ApiError(code="not_found.character")
+
+    if character.is_organization and payload.field in ORG_EXCLUDED_FIELDS:
+        raise ApiError(code="validation.error", status=400, detail="组织不支持该字段")
+
+    ai_service = await character_profile_sync_service._resolve_ai_service(user_id, db)
+    entity_kind = "组织" if character.is_organization else "角色"
+    field_label = _MERGE_FIELD_LABELS.get(payload.field, payload.field)
+    system_prompt = (
+        "你是小说设定档案编辑助手。你的任务是将同一档案字段的「当前旧值」与「AI 新建议」"
+        "自然融合为一条简洁准确的最终文本。\n"
+        "硬性规则：\n"
+        "1. 保留旧值中的核心设定、细节与感官特征，融入新建议中新增的最新剧情事实；\n"
+        "2. 去除近义重复与冗词，冲突处以最新进展为准但不无故丢弃未冲突的历史设定；\n"
+        "3. 保持该字段原有的表达风格（如顿号短语或简练陈述句），严禁编造两份文本均未提及的新事实；\n"
+        "4. 严格输出 JSON 对象 {\"merged_text\": \"...\"}，不要输出任何额外解释。"
+    )
+    user_prompt = (
+        f"【实体】{character.name}（{entity_kind}）\n"
+        f"【字段】{payload.field} — {field_label}\n"
+        f"【当前旧值】\n{payload.old_value.strip() or '（空）'}\n\n"
+        f"【AI 新建议】\n{payload.new_value.strip() or '（空）'}\n\n"
+        "请输出融合后的 JSON：{\"merged_text\": \"...\"}"
+    )
+
+    try:
+        result = await asyncio.wait_for(
+            ai_service.call_with_json_retry(
+                prompt=user_prompt,
+                system_prompt=system_prompt,
+                max_retries=2,
+                expected_type="object",
+                auto_mcp=False,
+            ),
+            timeout=_PROFILE_MERGE_FIELD_TIMEOUT_SECONDS,
+        )
+    except (asyncio.TimeoutError, httpx.TimeoutException) as exc:
+        logger.warning(
+            "单字段 AI 融合超时: project=%s entity=%s field=%s error=%s",
+            project_id,
+            payload.entity_id,
+            payload.field,
+            type(exc).__name__,
+        )
+        raise ApiError(code="ai.merge_timeout")
+    except ApiError:
+        raise
+    except ValueError as exc:
+        logger.warning(
+            "单字段 AI 融合输出解析失败: project=%s entity=%s field=%s error=%s",
+            project_id,
+            payload.entity_id,
+            payload.field,
+            exc,
+        )
+        raise ApiError(code="ai.merge_empty")
+
+    merged_text = result.get("merged_text") if isinstance(result, dict) else None
+    if not isinstance(merged_text, str) or not merged_text.strip():
+        raise ApiError(code="ai.merge_empty")
+
+    return CharacterProfileMergeFieldResponse(merged_text=merged_text.strip())
 
 
 @router.post("/{project_id}/export-data", summary="导出项目数据为JSON")
