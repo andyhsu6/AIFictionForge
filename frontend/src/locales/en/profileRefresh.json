@@ -82,6 +82,21 @@
     "quote_not_found": "Quote not found"
   },
   "rejectionReasons": "Reasons for dropping facts",
+  "resume": {
+    "applied": "The last diff preview has already been applied",
+    "available": "Your last diff preview is ready — about {{minutes}} min left to apply",
+    "availableUnknown": "Your last diff preview is ready to review and apply",
+    "expired": "The last diff preview expired — generate a new one",
+    "staleReason": {
+      "expired": "The 1-hour apply window has passed",
+      "plan_missing": "The diff plan is missing or corrupted",
+      "project_changed": "Chapter content changed after the preview",
+      "stalled": "No progress update for over 15 minutes"
+    },
+    "stalled": "The last preview has made no progress for a long time and may have been interrupted",
+    "unavailable": "The last diff preview is unavailable — generate a new one",
+    "view": "View last diff"
+  },
   "rewritten": "Rewritten (old {{old}} chars → new {{new}} chars)",
   "scopeNotice": "World settings and organization membership are not included.",
   "selectEntity": "Select all fields for {{name}}",

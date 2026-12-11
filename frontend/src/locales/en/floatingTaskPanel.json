@@ -10,6 +10,7 @@
   "confirm": "Confirm",
   "delete": "Delete",
   "deleteTaskConfirm": "Confirm deleting this task record?",
+  "deleteUnappliedPreviewConfirm": "This preview has not been applied yet; deleting it loses the diff plan. Continue?",
   "empty": "No tasks",
   "errorMessage": "Error: {{message}}",
   "gateGoToSettings": "Change the model in Settings",
@@ -35,5 +36,6 @@
   "typeOutlineExpand": "Outline Expansion",
   "typeOutlineNew": "Outline Generation",
   "typeProfilePreview": "Profile Preview",
-  "typeWizard": "Wizard Creation"
+  "typeWizard": "Wizard Creation",
+  "viewDiff": "View diff"
 }

@@ -82,6 +82,23 @@ export interface RefreshTaskResponse {
   task_type: string;
 }
 
+/** 最近一次预览的可恢复状态（轻量端点，不含 plan 正文）。 */
+export type RefreshPlanStaleReason = 'expired' | 'project_changed' | 'plan_missing' | 'stalled';
+
+export interface RefreshPlanStatus {
+  task_id: string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+  mode: RefreshMode;
+  from_chapter: number;
+  through_chapter: number | null;
+  plan_created_at: string | null;
+  expires_at: string | null;
+  applied_at: string | null;
+  stale_reason: RefreshPlanStaleReason | null;
+  resumable: boolean;
+  summary: RefreshPlan['summary'] | null;
+}
+
 export const profileRefreshApi = {
   estimate: (projectId: string, mode: RefreshMode, fromChapter: number) =>
     api.get<unknown, RefreshEstimate>(`/projects/${projectId}/characters/refresh-estimate`, {
@@ -98,4 +115,9 @@ export const profileRefreshApi = {
       // 无 selection 时保持旧请求体形状（后端按整份计划应用）。
       ...(selection ? { selection } : {}),
     }),
+  /** 最近一次预览能否恢复：只回元数据，plan 仍走 GET /tasks/{id}。 */
+  latestPlan: (projectId: string) =>
+    api.get<unknown, RefreshPlanStatus | null>(
+      `/projects/${projectId}/characters/refresh-plan/latest`,
+    ),
 };

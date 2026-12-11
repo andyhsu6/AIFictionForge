@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete, or_
 from typing import List, Literal, Optional
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from app.database import get_db
 from app.core.errors import ApiError, DYNAMIC_DETAIL_CODE
@@ -707,6 +707,8 @@ async def refresh_character_profiles(
 
 # 预览计划的可用窗口：超时或章节信号变化都必须重新预览（整单拒绝，不做部分应用）
 _PROFILE_PLAN_TTL_SECONDS = 60 * 60
+# 进行中的预览多久没有进度更新就视为孤儿：只接管真正在跑的任务
+_PROFILE_PREVIEW_STALL_SECONDS = 15 * 60
 _PROFILE_REFRESH_MODES = ("incremental", "full")
 
 
@@ -920,6 +922,106 @@ async def preview_character_profile_refresh(
         "task_type": "profile_preview",
         "status": "pending",
         "message": "预览任务已创建，请通过 GET /api/tasks/{task_id} 查询进度",
+    }
+
+
+@router.get(
+    "/{project_id}/characters/refresh-plan/latest",
+    summary="查询最近一次档案差异预览的可恢复状态",
+)
+async def latest_character_profile_refresh_plan(
+    project_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """最近一次预览的轻量状态：能否恢复、是否已应用、是否过期。
+
+    plan 可能达到数百 KB（前端关闭页面后重开只需判断能否恢复），
+    这里只读它的标量字段做判定，**不回传 entities**；用户确认恢复后
+    再走 `GET /api/tasks/{task_id}` 取全量计划。
+    """
+    user_id = getattr(request.state, "user_id", None)
+    await verify_project_access(project_id, user_id, db)
+
+    # 复用服务层查询：自带 user_id 过滤与「pending/running 优先、created_at 倒序」排序
+    tasks = await background_task_service.get_project_tasks(
+        project_id, user_id, db, task_type="profile_preview", limit=5
+    )
+    if not tasks:
+        return None
+
+    def _task_input(task: BackgroundTask) -> dict:
+        raw = task.task_input
+        return raw if isinstance(raw, dict) else {}
+
+    active = next((item for item in tasks if item.status in ("pending", "running")), None)
+    active_payload = None
+    if active is not None:
+        task_input = _task_input(active)
+        # 进程内 _in_progress 之外的孤儿任务（worker 崩溃、CancelledError 未被
+        # except Exception 捕获等）永远不会自己终结；启动清扫能兜住重启场景，
+        # 但运行期仍需用「多久没更新」兜底，否则弹窗会被接管并永久卡在进度态。
+        updated_at = active.updated_at
+        stalled = (
+            updated_at is not None
+            and (_profile_plan_now() - updated_at).total_seconds() > _PROFILE_PREVIEW_STALL_SECONDS
+        )
+        active_payload = {
+            "task_id": active.id,
+            "status": active.status,
+            "mode": _profile_refresh_mode(task_input.get("mode")),
+            "from_chapter": int(task_input.get("from_chapter") or 1),
+            "through_chapter": None,
+            "plan_created_at": None,
+            "expires_at": None,
+            "applied_at": None,
+            "stale_reason": "stalled" if stalled else None,
+            "resumable": not stalled,
+            "summary": None,
+        }
+        if not stalled:
+            return active_payload
+        # 停摆任务不能让更早那份仍在窗口内的计划变得不可见：继续往下找 completed
+
+    completed = next((item for item in tasks if item.status == "completed"), None)
+    if completed is None:
+        # 只有停摆任务、没有可恢复计划时才回报 stalled，让前端提示而不是接管
+        return active_payload
+
+    result = completed.task_result if isinstance(completed.task_result, dict) else {}
+    plan = result.get("plan") if isinstance(result.get("plan"), dict) else {}
+    created_at = _profile_plan_created_at(plan.get("created_at"))
+    expires_at = (
+        created_at + timedelta(seconds=_PROFILE_PLAN_TTL_SECONDS) if created_at else None
+    )
+    applied_at = result.get("applied_at") if isinstance(result.get("applied_at"), str) else None
+
+    stale_reason = None
+    if created_at is None:
+        # 计划正文缺失/损坏：与「超过 1 小时」不是一回事，文案要区分
+        stale_reason = "plan_missing"
+    elif (_profile_plan_now() - created_at).total_seconds() > _PROFILE_PLAN_TTL_SECONDS:
+        stale_reason = "expired"
+    elif plan.get("project_signal") != await character_profile_sync_service.project_signal(
+        db, project_id
+    ):
+        # 章节正文变动会让旧计划覆盖新内容，apply 端同样整单拒绝
+        stale_reason = "project_changed"
+
+    summary = plan.get("summary") if isinstance(plan.get("summary"), dict) else None
+    plan_mode = plan.get("mode")
+    return {
+        "task_id": completed.id,
+        "status": completed.status,
+        "mode": _profile_refresh_mode(plan_mode if isinstance(plan_mode, str) else None),
+        "from_chapter": int(plan.get("from_chapter") or 1),
+        "through_chapter": plan.get("through_chapter"),
+        "plan_created_at": plan.get("created_at"),
+        "expires_at": expires_at.isoformat() if expires_at else None,
+        "applied_at": applied_at,
+        "stale_reason": stale_reason,
+        "resumable": applied_at is None and stale_reason is None,
+        "summary": summary,
     }
 
 
