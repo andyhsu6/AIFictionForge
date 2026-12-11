@@ -251,7 +251,7 @@ export default function ProjectAgentPanel({
         ));
       }
     } catch (error) {
-      console.error('加载灵创创作助手对话失败:', error);
+      console.error('加载灵创责编对话失败:', error);
     } finally {
       if (!silent) setLoadingHistory(false);
     }
@@ -263,7 +263,7 @@ export default function ProjectAgentPanel({
       setConversations(items);
       if (selectLatest && items[0]) await loadConversation(items[0].id);
     } catch (error) {
-      console.error('加载灵创创作助手会话列表失败:', error);
+      console.error('加载灵创责编会话列表失败:', error);
     }
   }, [loadConversation, projectId]);
 
@@ -284,7 +284,7 @@ export default function ProjectAgentPanel({
         await loadConversation(conversationId, { silent: true });
       } while (reloadQueuedRef.current);
     } catch (error) {
-      console.error('刷新灵创创作助手对话失败:', error);
+      console.error('刷新灵创责编对话失败:', error);
     } finally {
       reloadInFlightRef.current = false;
     }
@@ -349,7 +349,7 @@ export default function ProjectAgentPanel({
       setExecutionSteps([]);
       setExpandedProcessIds(new Set());
     } catch (error) {
-      console.error('新建灵创创作助手对话失败:', error);
+      console.error('新建灵创责编对话失败:', error);
     }
   };
 
@@ -364,7 +364,7 @@ export default function ProjectAgentPanel({
       setExpandedProcessIds(new Set());
       await loadConversations(true);
     } catch (error) {
-      console.error('删除灵创创作助手对话失败:', error);
+      console.error('删除灵创责编对话失败:', error);
     }
   };
 
@@ -389,7 +389,7 @@ export default function ProjectAgentPanel({
       setRenameOpen(false);
       message.success(t('renameSuccess'));
     } catch (error) {
-      console.error('重命名灵创创作助手对话失败:', error);
+      console.error('重命名灵创责编对话失败:', error);
       message.error(t('renameFailed'));
     } finally {
       setRenaming(false);
@@ -595,7 +595,7 @@ export default function ProjectAgentPanel({
       stopPromiseRef.current = projectAgentApi
         .cancelTurn(projectId, conversationId)
         .catch(error => {
-          console.error('停止灵创创作助手回合失败:', error);
+          console.error('停止灵创责编回合失败:', error);
           return undefined;
         });
     }
@@ -614,7 +614,7 @@ export default function ProjectAgentPanel({
       await loadConversations();
     } catch (error) {
       message.error((error as Error).message || t('processChangeFailed'));
-      console.error('处理灵创创作助手修改失败:', error);
+      console.error('处理灵创责编修改失败:', error);
       if (activeConversationId) await loadConversation(activeConversationId);
     } finally {
       setDecidingId(undefined);

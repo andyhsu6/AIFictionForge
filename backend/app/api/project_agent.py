@@ -52,7 +52,7 @@ from app.services.outline_transfer_service import OutlineTransferService
 from app.utils.sse_response import SSEResponse
 
 
-router = APIRouter(prefix="/projects/{project_id}/agent", tags=["灵创创作助手"])
+router = APIRouter(prefix="/projects/{project_id}/agent", tags=["灵创责编"])
 logger = get_logger(__name__)
 
 
@@ -63,7 +63,7 @@ def _user_id(request: Request) -> str:
     return user_id
 
 
-@router.get("/exports/{export_type}", summary="下载灵创创作助手导出的项目数据")
+@router.get("/exports/{export_type}", summary="下载灵创责编导出的项目数据")
 async def download_agent_export(
     project_id: str,
     export_type: str,
@@ -393,7 +393,7 @@ async def chat_stream(
             # 拿不到通往设置页的码——创作助手是核心 AI 功能，这条路径不能例外。
             # ApiError 自带码时沿用它，只有真正无法归类的异常才退回本站点通用码。
             code, params = sse_code_for_exception(exc)
-            raw = f"灵创创作助手执行失败：{exc}"
+            raw = f"灵创责编执行失败：{exc}"
             yield await SSEResponse.send_error(
                 error=raw,
                 code=code or "internal.agent_execution_failed",

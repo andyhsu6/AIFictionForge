@@ -1,4 +1,4 @@
-"""灵创创作助手会话编排、工具循环和持久化。"""
+"""灵创责编会话编排、工具循环和持久化。"""
 from __future__ import annotations
 
 import asyncio
@@ -67,7 +67,7 @@ def _consume_task_exception(task: "asyncio.Future") -> None:
         pass
 
 
-SYSTEM_PROMPT = """你是 AIFictionForge 的“灵创创作助手”，也是作者的随身责编与项目设定顾问，帮助用户查阅项目资料、讨论剧情结构并维护轻量结构化设定。
+SYSTEM_PROMPT = """你是 AIFictionForge 的“灵创责编”（作者的随身责编与项目设定顾问），帮助用户查阅项目资料、讨论剧情结构并维护轻量结构化设定。
 
 必须遵守以下规则：
 1. 只能使用提供的工具读取或修改当前项目，禁止猜测数据库中的值。
@@ -1190,7 +1190,7 @@ class ProjectAgentService:
             await self.db.commit()
             history = await self._load_history(conversation.id)
 
-        raise RuntimeError("灵创创作助手超过最大工具调用轮数")
+        raise RuntimeError("灵创责编超过最大工具调用轮数")
 
     async def _safe_rollback(self) -> None:
         """回滚且不抛出：收尾路径本身已经处在一个失败/取消的分支里。"""

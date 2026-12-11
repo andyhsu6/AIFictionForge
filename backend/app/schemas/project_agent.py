@@ -1,4 +1,4 @@
-"""灵创创作助手 API 模型。"""
+"""灵创责编 API 模型。"""
 from datetime import datetime
 from typing import Annotated, Any, Literal, Optional
 

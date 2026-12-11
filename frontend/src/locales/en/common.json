@@ -61,7 +61,7 @@
   "refresh": "Refresh",
   "saving": "Saving...",
   "stream": {
-    "readFailed": "Unable to read the assistant response stream"
+    "readFailed": "Unable to read Lingchuang Story Editor response stream"
   },
   "theme": {
     "dark": "Dark mode",

@@ -162,7 +162,7 @@
     }
   },
   "internal": {
-    "agent_execution_failed": "AI writing assistant failed: {{error}}",
+    "agent_execution_failed": "Lingchuang Story Editor failed: {{error}}",
     "ai_chapter_plan_failed": "AI analysis failed: no chapter plan was generated",
     "ai_empty_response": "AI service returned an empty response",
     "ai_json_unparsable": "AI response could not be parsed as JSON: {{error}}",
