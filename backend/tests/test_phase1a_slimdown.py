@@ -19,3 +19,9 @@ def test_chapter_requests_ignore_legacy_skill_key():
     )
     assert not hasattr(req, "skill_key")
     assert not hasattr(batch_req, "skill_key")
+
+
+def test_app_imports_cleanly_without_dead_modules():
+    import app.main  # noqa: F401
+    import app.database  # noqa: F401
+
