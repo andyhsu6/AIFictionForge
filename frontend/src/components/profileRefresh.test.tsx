@@ -8,6 +8,9 @@ import { profileRefreshApi } from '../services/profileRefreshService';
 import { mapTaskStatusMessage } from '../services/errorMapper';
 import i18n from '../i18n';
 
+// Ant Design Modal + Segmented + TextArea 在 CI 慢速 jsdom runner 上多次交互易超默认 5s
+vi.setConfig({ testTimeout: 20_000 });
+
 vi.mock('../services/profileRefreshService', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/profileRefreshService')>();
   return {
