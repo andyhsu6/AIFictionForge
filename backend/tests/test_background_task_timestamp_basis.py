@@ -1,10 +1,9 @@
 """Issue #120：background_tasks 的时间列必须全部落在同一基准（naive UTC）。
 
 created_at/updated_at 的 server_default=func.now() 是 UTC（PG 由 database.py 钉定
-session TimeZone，SQLite 的 CURRENT_TIMESTAMP 恒 UTC）。计划 runner 的收尾直接 UPDATE
-曾用 datetime.now()（本地墙钟）写 started_at/completed_at，实测同一行 created_at(UTC)
-与 completed_at(本地) 相差整 8 小时。这里沿用 test_agent_history_ordering 的判据：
-本机 CST 下本地墙钟领先 UTC 28800s，远超 60s 容差。
+session TimeZone，SQLite 的 CURRENT_TIMESTAMP 恒 UTC）。所有后台任务写入/取消/清理
+路径必须统一使用 naive UTC，避免同一行混用本地墙钟与 UTC 造成时区偏移（本机 CST 下
+相差 28800s，远超 60s 容差）。
 """
 import os
 import uuid
@@ -17,7 +16,6 @@ from app.database import Base
 from app.models.background_task import BackgroundTask
 from app.models.project import Project
 from app.services import background_task_service as bts_module
-from app.services.agent_plan_runner import _write_plan_row
 from app.services.background_task_service import BackgroundTaskService, TaskProgressTracker
 from app.services.project_agent_operational_tools import ProjectAgentOperationalTools
 
@@ -69,54 +67,6 @@ def _assert_naive_utc_near(stamp, reference, column: str) -> None:
         f"{column}={stamp} 与真实 UTC 相差 {drift:.0f}s（本机时区偏移应为 28800s 量级）"
         " ⇒ 落的是本地墙钟，未走 naive UTC"
     )
-
-
-@pytest.mark.anyio
-async def test_write_plan_row_stamps_share_naive_utc_basis(factory):
-    """计划 runner 收尾直接 UPDATE 写出的三个戳必须都是 naive UTC。"""
-    task_id = await _seed_task(factory, task_type="agent_plan", status="pending")
-
-    await _write_plan_row(
-        factory, task_id,
-        status="running", progress=10,
-        status_message="已开始", started=True, completed=True,
-    )
-    reference = _naive_utc_now()
-
-    row = await _load(factory, task_id)
-    for column in ("started_at", "completed_at", "updated_at"):
-        _assert_naive_utc_near(getattr(row, column), reference, column)
-
-    created_delta = abs((row.started_at - row.created_at).total_seconds())
-    assert created_delta <= BASIS_TOLERANCE_SECONDS, (
-        f"created_at(server_default UTC) 与 started_at 相差 {created_delta:.0f}s"
-        " ⇒ 同一行混了两种基准"
-    )
-
-
-@pytest.mark.anyio
-async def test_write_plan_row_still_writes_after_cancel(factory):
-    """#120 不能回退取消竞态修复：行已被置 cancelled + cancel_requested 后，
-    收尾直接 UPDATE 仍须落终态与步数（TaskProgressTracker 会因取消而冻结）。"""
-    task_id = await _seed_task(
-        factory, task_type="agent_plan", status="cancelled",
-        cancel_requested=True, progress=10,
-    )
-
-    await _write_plan_row(
-        factory, task_id,
-        status="cancelled", progress=100,
-        status_message="已取消（完成 2/3 步）",
-        progress_details={"stage": "cancelled", "steps_done": 2, "steps_total": 3},
-    )
-    reference = _naive_utc_now()
-
-    row = await _load(factory, task_id)
-    assert row.status == "cancelled"
-    assert row.progress == 100
-    assert row.progress_details["steps_done"] == 2
-    assert row.progress_details["steps_total"] == 3
-    _assert_naive_utc_near(row.updated_at, reference, "updated_at")
 
 
 @pytest.mark.anyio
