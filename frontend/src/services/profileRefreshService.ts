@@ -2,6 +2,7 @@ import api from './api';
 
 export type RefreshMode = 'incremental' | 'full';
 export type RefreshAction = 'add' | 'change' | 'preserved' | 'rejected' | 'same';
+export type RefreshPreservedReason = 'no_snapshot' | 'user_edited';
 
 export interface RefreshEstimate {
   mode: RefreshMode;
@@ -20,6 +21,7 @@ export interface RefreshField {
   new: string | null;
   action: RefreshAction;
   quality_warnings?: string[];
+  preserved_reason?: RefreshPreservedReason;
 }
 
 export interface RefreshEntity {
@@ -48,6 +50,7 @@ export interface RefreshPlan {
     add: number;
     change: number;
     preserved: number;
+    preserved_no_snapshot?: number;
     rejected: number;
     same: number;
     entities: number;
@@ -74,6 +77,18 @@ export interface RefreshApplyResult {
 export interface RefreshApplySelection {
   entity_id: string;
   fields: string[];
+  overrides?: Record<string, string>;
+}
+
+export interface RefreshMergeFieldRequest {
+  entity_id: string;
+  field: string;
+  old_value: string;
+  new_value: string;
+}
+
+export interface RefreshMergeFieldResponse {
+  merged_text: string;
 }
 
 export interface RefreshTaskResponse {
@@ -115,6 +130,11 @@ export const profileRefreshApi = {
       // 无 selection 时保持旧请求体形状（后端按整份计划应用）。
       ...(selection ? { selection } : {}),
     }),
+  mergeField: (projectId: string, payload: RefreshMergeFieldRequest) =>
+    api.post<unknown, RefreshMergeFieldResponse>(
+      `/projects/${projectId}/characters/refresh-merge-field`,
+      payload,
+    ),
   /** 最近一次预览能否恢复：只回元数据，plan 仍走 GET /tasks/{id}。 */
   latestPlan: (projectId: string) =>
     api.get<unknown, RefreshPlanStatus | null>(
