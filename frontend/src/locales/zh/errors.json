@@ -162,7 +162,7 @@
     }
   },
   "internal": {
-    "agent_execution_failed": "灵创创作助手执行失败：{{error}}",
+    "agent_execution_failed": "灵创责编执行失败：{{error}}",
     "ai_chapter_plan_failed": "AI分析失败，未能生成章节规划",
     "ai_empty_response": "AI服务返回空响应",
     "ai_json_unparsable": "AI返回的内容无法解析为JSON：{{error}}",

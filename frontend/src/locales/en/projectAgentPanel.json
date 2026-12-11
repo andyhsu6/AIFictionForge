@@ -3,8 +3,8 @@
   "approveAll_other": "Approve all changes ({{count}} items)",
   "approvedExecuted_one": "Approved and executed {{count}} change",
   "approvedExecuted_other": "Approved and executed {{count}} changes",
-  "assistantName": "Lingchuang Creative Assistant",
-  "assistantRequestFailed": "Failed to request the Lingchuang Creative Assistant",
+  "assistantName": "Lingchuang Story Editor",
+  "assistantRequestFailed": "Failed to request Lingchuang Story Editor",
   "cancel": "Cancel",
   "category": {
     "analysis": "Thinking Summary",

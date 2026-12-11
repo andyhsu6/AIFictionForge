@@ -1304,7 +1304,7 @@ export default interface Resources {
     "refresh": "刷新",
     "saving": "保存中...",
     "stream": {
-      "readFailed": "无法读取灵创创作助手响应流"
+      "readFailed": "无法读取灵创责编响应流"
     },
     "theme": {
       "dark": "深色模式",
@@ -1500,7 +1500,7 @@ export default interface Resources {
       }
     },
     "internal": {
-      "agent_execution_failed": "灵创创作助手执行失败：{{error}}",
+      "agent_execution_failed": "灵创责编执行失败：{{error}}",
       "ai_chapter_plan_failed": "AI分析失败，未能生成章节规划",
       "ai_empty_response": "AI服务返回空响应",
       "ai_json_unparsable": "AI返回的内容无法解析为JSON：{{error}}",
@@ -3299,8 +3299,8 @@ export default interface Resources {
     "approvedExecuted": "已批准并执行 {{count}} 项修改",
     "approvedExecuted_one": "已批准并执行 {{count}} 项修改",
     "approvedExecuted_other": "已批准并执行 {{count}} 项修改",
-    "assistantName": "灵创创作助手",
-    "assistantRequestFailed": "灵创创作助手请求失败",
+    "assistantName": "灵创责编",
+    "assistantRequestFailed": "灵创责编请求失败",
     "cancel": "取消",
     "category": {
       "analysis": "思考摘要",
@@ -3390,7 +3390,7 @@ export default interface Resources {
   },
   "projectDetail": {
     "agent": {
-      "alt": "灵创创作助手"
+      "alt": "灵创责编"
     },
     "header": {
       "backHome": "返回主页",

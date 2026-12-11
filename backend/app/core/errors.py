@@ -192,7 +192,7 @@ ERROR_REGISTRY: Dict[str, Tuple[str, int]] = {
     "import.warning.filteredChaptersFull": ("已按解析配置仅保留整本 {{kept}} 章用于导入（原始识别 {{detected}} 章）", 200),
     "import.warning.filteredChaptersTail": ("已按解析配置仅保留末{{kept}}章 {{kept}} 章用于导入（原始识别 {{detected}} 章）", 200),
     "import.warning.worldExtractionFailed": ("世界观抽取未写入任何字段，可稍后重试", 200),
-    "internal.agent_execution_failed": ("灵创创作助手执行失败：{{error}}", 200),
+    "internal.agent_execution_failed": ("灵创责编执行失败：{{error}}", 200),
     "internal.ai_chapter_plan_failed": ("AI分析失败，未能生成章节规划", 200),
     "internal.ai_empty_response": ("AI服务返回空响应", 200),
     "internal.ai_json_unparsable": ("AI返回的内容无法解析为JSON：{{error}}", 200),

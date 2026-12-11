@@ -5,8 +5,8 @@
   "approvedExecuted": "已批准并执行 {{count}} 项修改",
   "approvedExecuted_one": "已批准并执行 {{count}} 项修改",
   "approvedExecuted_other": "已批准并执行 {{count}} 项修改",
-  "assistantName": "灵创创作助手",
-  "assistantRequestFailed": "灵创创作助手请求失败",
+  "assistantName": "灵创责编",
+  "assistantRequestFailed": "灵创责编请求失败",
   "cancel": "取消",
   "category": {
     "analysis": "思考摘要",
