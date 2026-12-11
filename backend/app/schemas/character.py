@@ -1,7 +1,7 @@
 """角色相关的Pydantic模型"""
 import json
 
-from pydantic import BaseModel, Field, ConfigDict, field_validator
+from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
 
@@ -181,6 +181,10 @@ class CharacterProfileRefreshSelectionItem(BaseModel):
         default_factory=list,
         description="要应用的档案字段（personality/background/appearance/preferences/current_state）",
     )
+    overrides: Optional[Dict[str, str]] = Field(
+        None,
+        description="可选的单字段融合编辑覆盖文本：{field: merged_text}；仅对 fields 中选中的字段生效",
+    )
 
 
 class CharacterProfileRefreshApplyRequest(BaseModel):
@@ -193,6 +197,27 @@ class CharacterProfileRefreshApplyRequest(BaseModel):
             "不传/null 时保持整单回放（实体级 fingerprint 校验）"
         ),
     )
+
+
+class CharacterProfileMergeFieldRequest(BaseModel):
+    """单字段 AI 融合请求（纯推理，不写库）。"""
+    entity_id: str = Field(..., description="实体ID（角色/组织）")
+    field: Literal[
+        "personality", "background", "appearance", "preferences", "current_state"
+    ] = Field(..., description="目标档案字段")
+    old_value: str = Field(..., max_length=4000, description="当前档案旧值")
+    new_value: str = Field(..., max_length=4000, description="AI 建议新值")
+
+    @model_validator(mode="after")
+    def _validate_non_empty_inputs(self) -> "CharacterProfileMergeFieldRequest":
+        if not self.old_value.strip() and not self.new_value.strip():
+            raise ValueError("old_value 和 new_value 不能同时为空")
+        return self
+
+
+class CharacterProfileMergeFieldResponse(BaseModel):
+    """单字段 AI 融合响应。"""
+    merged_text: str = Field(..., description="融合后的最终档案文本")
 
 
 class CharacterStatusOverrideRequest(BaseModel):

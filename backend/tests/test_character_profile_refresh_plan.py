@@ -1712,8 +1712,8 @@ async def test_selection_same_row_counts_as_processed_without_writing(db_session
     assert json.loads(character.ai_profile_snapshot) == {"personality": "占位同值"}
 
 
-async def test_selection_skips_preserved_row_without_stale(db_session):
-    """preserved 行：选中也不写、不进 stale（不是失配，是本来就保留用户值）。"""
+async def test_selection_explicitly_applies_preserved_row_and_updates_snapshot(db_session):
+    """preserved 行显式出现在 selection 中时写入 new 并刷新快照（整单 apply 仍跳过 preserved）。"""
     await _seed(
         db_session,
         chapters=[(1, "角色甲登场。占位正文甲。")],
@@ -1737,11 +1737,11 @@ async def test_selection_skips_preserved_row_without_stale(db_session):
         plan=plan,
         selection=[{"entity_id": character.id, "fields": ["personality"]}],
     )
-    assert result == {"applied": 0, "fields_written": 0, "facts_merged": 0, "stale": []}
+    assert result == {"applied": 1, "fields_written": 1, "facts_merged": 0, "stale": []}
 
     character = await _character(db_session, "角色甲")
-    assert character.personality == "占位手改"
-    assert json.loads(character.ai_profile_snapshot) == {"personality": "占位旧AI值"}
+    assert character.personality == "占位新性格"
+    assert json.loads(character.ai_profile_snapshot) == {"personality": "占位新性格"}
 
 
 # --- ⑮ issue #221：差异预览的质量预警 ---------------------------------------
@@ -2163,3 +2163,283 @@ async def test_apply_plan_legacy_plan_without_replaced_chapters_still_succeeds(d
     assert res["facts_merged"] == 1
     character = await _character(db_session, "角色甲")
     assert character.personality == "沉稳果断"
+
+
+# --- ⑯ issue #375 PR 2：overrides 融合编辑与 preserved 显式采纳 ----------------
+
+
+async def test_selection_override_writes_merged_text_without_updating_snapshot_and_protects_next_sync(
+    db_session,
+):
+    """RF1：overrides 写入融合文本后不得刷新快照（原无快照不新增键、原有快照保留旧值），
+    facts_delta 与 replaced_chapters 正常落库，下轮同步仍识别为 preserved。"""
+    q_bg = "占位正文丙。占位正文丁"
+    old_facts = [
+        {
+            "field": "personality",
+            "claim": "旧性格事实",
+            "quote": "旧引文甲一二三四五",
+            "chapter_number": 1,
+            "inferred": False,
+        },
+        {
+            "field": "background",
+            "claim": "旧背景事实",
+            "quote": "旧引文乙一二三四五",
+            "chapter_number": 1,
+            "inferred": False,
+        },
+    ]
+    await _seed(
+        db_session,
+        chapters=[(1, f"角色甲登场。{QUOTE}。{q_bg}。")],
+        characters=[
+            {
+                "name": "角色甲",
+                "personality": "无快照旧性格",
+                "background": "有快照旧背景",
+                "ai_profile_snapshot": json.dumps(
+                    {"background": "有快照旧背景"}, ensure_ascii=False
+                ),
+                "profile_facts": json.dumps(old_facts, ensure_ascii=False),
+            }
+        ],
+    )
+    character = await _character(db_session, "角色甲")
+    plan = {
+        "entities": [
+            {
+                "id": character.id,
+                "name": "角色甲",
+                "kind": "character",
+                "fingerprint": profile_fingerprint(character),
+                "replaced_chapters": [1],
+                "fields": [
+                    {
+                        "field": "personality",
+                        "old": "无快照旧性格",
+                        "new": "AI建议性格",
+                        "action": "preserved",
+                        "preserved_reason": "no_snapshot",
+                    },
+                    {
+                        "field": "background",
+                        "old": "有快照旧背景",
+                        "new": "AI建议背景",
+                        "action": "change",
+                    },
+                ],
+                "facts_delta": [
+                    _fact("personality", "AI建议性格", QUOTE, 1),
+                    _fact("background", "AI建议背景", q_bg, 1),
+                ],
+                "stats": {},
+            }
+        ]
+    }
+
+    result = await character_profile_sync_service.apply_plan(
+        db=db_session,
+        project_id=PROJECT_ID,
+        plan=plan,
+        selection=[
+            {
+                "entity_id": character.id,
+                "fields": ["personality", "background"],
+                "overrides": {
+                    "personality": "融合后性格",
+                    "background": "融合后背景",
+                },
+            }
+        ],
+    )
+    assert result == {"applied": 1, "fields_written": 2, "facts_merged": 2, "stale": []}
+
+    character = await _character(db_session, "角色甲")
+    assert character.personality == "融合后性格"
+    assert character.background == "融合后背景"
+    snapshot = json.loads(character.ai_profile_snapshot or "{}")
+    assert "personality" not in snapshot, "原无快照字段通过 override 写入不得新增快照键"
+    assert snapshot["background"] == "有快照旧背景", "原有快照字段通过 override 写入不得刷为融合文本"
+    claims = {fact["claim"] for fact in json.loads(character.profile_facts)}
+    assert claims == {"AI建议性格", "AI建议背景"}
+
+    # 二次同步：两字段都应被自动保护为 preserved（no_snapshot / user_edited）
+    character_id = character.id
+    _plan2, collector2, _stats2 = await _preview(
+        db_session,
+        FakeAIService(
+            _fields_payload("角色甲", personality="二轮AI性格", background="二轮AI背景")
+        ),
+    )
+    entry2 = collector2.entities[character_id]
+    p_row = _row(entry2, "personality")
+    b_row = _row(entry2, "background")
+    assert p_row["action"] == "preserved"
+    assert p_row["preserved_reason"] == "no_snapshot"
+    assert b_row["action"] == "preserved"
+    assert b_row["preserved_reason"] == "user_edited"
+
+
+async def test_selection_override_equal_to_current_is_noop_and_ignores_blank_or_unselected_overrides(
+    db_session,
+):
+    """RF2：等值 override 不计入 fields_written 且不改快照；空白 override 与未选字段 override 被忽略。"""
+    await _seed(
+        db_session,
+        chapters=[(1, "角色甲登场。占位正文甲。")],
+        characters=[
+            {
+                "name": "角色甲",
+                "personality": "占位旧性格",
+                "background": "占位旧背景",
+                "appearance": "占位旧外貌",
+                "ai_profile_snapshot": json.dumps(
+                    {
+                        "personality": "占位旧性格",
+                        "background": "占位旧背景",
+                        "appearance": "占位旧外貌",
+                    },
+                    ensure_ascii=False,
+                ),
+            }
+        ],
+    )
+    plan, _collector, _stats = await _preview(
+        db_session,
+        FakeAIService(
+            _fields_payload(
+                "角色甲",
+                personality="占位新性格",
+                background="占位新背景",
+                appearance="占位新外貌",
+            )
+        ),
+    )
+    character = await _character(db_session, "角色甲")
+
+    result = await character_profile_sync_service.apply_plan(
+        db=db_session,
+        project_id=PROJECT_ID,
+        plan=plan,
+        selection=[
+            {
+                "entity_id": character.id,
+                "fields": ["personality", "background"],
+                "overrides": {
+                    "personality": "  占位旧性格  ",  # 与当前值等值 → no-op
+                    "background": "   ",  # 纯空白 → 忽略，退回普通采纳 AI new
+                    "appearance": "未选字段覆盖",  # 不在 fields 中 → 忽略
+                },
+            }
+        ],
+    )
+    assert result == {"applied": 1, "fields_written": 1, "facts_merged": 0, "stale": []}
+
+    character = await _character(db_session, "角色甲")
+    assert character.personality == "占位旧性格"
+    assert character.background == "占位新背景"
+    assert character.appearance == "占位旧外貌"
+    snapshot = json.loads(character.ai_profile_snapshot)
+    assert snapshot["personality"] == "占位旧性格"
+    assert snapshot["background"] == "占位新背景"
+    assert snapshot["appearance"] == "占位旧外貌"
+
+
+async def test_selection_skips_org_excluded_fields_even_with_override(db_session):
+    """RF2：组织实体的 personality/preferences 即便出现在 selection 与 overrides 中也跳过。"""
+    await _seed(
+        db_session,
+        chapters=[(1, "占位组织登场。占位正文甲。")],
+        characters=[{"name": "占位组织", "is_organization": True}],
+    )
+    org = await _character(db_session, "占位组织")
+    plan = _manual_plan(
+        org,
+        fields=[
+            {"field": "personality", "old": None, "new": "组织性格", "action": "add"},
+            {"field": "preferences", "old": None, "new": "组织偏好", "action": "add"},
+            {"field": "background", "old": None, "new": "组织背景", "action": "add"},
+        ],
+    )
+
+    result = await character_profile_sync_service.apply_plan(
+        db=db_session,
+        project_id=PROJECT_ID,
+        plan=plan,
+        selection=[
+            {
+                "entity_id": org.id,
+                "fields": ["personality", "preferences", "background"],
+                "overrides": {
+                    "personality": "覆盖组织性格",
+                    "preferences": "覆盖组织偏好",
+                    "background": "覆盖组织背景",
+                },
+            }
+        ],
+    )
+    assert result == {"applied": 1, "fields_written": 1, "facts_merged": 0, "stale": []}
+
+    org = await _character(db_session, "占位组织")
+    assert org.personality is None
+    assert org.preferences is None
+    assert org.background == "覆盖组织背景"
+
+
+async def test_selection_preserved_and_same_rows_respect_stale_check_before_override(
+    db_session,
+):
+    """preserved 与携带 overrides 的 same 行在预览后被外部修改时先命中 stale 且不写入。"""
+    await _seed(
+        db_session,
+        chapters=[(1, "角色甲登场。占位正文甲。")],
+        characters=[
+            {
+                "name": "角色甲",
+                "personality": "手改旧性格",
+                "background": "同值旧背景",
+                "ai_profile_snapshot": json.dumps(
+                    {"personality": "旧AI性格", "background": "同值旧背景"},
+                    ensure_ascii=False,
+                ),
+            }
+        ],
+    )
+    plan, _collector, _stats = await _preview(
+        db_session,
+        FakeAIService(
+            _fields_payload("角色甲", personality="AI新性格", background="同值旧背景")
+        ),
+    )
+    character = await _character(db_session, "角色甲")
+
+    # 外部修改两个字段
+    character.personality = "外部并发修改性格"
+    character.background = "外部并发修改背景"
+    await db_session.commit()
+
+    result = await character_profile_sync_service.apply_plan(
+        db=db_session,
+        project_id=PROJECT_ID,
+        plan=plan,
+        selection=[
+            {
+                "entity_id": character.id,
+                "fields": ["personality", "background"],
+                "overrides": {
+                    "personality": "试图覆盖性格",
+                    "background": "试图覆盖背景",
+                },
+            }
+        ],
+    )
+    assert result["applied"] == 0
+    assert result["fields_written"] == 0
+    assert result["stale"] == [
+        {"id": character.id, "name": "角色甲", "fields": ["personality", "background"]}
+    ]
+
+    character = await _character(db_session, "角色甲")
+    assert character.personality == "外部并发修改性格"
+    assert character.background == "外部并发修改背景"

@@ -1339,6 +1339,8 @@ export default interface Resources {
   "errors": {
     "ai": {
       "content_filtered": "本次生成被上游内容审核拦截，请更换模型通道或跳过该部分内容",
+      "merge_empty": "AI 未返回有效的融合结果，请重试或手动编辑",
+      "merge_timeout": "AI 融合响应超时，请稍后重试",
       "output_truncated": "模型输出因 token 预算耗尽被截断，请提高最大输出或拆分内容",
       "timeout": "模型网关响应超时，请重试；本次已跳过超时批次"
     },
@@ -3180,6 +3182,8 @@ export default interface Resources {
       "add": "新增",
       "change": "变更",
       "preserved": "保留",
+      "preservedNoSnapshot": "历史保留（无快照）",
+      "preservedUserEdited": "手改保留",
       "rejected": "丢弃",
       "same": "无变化"
     },
@@ -3191,6 +3195,11 @@ export default interface Resources {
     "close": "完成",
     "createPreview": "生成差异预览",
     "currentValue": "当前值",
+    "decisions": {
+      "ai": "采用 AI",
+      "edit": "融合编辑",
+      "keep": "保留原值"
+    },
     "diffTitle": "档案差异预览",
     "discardedSuggestion": "AI 建议（已丢弃）",
     "emptyCandidates": "没有需要重算的章节",
@@ -3200,6 +3209,7 @@ export default interface Resources {
     "estimateTitle": "重算档案 · 预估",
     "expandValue": "点击展开或收起内容",
     "factsMerged": "并合入 {{count}} 条档案事实",
+    "fieldActionAria": "{{field}} 处理方式",
     "fields": {
       "age": "年龄",
       "appearance": "外貌",
@@ -3217,6 +3227,14 @@ export default interface Resources {
     },
     "fieldsWritten": "写入 {{count}} 个字段",
     "fromChapter": "从第 {{chapter}} 章起",
+    "fusion": {
+      "aiMerge": "AI 融合",
+      "emptyError": "融合编辑内容不能为空，请填写文本或切回「保留原值」",
+      "merging": "融合中…",
+      "placeholder": "输入或融合最终要写入的档案内容…",
+      "resetAi": "填入 AI 建议",
+      "resetOld": "还原原值"
+    },
     "incrementalEmptyHint": "增量模式下没有新章节时，这是正常结果。",
     "loadingEstimate": "正在计算预估…",
     "metrics": {
@@ -3229,6 +3247,7 @@ export default interface Resources {
       "incremental": "增量"
     },
     "newValue": "新值",
+    "noSnapshotNotice": "部分历史字段缺少 AI 快照基线，系统默认标记为保留以防误覆盖；如需更新，可在对应字段切换为「采用 AI」或「融合编辑」。",
     "notes": {
       "calls": "预估为最小调用数，若命中内容审核会二分重试，实际可能更多。",
       "full": "全量会重算所有含提及的章节，你的手工修改会被保留（将在差异里标为「保留」）。",

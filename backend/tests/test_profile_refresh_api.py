@@ -1435,3 +1435,251 @@ def test_profile_plan_summary_counts_preserved_no_snapshot():
     assert summary["preserved"] == 3
     assert summary["preserved_no_snapshot"] == 1
     assert summary["add"] == 1
+
+
+# --- ⑯ issue #375 PR 2：单字段 AI 融合端点 refresh-merge-field ----------------
+
+
+async def test_merge_field_returns_merged_text_without_mutating_character(harness):
+    """正常返回 merged_text，且不修改数据库中的角色字段或快照。"""
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, f"角色甲登场。{QUOTE}。")],
+        characters=[
+            {
+                "name": "角色甲",
+                "personality": "占位旧性格",
+                "ai_profile_snapshot": json.dumps(
+                    {"personality": "占位旧性格"}, ensure_ascii=False
+                ),
+            }
+        ],
+    )
+    async with harness.session_factory() as db:
+        char = (await db.execute(select(Character).where(Character.name == "角色甲"))).scalar_one()
+        char_id = char.id
+
+    harness.ai.response = {"merged_text": "  融合后性格描述  "}
+    async with harness.client() as client:
+        resp = await client.post(
+            f"/projects/{PROJECT_ID}/characters/refresh-merge-field",
+            json={
+                "entity_id": char_id,
+                "field": "personality",
+                "old_value": "占位旧性格",
+                "new_value": "占位新性格",
+            },
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"merged_text": "融合后性格描述"}
+    assert len(harness.ai.calls) == 1
+
+    async with harness.session_factory() as db:
+        char = await db.get(Character, char_id)
+        assert char.personality == "占位旧性格"
+        assert json.loads(char.ai_profile_snapshot) == {"personality": "占位旧性格"}
+
+
+async def test_merge_field_rejects_both_blank_values_with_422(harness):
+    """RF3：old_value 与 new_value 同时为空或纯空白时返回 422。"""
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, "角色甲登场。")],
+        characters=[{"name": "角色甲"}],
+    )
+    async with harness.session_factory() as db:
+        char_id = (
+            await db.execute(select(Character.id).where(Character.name == "角色甲"))
+        ).scalar_one()
+
+    async with harness.client() as client:
+        resp = await client.post(
+            f"/projects/{PROJECT_ID}/characters/refresh-merge-field",
+            json={
+                "entity_id": char_id,
+                "field": "personality",
+                "old_value": "   ",
+                "new_value": "",
+            },
+        )
+    assert resp.status_code == 422, resp.text
+    assert harness.ai.calls == []
+
+
+async def test_merge_field_returns_404_for_missing_cross_project_or_other_user(harness):
+    """RF3：不存在实体、跨项目实体或跨用户请求均返回 404。"""
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, "角色甲登场。")],
+        characters=[{"name": "角色甲"}],
+    )
+    async with harness.session_factory() as db:
+        db.add(Project(id="proj-other", user_id=USER_ID, title="他项目", genre="通用"))
+        other_char = Character(project_id="proj-other", name="他项目角色")
+        db.add(other_char)
+        await db.commit()
+        other_char_id = other_char.id
+        char_id = (
+            await db.execute(select(Character.id).where(Character.name == "角色甲"))
+        ).scalar_one()
+
+    async with harness.client() as client:
+        missing = await client.post(
+            f"/projects/{PROJECT_ID}/characters/refresh-merge-field",
+            json={
+                "entity_id": "nonexistent-id",
+                "field": "background",
+                "old_value": "旧背景",
+                "new_value": "新背景",
+            },
+        )
+        assert missing.status_code == 404, missing.text
+        assert missing.json()["code"] == "not_found.character"
+
+        cross_proj = await client.post(
+            f"/projects/{PROJECT_ID}/characters/refresh-merge-field",
+            json={
+                "entity_id": other_char_id,
+                "field": "background",
+                "old_value": "旧背景",
+                "new_value": "新背景",
+            },
+        )
+        assert cross_proj.status_code == 404, cross_proj.text
+        assert cross_proj.json()["code"] == "not_found.character"
+
+        other_user = await client.post(
+            f"/projects/{PROJECT_ID}/characters/refresh-merge-field",
+            json={
+                "entity_id": char_id,
+                "field": "background",
+                "old_value": "旧背景",
+                "new_value": "新背景",
+            },
+            headers={"x-test-user": OTHER_USER_ID},
+        )
+        assert other_user.status_code == 404, other_user.text
+        assert other_user.json()["code"] == "not_found.project_or_forbidden"
+
+
+async def test_merge_field_returns_400_for_org_excluded_field(harness):
+    """RF3：组织实体请求 personality 或 preferences 返回 400（validation.error）。"""
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, "占位组织登场。")],
+        characters=[{"name": "占位组织", "is_organization": True}],
+    )
+    async with harness.session_factory() as db:
+        org_id = (
+            await db.execute(select(Character.id).where(Character.name == "占位组织"))
+        ).scalar_one()
+
+    async with harness.client() as client:
+        for field in ("personality", "preferences"):
+            resp = await client.post(
+                f"/projects/{PROJECT_ID}/characters/refresh-merge-field",
+                json={
+                    "entity_id": org_id,
+                    "field": field,
+                    "old_value": "旧值",
+                    "new_value": "新值",
+                },
+            )
+            assert resp.status_code == 400, resp.text
+            assert resp.json()["code"] == "validation.error"
+    assert harness.ai.calls == []
+
+
+async def test_merge_field_returns_504_on_timeout(harness):
+    """RF3：模型超时返回 504 且 code == 'ai.merge_timeout'。"""
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, "角色甲登场。")],
+        characters=[{"name": "角色甲"}],
+    )
+    async with harness.session_factory() as db:
+        char_id = (
+            await db.execute(select(Character.id).where(Character.name == "角色甲"))
+        ).scalar_one()
+
+    async def _raise_timeout(*, prompt, **kwargs):
+        raise asyncio.TimeoutError("simulated merge timeout")
+
+    harness.ai.call_with_json_retry = _raise_timeout
+
+    async with harness.client() as client:
+        resp = await client.post(
+            f"/projects/{PROJECT_ID}/characters/refresh-merge-field",
+            json={
+                "entity_id": char_id,
+                "field": "background",
+                "old_value": "旧背景",
+                "new_value": "新背景",
+            },
+        )
+    assert resp.status_code == 504, resp.text
+    body = resp.json()
+    assert body["code"] == "ai.merge_timeout"
+    assert "AI 融合响应超时" in body["detail"]
+
+
+async def test_merge_field_rejects_empty_or_invalid_ai_output(harness):
+    """RF3：AI 返回空 merged_text、非 dict 或抛 ValueError 返回 502 ai.merge_empty；
+    上游 ApiError（如 ai.content_filtered）原样透传不被吞为 502。"""
+    from app.core.errors import ApiError
+
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, "角色甲登场。")],
+        characters=[{"name": "角色甲"}],
+    )
+    async with harness.session_factory() as db:
+        char_id = (
+            await db.execute(select(Character.id).where(Character.name == "角色甲"))
+        ).scalar_one()
+
+    payload = {
+        "entity_id": char_id,
+        "field": "background",
+        "old_value": "旧背景",
+        "new_value": "新背景",
+    }
+
+    async with harness.client() as client:
+        # 1) 空字符串 merged_text
+        harness.ai.response = {"merged_text": "   "}
+        r1 = await client.post(
+            f"/projects/{PROJECT_ID}/characters/refresh-merge-field", json=payload
+        )
+        assert r1.status_code == 502, r1.text
+        assert r1.json()["code"] == "ai.merge_empty"
+
+        # 2) 非 dict 返回
+        harness.ai.response = ["unexpected"]
+        r2 = await client.post(
+            f"/projects/{PROJECT_ID}/characters/refresh-merge-field", json=payload
+        )
+        assert r2.status_code == 502, r2.text
+        assert r2.json()["code"] == "ai.merge_empty"
+
+        # 3) call_with_json_retry 抛 ValueError（空输出/JSON 解析耗尽）
+        async def _raise_value_error(*, prompt, **kwargs):
+            raise ValueError("JSON 解析失败")
+
+        harness.ai.call_with_json_retry = _raise_value_error
+        r3 = await client.post(
+            f"/projects/{PROJECT_ID}/characters/refresh-merge-field", json=payload
+        )
+        assert r3.status_code == 502, r3.text
+        assert r3.json()["code"] == "ai.merge_empty"
+
+        # 4) 上游抛 ApiError(ai.content_filtered) 原样透传
+        async def _raise_content_filtered(*, prompt, **kwargs):
+            raise ApiError(code="ai.content_filtered")
+
+        harness.ai.call_with_json_retry = _raise_content_filtered
+        r4 = await client.post(
+            f"/projects/{PROJECT_ID}/characters/refresh-merge-field", json=payload
+        )
+        assert r4.status_code == 400, r4.text
+        assert r4.json()["code"] == "ai.content_filtered"

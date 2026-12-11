@@ -3,6 +3,8 @@
     "add": "Added",
     "change": "Changed",
     "preserved": "Preserved",
+    "preservedNoSnapshot": "Preserved (no snapshot)",
+    "preservedUserEdited": "Preserved (edited)",
     "rejected": "Dropped",
     "same": "Unchanged"
   },
@@ -16,6 +18,11 @@
   "close": "Done",
   "createPreview": "Create preview",
   "currentValue": "Current",
+  "decisions": {
+    "ai": "Use AI",
+    "edit": "Merge & edit",
+    "keep": "Keep"
+  },
   "diffTitle": "Profile change preview",
   "discardedSuggestion": "AI suggestion (discarded)",
   "emptyCandidates": "No chapters need refreshing",
@@ -27,6 +34,7 @@
   "factsMerged": "{{count}} profile facts merged",
   "factsMerged_one": "{{count}} profile fact merged",
   "factsMerged_other": "{{count}} profile facts merged",
+  "fieldActionAria": "Action for {{field}}",
   "fields": {
     "age": "Age",
     "appearance": "Appearance",
@@ -46,6 +54,14 @@
   "fieldsWritten_one": "{{count}} field written",
   "fieldsWritten_other": "{{count}} fields written",
   "fromChapter": "Start from chapter {{chapter}}",
+  "fusion": {
+    "aiMerge": "AI merge",
+    "emptyError": "Merged text cannot be empty. Enter text or switch back to “Keep”.",
+    "merging": "Merging…",
+    "placeholder": "Enter or merge the final text to save…",
+    "resetAi": "Use AI text",
+    "resetOld": "Reset to old"
+  },
   "incrementalEmptyHint": "This is normal in incremental mode when there are no new chapters.",
   "loadingEstimate": "Calculating estimate…",
   "metrics": {
@@ -58,6 +74,7 @@
     "incremental": "Incremental"
   },
   "newValue": "New",
+  "noSnapshotNotice": "Some existing fields have no AI snapshot baseline and are preserved by default to avoid overwriting your edits. Switch any field to “Use AI” or “Merge & edit” to apply updates.",
   "notes": {
     "calls": "This is the minimum estimated call count. Content moderation may trigger binary-split retries, so the actual count can be higher.",
     "full": "Full mode recalculates all chapters with mentions. Your manual edits are kept and marked as “Preserved” in the diff.",

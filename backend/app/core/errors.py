@@ -15,6 +15,7 @@
 from typing import Any, Dict, Optional, Tuple
 
 from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -34,6 +35,8 @@ HTTP_ERROR_FALLBACK_CODE = "http_error"
 # {{param}}，参数化站点 raise 时必须显式传原文案 detail 以保证旧客户端 byte-identity）。
 ERROR_REGISTRY: Dict[str, Tuple[str, int]] = {
     "ai.content_filtered": ("本次生成被上游内容审核拦截，请更换模型通道或跳过该部分内容", 400),
+    "ai.merge_empty": ("AI 未返回有效的融合结果，请重试或手动编辑", 502),
+    "ai.merge_timeout": ("AI 融合响应超时，请稍后重试", 504),
     "ai.output_truncated": ("模型输出因 token 预算耗尽被截断，请提高最大输出或拆分内容", 400),
     "ai.timeout": ("模型网关响应超时，请重试；本次已跳过超时批次", 504),
     "auth.admin_required": ("需要管理员权限", 403),
@@ -584,7 +587,7 @@ def register_exception_handlers(app: FastAPI) -> None:
                 "detail": "请求参数验证失败",
                 "code": code,
                 "params": {"index": 0} if errors else {},
-                "errors": errors,
+                "errors": jsonable_encoder(errors),
             },
         )
 

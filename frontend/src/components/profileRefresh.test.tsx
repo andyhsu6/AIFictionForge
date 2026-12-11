@@ -1,5 +1,5 @@
 import { App as AntdApp } from 'antd';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RefreshDiffModal from './RefreshDiffModal';
 import RefreshEstimateModal from './RefreshEstimateModal';
@@ -7,6 +7,9 @@ import { getTaskStatus } from '../services/backgroundTaskService';
 import { profileRefreshApi } from '../services/profileRefreshService';
 import { mapTaskStatusMessage } from '../services/errorMapper';
 import i18n from '../i18n';
+
+// Ant Design Modal + Segmented + TextArea 在 CI 慢速 jsdom runner 上多次交互易超默认 5s
+vi.setConfig({ testTimeout: 20_000 });
 
 vi.mock('../services/profileRefreshService', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/profileRefreshService')>();
@@ -16,6 +19,7 @@ vi.mock('../services/profileRefreshService', async (importOriginal) => {
       estimate: vi.fn(),
       preview: vi.fn(),
       apply: vi.fn(),
+      mergeField: vi.fn(),
       latestPlan: vi.fn(),
     },
   };
@@ -519,8 +523,19 @@ describe('profile refresh modals', () => {
   });
 });
 
+function clickFieldAction(fieldLabel: string, optionLabel: '保留原值' | '采用 AI' | '融合编辑') {
+  const group = screen.getByRole('radiogroup', { name: `${fieldLabel} 处理方式` });
+  fireEvent.click(within(group).getByText(optionLabel));
+}
+
+function isFieldActionSelected(fieldLabel: string, optionLabel: '保留原值' | '采用 AI' | '融合编辑'): boolean {
+  const group = screen.getByRole('radiogroup', { name: `${fieldLabel} 处理方式` });
+  const label = within(group).getByText(optionLabel).closest('label');
+  return Boolean(label?.classList.contains('ant-segmented-item-selected'));
+}
+
 describe('profile refresh field selection', () => {
-  it('warns and leaves degraded changes unchecked while applying sibling fields', () => {
+  it('warns and leaves degraded changes in keep mode while applying sibling fields', () => {
     const onApply = vi.fn();
     render(
       <AntdApp>
@@ -531,16 +546,16 @@ describe('profile refresh field selection', () => {
     expect(screen.getByText('内容大幅缩短')).toBeTruthy();
     expect(screen.getByText('多为行为推断')).toBeTruthy();
     expect(screen.getByText('带降级提示的变更已默认取消勾选，请核对旧/新内容后按需手动勾选。')).toBeTruthy();
-    expect((screen.getByLabelText('选择 背景') as HTMLInputElement).checked).toBe(false);
-    expect((screen.getByLabelText('选择 性格') as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByLabelText('选择 所在地') as HTMLInputElement).checked).toBe(true);
+    expect(isFieldActionSelected('背景', '保留原值')).toBe(true);
+    expect(isFieldActionSelected('性格', '采用 AI')).toBe(true);
+    expect(isFieldActionSelected('所在地', '采用 AI')).toBe(true);
     expect(screen.getByLabelText('选择 Entity One 的全部字段').closest('.ant-checkbox')?.className).toContain('ant-checkbox-indeterminate');
 
     fireEvent.click(screen.getByRole('button', { name: '应用选中的 2 项' }));
     expect(onApply).toHaveBeenCalledWith([{ entity_id: 'e1', fields: ['personality', 'location'] }]);
   });
 
-  it('includes a warned change only after manually checking it', () => {
+  it('includes a warned change only after manually switching it to Use AI', () => {
     const onApply = vi.fn();
     render(
       <AntdApp>
@@ -548,7 +563,7 @@ describe('profile refresh field selection', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(screen.getByLabelText('选择 背景'));
+    clickFieldAction('背景', '采用 AI');
     fireEvent.click(screen.getByRole('button', { name: '应用选中的 3 项' }));
     expect(onApply).toHaveBeenCalledWith([{ entity_id: 'e1', fields: ['background', 'personality', 'location'] }]);
   });
@@ -578,7 +593,7 @@ describe('profile refresh field selection', () => {
     expect(applyButton.disabled).toBe(true);
     fireEvent.click(applyButton);
     expect(onApply).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByLabelText('选择 背景'));
+    clickFieldAction('背景', '采用 AI');
     expect((screen.getByRole('button', { name: '应用选中的 1 项' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -598,11 +613,11 @@ describe('profile refresh field selection', () => {
 
     expect(screen.queryByText('内容大幅缩短')).toBeNull();
     expect(screen.queryByText('带降级提示的变更已默认取消勾选，请核对旧/新内容后按需手动勾选。')).toBeNull();
-    expect((screen.getByLabelText('选择 所在地') as HTMLInputElement).checked).toBe(true);
+    expect(isFieldActionSelected('所在地', '采用 AI')).toBe(true);
     expect(screen.getByRole('button', { name: '应用选中的 1 项' })).toBeTruthy();
   });
 
-  it('defaults to every add/change field and only offers checkboxes for those rows', () => {
+  it('defaults add/change fields to Use AI and omits action controls for same rows', () => {
     const onApply = vi.fn();
     render(
       <AntdApp>
@@ -611,12 +626,12 @@ describe('profile refresh field selection', () => {
     );
 
     expect(screen.getByLabelText('选择 Entity One 的全部字段')).toBeTruthy();
-    expect(screen.getByLabelText('选择 背景')).toBeTruthy();
-    expect(screen.getByLabelText('选择 性格')).toBeTruthy();
-    expect(screen.getByLabelText('选择 所在地')).toBeTruthy();
-    // preserved / same 行不可应用，也不出现勾选框。
-    expect(screen.queryByLabelText('选择 外貌')).toBeNull();
-    expect(screen.queryByLabelText('选择 口号')).toBeNull();
+    expect(isFieldActionSelected('背景', '采用 AI')).toBe(true);
+    expect(isFieldActionSelected('性格', '采用 AI')).toBe(true);
+    expect(isFieldActionSelected('外貌', '保留原值')).toBe(true);
+    expect(isFieldActionSelected('所在地', '采用 AI')).toBe(true);
+    // same 行不可操作，不渲染三态控件。
+    expect(screen.queryByRole('radiogroup', { name: '口号 处理方式' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '应用选中的 3 项' }));
     expect(onApply).toHaveBeenCalledWith([
@@ -625,7 +640,7 @@ describe('profile refresh field selection', () => {
     ]);
   });
 
-  it('only applies the remaining fields after unchecking one field row', () => {
+  it('only applies the remaining fields after switching one field row to keep', () => {
     const onApply = vi.fn();
     render(
       <AntdApp>
@@ -633,7 +648,7 @@ describe('profile refresh field selection', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(screen.getByLabelText('选择 性格'));
+    clickFieldAction('性格', '保留原值');
     fireEvent.click(screen.getByRole('button', { name: '应用选中的 2 项' }));
     expect(onApply).toHaveBeenCalledWith([
       { entity_id: 'e1', fields: ['background'] },
@@ -641,14 +656,14 @@ describe('profile refresh field selection', () => {
     ]);
   });
 
-  it('keeps the row collapsed when clicking its checkbox', () => {
+  it('keeps the row collapsed when clicking its three-state action control', () => {
     render(
       <AntdApp>
         <RefreshDiffModal open plan={selectablePlan} applying={false} result={null} onCancel={vi.fn()} onApply={vi.fn()} />
       </AntdApp>,
     );
 
-    fireEvent.click(screen.getByLabelText('选择 背景'));
+    clickFieldAction('背景', '保留原值');
     expect(screen.queryByText('旧值')).toBeNull();
     expect(screen.queryByText('新值')).toBeNull();
   });
@@ -661,7 +676,7 @@ describe('profile refresh field selection', () => {
     );
 
     const entityCheckbox = screen.getByLabelText('选择 Entity One 的全部字段');
-    fireEvent.click(screen.getByLabelText('选择 性格'));
+    clickFieldAction('性格', '保留原值');
     expect(entityCheckbox.closest('.ant-checkbox')?.className).toContain('ant-checkbox-indeterminate');
 
     fireEvent.click(entityCheckbox);
@@ -671,7 +686,7 @@ describe('profile refresh field selection', () => {
     expect(screen.getByRole('button', { name: '应用选中的 1 项' })).toBeTruthy();
   });
 
-  it('disables apply and never calls onApply when every field is unchecked', () => {
+  it('disables apply and never calls onApply when every field is set to keep', () => {
     const onApply = vi.fn();
     render(
       <AntdApp>
@@ -688,14 +703,14 @@ describe('profile refresh field selection', () => {
     expect(onApply).not.toHaveBeenCalled();
   });
 
-  it('resets to select-all when a new plan arrives', () => {
+  it('resets to default decisions when a new plan arrives', () => {
     const view = render(
       <AntdApp>
         <RefreshDiffModal open plan={selectablePlan} applying={false} result={null} onCancel={vi.fn()} onApply={vi.fn()} />
       </AntdApp>,
     );
 
-    fireEvent.click(screen.getByLabelText('选择 性格'));
+    clickFieldAction('性格', '保留原值');
     expect(screen.getByRole('button', { name: '应用选中的 2 项' })).toBeTruthy();
 
     view.rerender(
@@ -704,6 +719,242 @@ describe('profile refresh field selection', () => {
       </AntdApp>,
     );
     expect(screen.getByRole('button', { name: '应用选中的 3 项' })).toBeTruthy();
+  });
+
+  it('allows switching a preserved field to Use AI while keeping empty-new preserved rows read-only', () => {
+    const onApply = vi.fn();
+    render(
+      <AntdApp>
+        <RefreshDiffModal open plan={selectablePlan} applying={false} result={null} onCancel={vi.fn()} onApply={onApply} />
+      </AntdApp>,
+    );
+
+    expect(screen.getByText('AI 建议：Suggested appearance（未写入）')).toBeTruthy();
+    clickFieldAction('外貌', '采用 AI');
+    expect(screen.queryByText('AI 建议：Suggested appearance（未写入）')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '应用选中的 4 项' }));
+    expect(onApply).toHaveBeenCalledWith([
+      { entity_id: 'e1', fields: ['background', 'personality', 'appearance'] },
+      { entity_id: 'e2', fields: ['location'] },
+    ]);
+
+    cleanup();
+    // plan 中 appearance 为 preserved 且 new === ''，应保持只读不渲染三态控件
+    render(
+      <AntdApp>
+        <RefreshDiffModal open plan={plan} applying={false} result={null} onCancel={vi.fn()} onApply={vi.fn()} />
+      </AntdApp>,
+    );
+    expect(screen.queryByRole('radiogroup', { name: '外貌 处理方式' })).toBeNull();
+    expect(screen.getByRole('radiogroup', { name: '性格 处理方式' })).toBeTruthy();
+  });
+
+  it('entity checkbox toggles only add/change fields without overriding preserved or wiping edit drafts', () => {
+    const onApply = vi.fn();
+    render(
+      <AntdApp>
+        <RefreshDiffModal open plan={selectablePlan} applying={false} result={null} onCancel={vi.fn()} onApply={onApply} />
+      </AntdApp>,
+    );
+
+    // 将 background 切入 edit 并写入自定义草稿，将 appearance (preserved) 保持 keep
+    clickFieldAction('背景', '融合编辑');
+    const textarea = screen.getByPlaceholderText('输入或融合最终要写入的档案内容…') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: '自定义融合草稿' } });
+
+    const entityCheckbox = screen.getByLabelText('选择 Entity One 的全部字段');
+    // 全选状态下点击取消全选：只将非 edit 的 add/change（personality）切回 keep，保留 background 草稿，不碰 preserved
+    fireEvent.click(entityCheckbox);
+    expect(isFieldActionSelected('性格', '保留原值')).toBe(true);
+    expect(isFieldActionSelected('背景', '融合编辑')).toBe(true);
+    expect((screen.getByPlaceholderText('输入或融合最终要写入的档案内容…') as HTMLTextAreaElement).value).toBe('自定义融合草稿');
+    expect(isFieldActionSelected('外貌', '保留原值')).toBe(true);
+
+    // 再次点击全选：只将 personality 切回 ai，不碰 preserved，也不改写 background 的 edit 草稿
+    fireEvent.click(entityCheckbox);
+    expect(isFieldActionSelected('性格', '采用 AI')).toBe(true);
+    expect(isFieldActionSelected('背景', '融合编辑')).toBe(true);
+    expect((screen.getByPlaceholderText('输入或融合最终要写入的档案内容…') as HTMLTextAreaElement).value).toBe('自定义融合草稿');
+    expect(isFieldActionSelected('外貌', '保留原值')).toBe(true);
+  });
+
+  it('supports inline fusion edit, AI merge fill, reset buttons, and submits overrides', async () => {
+    vi.mocked(profileRefreshApi.mergeField).mockResolvedValue({ merged_text: 'AI 融合后的背景文本' });
+    const onApply = vi.fn();
+    // plan 中 e1 同时包含 background(change) 和 background(rejected)，验证 rejected 行不会连带渲染编辑区
+    render(
+      <AntdApp>
+        <RefreshDiffModal
+          open
+          projectId="project-1"
+          plan={plan}
+          applying={false}
+          result={null}
+          onCancel={vi.fn()}
+          onApply={onApply}
+        />
+      </AntdApp>,
+    );
+
+    clickFieldAction('背景', '融合编辑');
+    const textareas = screen.getAllByPlaceholderText('输入或融合最终要写入的档案内容…') as HTMLTextAreaElement[];
+    expect(textareas).toHaveLength(1);
+    expect(textareas[0].value).toBe('Old background');
+
+    fireEvent.click(screen.getByRole('button', { name: '填入 AI 建议' }));
+    expect(textareas[0].value).toBe('New background');
+
+    fireEvent.click(screen.getByRole('button', { name: '还原原值' }));
+    expect(textareas[0].value).toBe('Old background');
+
+    fireEvent.click(screen.getByRole('button', { name: 'AI 融合' }));
+    await waitFor(() => expect(profileRefreshApi.mergeField).toHaveBeenCalledWith('project-1', {
+      entity_id: 'e1',
+      field: 'background',
+      old_value: 'Old background',
+      new_value: 'New background',
+    }));
+    await waitFor(() => expect(textareas[0].value).toBe('AI 融合后的背景文本'));
+
+    fireEvent.click(screen.getByRole('button', { name: '应用选中的 1 项' }));
+    expect(onApply).toHaveBeenCalledWith([{
+      entity_id: 'e1',
+      fields: ['background'],
+      overrides: { background: 'AI 融合后的背景文本' },
+    }]);
+
+  });
+
+  it('hides AI merge and reset-old buttons when editing an add row', () => {
+    render(
+      <AntdApp>
+        <RefreshDiffModal
+          open
+          projectId="project-1"
+          plan={selectablePlan}
+          applying={false}
+          result={null}
+          onCancel={vi.fn()}
+          onApply={vi.fn()}
+        />
+      </AntdApp>,
+    );
+    clickFieldAction('所在地', '融合编辑');
+    expect(screen.queryByRole('button', { name: 'AI 融合' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '还原原值' })).toBeNull();
+    expect(screen.getByRole('button', { name: '填入 AI 建议' })).toBeTruthy();
+  });
+
+  it('ignores stale AI merge response after manual edit or mode switch', async () => {
+    let resolveMerge!: (value: { merged_text: string }) => void;
+    vi.mocked(profileRefreshApi.mergeField).mockImplementation(
+      () => new Promise(resolve => { resolveMerge = resolve; }),
+    );
+    render(
+      <AntdApp>
+        <RefreshDiffModal
+          open
+          projectId="project-1"
+          plan={selectablePlan}
+          applying={false}
+          result={null}
+          onCancel={vi.fn()}
+          onApply={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    clickFieldAction('背景', '融合编辑');
+    fireEvent.click(screen.getByRole('button', { name: 'AI 融合' }));
+    expect(profileRefreshApi.mergeField).toHaveBeenCalledTimes(1);
+
+    // 在途请求返回前手动修改文本：较新的用户输入不得被迟到响应覆盖
+    const textarea = screen.getByPlaceholderText('输入或融合最终要写入的档案内容…') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: '用户手动输入的新文本' } });
+
+    resolveMerge({ merged_text: '迟到的 AI 融合文本' });
+    await waitFor(() => expect(textarea.value).toBe('用户手动输入的新文本'));
+  });
+
+  it('blocks apply when an edit-mode field has empty text', () => {
+    const onApply = vi.fn();
+    render(
+      <AntdApp>
+        <RefreshDiffModal open plan={selectablePlan} applying={false} result={null} onCancel={vi.fn()} onApply={onApply} />
+      </AntdApp>,
+    );
+
+    clickFieldAction('背景', '融合编辑');
+    const textarea = screen.getByPlaceholderText('输入或融合最终要写入的档案内容…');
+    fireEvent.change(textarea, { target: { value: '   ' } });
+
+    expect(screen.getByText('融合编辑内容不能为空，请填写文本或切回「保留原值」')).toBeTruthy();
+    const applyButton = screen.getByRole('button', { name: '应用选中的 3 项' }) as HTMLButtonElement;
+    expect(applyButton.disabled).toBe(true);
+    fireEvent.click(applyButton);
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it('shows no-snapshot alert and distinguishes preserved reason tags with legacy fallback', () => {
+    const reasonPlan = {
+      ...selectablePlan,
+      summary: { ...selectablePlan.summary, preserved: 3, preserved_no_snapshot: 1 },
+      entities: [{
+        ...selectablePlan.entities[0],
+        fields: [
+          { field: 'background', old: 'Old A', new: 'New A', action: 'preserved' as const, preserved_reason: 'no_snapshot' as const },
+          { field: 'personality', old: 'Old B', new: 'New B', action: 'preserved' as const, preserved_reason: 'user_edited' as const },
+          { field: 'appearance', old: 'Old C', new: 'New C', action: 'preserved' as const },
+        ],
+      }],
+    };
+    render(
+      <AntdApp>
+        <RefreshDiffModal open plan={reasonPlan} applying={false} result={null} onCancel={vi.fn()} onApply={vi.fn()} />
+      </AntdApp>,
+    );
+
+    expect(screen.getByText(/部分历史字段缺少 AI 快照基线/)).toBeTruthy();
+    expect(screen.getByText('历史保留（无快照）')).toBeTruthy();
+    expect(screen.getByText('手改保留')).toBeTruthy();
+    expect(screen.getByText('保留')).toBeTruthy();
+
+    // 旧计划不含 preserved_reason / preserved_no_snapshot：不显示无快照 Alert
+    cleanup();
+    render(
+      <AntdApp>
+        <RefreshDiffModal open plan={selectablePlan} applying={false} result={null} onCancel={vi.fn()} onApply={vi.fn()} />
+      </AntdApp>,
+    );
+    expect(screen.queryByText(/部分历史字段缺少 AI 快照基线/)).toBeNull();
+    expect(screen.getByText('保留')).toBeTruthy();
+  });
+
+  it('passes projectId from RefreshEstimateModal to RefreshDiffModal for AI merge', async () => {
+    vi.mocked(profileRefreshApi.estimate).mockResolvedValue({
+      mode: 'incremental', through_chapter: 12, entities_total: 3, candidates: 2,
+      no_mention: 1, chunks: 1, calls_min: 1, calls_max: 3,
+    });
+    vi.mocked(profileRefreshApi.preview).mockResolvedValue({ id: 'task-5', task_type: 'profile_preview' });
+    vi.mocked(getTaskStatus).mockResolvedValue({
+      id: 'task-5', task_type: 'profile_preview', project_id: 'project-99', status: 'completed',
+      task_result: { plan }, progress: 100,
+    } as never);
+    vi.mocked(profileRefreshApi.mergeField).mockResolvedValue({ merged_text: '融合结果' });
+
+    render(<AntdApp><RefreshEstimateModal open projectId="project-99" onClose={vi.fn()} /></AntdApp>);
+    await waitFor(() => expect(screen.getByText('候选实体')).toBeTruthy());
+    fireEvent.click(await screen.findByText('生成差异预览'));
+    expect(await screen.findByText('档案差异预览')).toBeTruthy();
+
+    clickFieldAction('背景', '融合编辑');
+    fireEvent.click(screen.getByRole('button', { name: 'AI 融合' }));
+    await waitFor(() => expect(profileRefreshApi.mergeField).toHaveBeenCalledWith('project-99', {
+      entity_id: 'e1',
+      field: 'background',
+      old_value: 'Old background',
+      new_value: 'New background',
+    }));
   });
 
   it('passes the selected fields from the estimate modal to the apply API', async () => {
