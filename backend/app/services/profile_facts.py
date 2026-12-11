@@ -17,10 +17,12 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -49,6 +51,19 @@ MAX_INFERRED_PERSONALITY_FACTS = 2
 # 纯中文性格词条的二元组 Jaccard 近义阈值：「克己自律」/「克己自束」= 0.50，
 # 低于此值视为不同特质；仅用于 personality 且两条均为纯中文 ≥4 字（issue #221）。
 PERSONALITY_NEAR_SYNONYM_JACCARD = 0.5
+# 性格双字词干簇通用前后缀停用表：这些前缀/后缀本身不代表同一性格特质（issue #375）。
+_GENERIC_PERSONALITY_PREFIXES = frozenset(
+    {
+        "性情", "性格", "为人", "待人", "行事", "颇为", "十分", "极其",
+        "生性", "天性", "内心", "表面", "对外", "对内", "习惯",
+    }
+)
+_GENERIC_PERSONALITY_SUFFIXES = frozenset({"之人", "性格", "性情", "态度", "作风", "风格"})
+# L4 纯中文近似句字符相似度阈值（issue #375）。
+NEAR_SENTENCE_SIMILARITY_THRESHOLD = 0.80
+_APPROX_MARKERS = ("约", "左右", "上下", "余", "多")
+_CN_NUMERAL_RE = re.compile(r"[零一二两三四五六七八九十百千万]+")
+_MINOR_MODIFIER_RE = re.compile(r"(?:一[只个把条柄件身枚颗双副套]|之)")
 # 组织档案只保留 background 与 appearance（issue #210）：性格与习惯偏好都属于
 # 组织不应拥有的个体特征，代码层按 kind 硬丢弃，不依赖提示词。
 ORG_EXCLUDED_FIELDS = frozenset({"personality", "preferences"})
@@ -261,16 +276,68 @@ def _cjk_bigram_jaccard(a: str, b: str) -> float:
     return len(grams_a & grams_b) / len(union)
 
 
+def _has_polarity_marker(text: str) -> bool:
+    """检测文本是否包含否定、反问或疑问极性标记。"""
+    return any(char in text for char in _NEGATION_CHARS + _RHETORICAL_CHARS + _QUESTION_CHARS) or any(
+        mark in text for mark in _QUESTION_MARKS
+    )
+
+
+def _strip_minor_modifiers(text: str) -> str:
+    """剥离不影响核心语义的轻量修饰词（如量词「一只」或文言助词「之」）。"""
+    return _MINOR_MODIFIER_RE.sub("", text)
+
+
+def _chinese_numerals_conflict(a: str, b: str) -> bool:
+    """两条纯中文串的中文数字是否存在实质冲突（issue #375）。
+
+    精确数字不同（「三路」vs「五路」）必须判定冲突、严禁合并；
+    仅当双方各含 1 处中文数字、至少一方带约数标记，且满足约数包含
+    （「二十三四」包含「二十三」或「二十四」）时放行合并。
+    """
+    nums_a = _CN_NUMERAL_RE.findall(a)
+    nums_b = _CN_NUMERAL_RE.findall(b)
+    if not nums_a or not nums_b or nums_a == nums_b:
+        return False
+    if len(nums_a) == 1 and len(nums_b) == 1:
+        has_approx = any(marker in a or marker in b for marker in _APPROX_MARKERS)
+        if has_approx:
+            na, nb = nums_a[0], nums_b[0]
+            long_n, short_n = (na, nb) if len(na) >= len(nb) else (nb, na)
+            if len(long_n) == len(short_n) + 1 and (
+                short_n == long_n[:-1] or short_n == long_n[:-2] + long_n[-1]
+            ):
+                return False
+    return True
+
+
+def _near_sentence_duplicate(form_a: str, form_b: str) -> bool:
+    """L4：两条纯中文 ``normalize_claim_form`` 串是否互为 1-2 字差异近似句（issue #375）。"""
+    if form_a == form_b:
+        return False
+    if len(form_a) < 5 or len(form_b) < 5:
+        return False
+    if not (_is_pure_cjk(form_a) and _is_pure_cjk(form_b)):
+        return False
+    if _has_polarity_marker(form_a) or _has_polarity_marker(form_b):
+        return False
+    if _chinese_numerals_conflict(form_a, form_b):
+        return False
+    norm_a = _strip_minor_modifiers(form_a)
+    norm_b = _strip_minor_modifiers(form_b)
+    if not norm_a or not norm_b:
+        return False
+    if norm_a == norm_b or _folded_contains(norm_a, norm_b) or _folded_contains(norm_b, norm_a):
+        return True
+    return difflib.SequenceMatcher(None, norm_a, norm_b).ratio() >= NEAR_SENTENCE_SIMILARITY_THRESHOLD
+
+
 def _personality_near_synonym(form_a: str, form_b: str) -> bool:
-    """两条 ``normalize_claim_form`` 串是否互为性格近义重复（issue #221）。
+    """两条 ``normalize_claim_form`` 串是否互为性格近义重复（issue #221 / #375）。
 
     仅当两条都是纯中文且长度 ≥4 时才比较，短词（「寡言」/「沉默」）与含
-    ASCII/数字的模板串一律不折叠；阈值见 ``PERSONALITY_NEAR_SYNONYM_JACCARD``。
-
-    已知取舍（issue #221）：四字串只差一个字时，二元组交集 2、并集 4，Jaccard
-    恒为 0.50，恰好等于阈值。因此「一字之差」的近义堆叠能被折叠，代价是极少数
-    共用 3 个字却语义相反的成语（如极性对立的四字格）也会被误判为重复——这是
-    纯字面比较、不引入 embedding/语义模型换来的确定性，属于已知的词法局限。
+    ASCII/数字的模板串一律不折叠；命中否定/反问极性标记一律不折叠。
+    在原有 bigram Jaccard 基础上，对 4–5 字纯中文词条补充非通用双字前/后缀词干簇。
     """
     if form_a == form_b:
         return False
@@ -278,7 +345,54 @@ def _personality_near_synonym(form_a: str, form_b: str) -> bool:
         return False
     if not (_is_pure_cjk(form_a) and _is_pure_cjk(form_b)):
         return False
-    return _cjk_bigram_jaccard(form_a, form_b) >= PERSONALITY_NEAR_SYNONYM_JACCARD
+    if _has_polarity_marker(form_a) or _has_polarity_marker(form_b):
+        return False
+    if _cjk_bigram_jaccard(form_a, form_b) >= PERSONALITY_NEAR_SYNONYM_JACCARD:
+        return True
+    if 4 <= len(form_a) <= 5 and 4 <= len(form_b) <= 5:
+        if form_a[:2] == form_b[:2] and form_a[:2] not in _GENERIC_PERSONALITY_PREFIXES:
+            return True
+        if form_a[-2:] == form_b[-2:] and form_a[-2:] not in _GENERIC_PERSONALITY_SUFFIXES:
+            return True
+    return False
+
+
+def _dedupe_fact_groups(groups: list[dict], *, field: str) -> list[dict]:
+    """统一 L3（性格近义/词干簇）与 L4（全字段纯中文近似句）顺序无关去重（issue #375）。
+
+    供 ``render_profile``、``_merge_non_background_facts``、``_merge_background_with_anchors``
+    在各自完成 ``_folded_contains`` 真子串折叠后共享调用。
+    """
+    ordered = sorted(
+        groups,
+        key=lambda g: (
+            0 if not g["inferred"] else 1,
+            -len(g["form"]),
+            0 if g["is_existing"] else 1,
+            g["chapter_or_inf"],
+            -len(g["text"].replace("、", "")),
+            g["text"].count("、"),
+            g["text"],
+            g["order_idx"],
+        ),
+    )
+    reps: list[dict] = []
+    for g in ordered:
+        matched = None
+        for rep in reps:
+            if rep["inferred"] and not g["inferred"]:
+                continue
+            if (
+                field == "personality" and _personality_near_synonym(rep["form"], g["form"])
+            ) or _near_sentence_duplicate(rep["form"], g["form"]):
+                matched = rep
+                break
+        if matched is None:
+            reps.append(g)
+        else:
+            matched["min_pos"] = min(matched["min_pos"], g["min_pos"])
+            matched["min_chapter"] = min(matched["min_chapter"], g["min_chapter"])
+    return reps
 
 
 def normalize_chapters(chapters_by_number: dict[int, str]) -> dict[int, str]:
@@ -573,46 +687,37 @@ def render_profile(facts: list[dict], *, kind: str = "character") -> dict[str, s
 
         survivors.sort(key=lambda i: (sort_pos[i], i))
 
-        limit = FACT_FIELD_LIMITS.get(field, MAX_FACTS_PER_FIELD)
-        # issue #221：personality 与经 merge_profile_facts 走同一口径——非推断优先 +
-        # 纯中文近义去重 + MAX_INFERRED_PERSONALITY_FACTS 补位上限。
-        # 与 _merge_non_background_facts 的关键差异：这里**保留既有顺序**（不按长度重排），
-        # 全部为 inferred=False 时既有单测的输入顺序与去重语义原样不变。
-        if field == "personality":
-            kept_groups: list[dict] = []
-            for i in survivors:
-                group = groups[i]
-                duplicated = next(
-                    (
-                        existing_group
-                        for existing_group in kept_groups
-                        if _personality_near_synonym(group["form"], existing_group["form"])
-                    ),
-                    None,
-                )
-                if duplicated is None:
-                    kept_groups.append(group)
-                    continue
-                if duplicated["inferred"] and not group["inferred"]:
-                    duplicated["text"] = group["text"]
-                    duplicated["inferred"] = False
-                elif (
-                    duplicated["inferred"] == group["inferred"]
-                    and _preferred_text(duplicated["text"], group["text"]) == group["text"]
-                ):
-                    duplicated["text"] = group["text"]
+        # issue #375：所有字段统一经 _dedupe_fact_groups 做顺序无关的 L3/L4 去重，
+        # 完成后按簇最早位置还原，保持既有单测输入顺序与配额语义。
+        dedupe_inputs = [
+            {
+                "form": groups[i]["form"],
+                "text": groups[i]["text"],
+                "inferred": groups[i]["inferred"],
+                "is_existing": False,
+                "chapter_or_inf": 10**9,
+                "order_idx": i,
+                "min_pos": sort_pos[i],
+                "min_chapter": 10**9,
+            }
+            for i in survivors
+        ]
+        reps = _dedupe_fact_groups(dedupe_inputs, field=field)
+        reps.sort(key=lambda rep: (rep["min_pos"], rep["order_idx"]))
 
-            direct = [group for group in kept_groups if not group["inferred"]]
-            inferred_groups = [group for group in kept_groups if group["inferred"]]
+        limit = FACT_FIELD_LIMITS.get(field, MAX_FACTS_PER_FIELD)
+        if field == "personality":
+            direct = [rep for rep in reps if not rep["inferred"]]
+            inferred_groups = [rep for rep in reps if rep["inferred"]]
             selected = direct[:limit]
             remaining = limit - len(selected)
             if remaining > 0:
                 selected = selected + inferred_groups[
                     : min(MAX_INFERRED_PERSONALITY_FACTS, remaining)
                 ]
-            items = [group["text"] for group in selected]
+            items = [rep["text"] for rep in selected]
         else:
-            items = [groups[i]["text"] for i in survivors[:limit]]
+            items = [rep["text"] for rep in reps[:limit]]
         if items:
             rendered[field] = "、".join(items)
 
@@ -860,23 +965,23 @@ def _merge_non_background_facts(
         )
     ]
 
-    # 2. 性格近义去重（仅 personality）
-    if field == "personality":
-        kept: list[int] = []
-        for i in sorted(
-            survivors,
-            key=lambda i: (
-                0 if not groups[i]["inferred"] else 1,
-                -len(forms[i]),
-                0 if groups[i]["is_existing"] else 1,
-                _chapter_or_inf(groups[i]["fact"]),
-                groups[i]["order_idx"],
-            ),
-        ):
-            if any(_personality_near_synonym(forms[i], forms[j]) for j in kept):
-                continue
-            kept.append(i)
-        survivors = kept
+    # 2. 统一 L3（性格近义/词干簇）与 L4（全字段纯中文近似句）去重（issue #375）
+    dedupe_inputs = [
+        {
+            "form": groups[i]["form"],
+            "text": groups[i]["text"],
+            "inferred": groups[i]["inferred"],
+            "is_existing": groups[i]["is_existing"],
+            "chapter_or_inf": _chapter_or_inf(groups[i]["fact"]),
+            "order_idx": groups[i]["order_idx"],
+            "min_pos": groups[i]["order_idx"],
+            "min_chapter": _chapter_or_inf(groups[i]["fact"]),
+            "payload": i,
+        }
+        for i in survivors
+    ]
+    reps = _dedupe_fact_groups(dedupe_inputs, field=field)
+    survivors = [rep["payload"] for rep in reps]
 
     # 3. 直接证据优先 + 具体度排序截断
     #    全量重算时 is_existing 标记的旧具体事实优先于同等长度的新事实，
@@ -952,7 +1057,27 @@ def _merge_background_with_anchors(items: list[dict], limit: int) -> list[dict]:
         for i, form in enumerate(forms)
         if not any(j != i and _folded_contains(forms[j], form) for j in range(len(forms)))
     ]
-    deduped = [(groups[i]["idx"], groups[i]["fact"]) for i in survivors]
+    dedupe_inputs = [
+        {
+            "form": groups[i]["form"],
+            "text": groups[i]["text"],
+            "inferred": False,
+            "is_existing": False,
+            "chapter_or_inf": _fact_chapter_sort_key(groups[i]["fact"], groups[i]["idx"])[0],
+            "order_idx": groups[i]["idx"],
+            "min_pos": groups[i]["idx"],
+            "min_chapter": _fact_chapter_sort_key(groups[i]["fact"], groups[i]["idx"])[0],
+            "payload": groups[i]["fact"],
+        }
+        for i in survivors
+    ]
+    reps = _dedupe_fact_groups(dedupe_inputs, field="background")
+    deduped = []
+    for rep in reps:
+        fact = dict(rep["payload"])
+        if rep["min_chapter"] < 10**9:
+            fact["chapter_number"] = rep["min_chapter"]
+        deduped.append((rep["min_pos"], fact))
     deduped.sort(key=lambda pair: _fact_chapter_sort_key(pair[1], pair[0]))
 
     if len(deduped) <= limit:
@@ -968,11 +1093,20 @@ def _merge_background_with_anchors(items: list[dict], limit: int) -> list[dict]:
     return [fact for _, fact in combined]
 
 
-def merge_profile_facts(existing: Any, new_facts: list[dict]) -> str | None:
+def merge_profile_facts(
+    existing: Any,
+    new_facts: list[dict],
+    *,
+    replace_chapters: Iterable[int] | None = None,
+    replace_fields: Iterable[str] | None = None,
+) -> str | None:
     """把新事实并入已有溯源 JSON，返回新的 JSON 串（无事实时返回 None）。
 
-    合并规则（issue #221）：
+    合并规则（issue #221 / #375）：
 
+    - 传入 ``replace_chapters`` 时，先从 ``existing`` 中剔除 ``chapter_number`` 落入该集合
+      的旧事实（若同时传入 ``replace_fields``，则仅剔除所选字段；``replace_fields=None``
+      表示全部字段，显式空集合不剔除任何字段；无合法章号的历史事实默认保留）。
     - 按 ``(field, normalize_quote(claim))`` 去重；同 key 时保留最新 ``quote`` /
       ``chapter_number``，但**不允许推断覆盖直接证据**：若已有条目
       ``inferred=False`` 而新条目 ``inferred=True``，保持 ``inferred=False``。
@@ -982,6 +1116,16 @@ def merge_profile_facts(existing: Any, new_facts: list[dict]) -> str | None:
       ``_merge_non_background_facts``——已有具体事实优先于同等长度的新事实，
       ``personality`` 的推断项最多补位 ``MAX_INFERRED_PERSONALITY_FACTS`` 条。
     """
+    replace_chapters_set = (
+        {ch for ch in replace_chapters if _is_positive_int(ch)}
+        if replace_chapters is not None
+        else set()
+    )
+    replace_fields_set = (
+        None
+        if replace_fields is None
+        else {f for f in replace_fields if f in FACT_FIELDS}
+    )
     merged: dict[str, list[dict]] = {field: [] for field in FACT_FIELDS}
     seen: dict[str, dict[str, dict]] = {field: {} for field in FACT_FIELDS}
     # 记录同 key 条目的来源与顺序，供 _merge_non_background_facts 判定「已有优先」
@@ -998,6 +1142,14 @@ def merge_profile_facts(existing: Any, new_facts: list[dict]) -> str | None:
             claim = fact.get("claim")
             if field not in FACT_FIELDS or not isinstance(claim, str):
                 continue
+            if is_existing and replace_chapters_set:
+                ch = fact.get("chapter_number")
+                if (
+                    _is_positive_int(ch)
+                    and ch in replace_chapters_set
+                    and (replace_fields_set is None or field in replace_fields_set)
+                ):
+                    continue
             key = normalize_quote(claim)
             if not key:
                 continue

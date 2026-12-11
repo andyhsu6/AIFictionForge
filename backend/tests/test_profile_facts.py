@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from app.services.profile_facts import (
     FACT_FIELDS,
     FACT_FIELD_LIMITS,
@@ -1081,3 +1083,158 @@ def test_assess_field_diff_quality_flags_length_drop_and_mostly_inferred():
         {"field": "personality", "claim": "乙", "inferred": False},
     ]
     assert assess_field_diff_quality("personality", "占位旧", "占位旧", balanced) == []
+
+
+# --------------------------------------------------------------------------- #
+# issue #375 PR 1：merge_profile_facts 按章节与字段替换旧事实
+# --------------------------------------------------------------------------- #
+def test_merge_profile_facts_replace_chapters_evicts_stale_chapter_facts():
+    from app.services.profile_facts import merge_profile_facts
+
+    existing = json.dumps(
+        [
+            {"field": "background", "claim": "旧版可调遣七十二处暗哨", "chapter_number": 84},
+            {"field": "background", "claim": "早年曾任北境参军", "chapter_number": 12},
+            {"field": "background", "claim": "无章号历史身世"},
+        ],
+        ensure_ascii=False,
+    )
+    new_facts = [
+        {"field": "background", "claim": "获授三路暗哨调遣权", "chapter_number": 84},
+    ]
+    merged = merge_profile_facts(existing, new_facts, replace_chapters={84})
+    claims = [f["claim"] for f in json.loads(merged)]
+    assert "旧版可调遣七十二处暗哨" not in claims
+    assert "获授三路暗哨调遣权" in claims
+    assert "早年曾任北境参军" in claims
+    assert "无章号历史身世" in claims
+
+
+def test_merge_profile_facts_replace_chapters_with_empty_new_facts_returns_none():
+    from app.services.profile_facts import merge_profile_facts
+
+    existing = json.dumps(
+        [{"field": "appearance", "claim": "左额有旧疤", "chapter_number": 10}],
+        ensure_ascii=False,
+    )
+    assert merge_profile_facts(existing, [], replace_chapters=[10]) is None
+
+
+def test_merge_profile_facts_replace_fields_scopes_eviction_to_selected_fields():
+    from app.services.profile_facts import merge_profile_facts
+
+    existing = json.dumps(
+        [
+            {"field": "background", "claim": "旧版第84章身世", "chapter_number": 84},
+            {"field": "appearance", "claim": "旧版第84章外貌", "chapter_number": 84},
+        ],
+        ensure_ascii=False,
+    )
+    new_facts = [
+        {"field": "background", "claim": "新版第84章身世", "chapter_number": 84},
+    ]
+    merged = merge_profile_facts(
+        existing,
+        new_facts,
+        replace_chapters={84},
+        replace_fields={"background"},
+    )
+    by_field = {f["field"]: f["claim"] for f in json.loads(merged)}
+    assert by_field["background"] == "新版第84章身世"
+    assert by_field["appearance"] == "旧版第84章外貌"
+
+    # 显式传入空 replace_fields 集合时不得回退为全字段替换
+    kept = merge_profile_facts(existing, [], replace_chapters={84}, replace_fields=set())
+    assert len(json.loads(kept)) == 2
+
+
+# --------------------------------------------------------------------------- #
+# issue #375 PR 1：L3 性格双字词干簇 + L4 纯中文近似句去重
+# --------------------------------------------------------------------------- #
+def test_personality_stem_cluster_dedupes_shared_prefix_and_suffix():
+    from app.services.profile_facts import merge_profile_facts
+
+    facts = [
+        {"field": "personality", "claim": "清冷如霜", "chapter_number": 1},
+        {"field": "personality", "claim": "清冷高傲", "chapter_number": 2},
+        {"field": "personality", "claim": "清冷疏离", "chapter_number": 3},
+        {"field": "personality", "claim": "清冷孤傲", "chapter_number": 4},
+        {"field": "personality", "claim": "心思活络", "chapter_number": 5},
+        {"field": "personality", "claim": "心思灵巧", "chapter_number": 6},
+        {"field": "personality", "claim": "脑子活络", "chapter_number": 7},
+    ]
+    merged = json.loads(merge_profile_facts(None, facts))
+    rendered = render_profile(facts)
+    assert len(merged) == 2
+    assert len(rendered["personality"].split("、")) == 2
+
+
+def test_personality_generic_prefix_and_suffix_not_merged():
+    from app.services.profile_facts import merge_profile_facts
+
+    facts = [
+        {"field": "personality", "claim": "性情沉稳", "chapter_number": 1},
+        {"field": "personality", "claim": "性情刚烈", "chapter_number": 2},
+        {"field": "personality", "claim": "果断之人", "chapter_number": 3},
+        {"field": "personality", "claim": "谨小之人", "chapter_number": 4},
+    ]
+    merged = json.loads(merge_profile_facts(None, facts))
+    assert len(merged) == 4
+
+
+def test_l4_near_sentence_dedupe_across_fields_and_background_min_chapter():
+    from app.services.profile_facts import merge_profile_facts
+
+    facts = [
+        {"field": "background", "claim": "已破入宗师境界", "chapter_number": 40},
+        {"field": "background", "claim": "已破入宗师之境", "chapter_number": 18},
+        {"field": "preferences", "claim": "寒冬惯用鎏金手炉暖手", "chapter_number": 10},
+        {"field": "preferences", "claim": "寒冬惯用一只鎏金手炉暖手", "chapter_number": 15},
+    ]
+    merged = json.loads(merge_profile_facts(None, facts))
+    bg = [f for f in merged if f["field"] == "background"]
+    pref = [f for f in merged if f["field"] == "preferences"]
+    assert len(bg) == 1
+    assert bg[0]["chapter_number"] == 18
+    assert len(pref) == 1
+    rendered = render_profile(facts)
+    assert "、" not in rendered["background"]
+    assert "、" not in rendered["preferences"]
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        ["年约二十三岁", "年约二十四岁", "年约二十三四岁"],
+        ["年约二十四岁", "年约二十三岁", "年约二十三四岁"],
+        ["年约二十三四岁", "年约二十三岁", "年约二十四岁"],
+    ],
+)
+def test_l4_approximate_age_triplet_is_order_independent(order):
+    from app.services.profile_facts import merge_profile_facts
+
+    facts = [
+        {"field": "appearance", "claim": claim, "chapter_number": idx + 1}
+        for idx, claim in enumerate(order)
+    ]
+    merged = json.loads(merge_profile_facts(None, facts))
+    rendered = render_profile(facts)
+    assert len(merged) == 1
+    assert merged[0]["claim"] == "年约二十三四岁"
+    assert rendered["appearance"] == "年约二十三四岁"
+
+
+def test_l4_guards_preserve_exact_numerals_polarity_and_non_cjk_strings():
+    from app.services.profile_facts import merge_profile_facts
+
+    facts = [
+        {"field": "background", "claim": "获授三路暗哨调遣权", "chapter_number": 10},
+        {"field": "background", "claim": "获授五路暗哨调遣权", "chapter_number": 20},
+        {"field": "preferences", "claim": "平日喜饮江南烈酒", "chapter_number": 11},
+        {"field": "preferences", "claim": "平日不喜饮江南烈酒", "chapter_number": 12},
+        {"field": "appearance", "claim": "直特质标的0号外貌", "chapter_number": 1},
+        {"field": "appearance", "claim": "直特质标的1号外貌", "chapter_number": 2},
+    ]
+    merged = json.loads(merge_profile_facts(None, facts))
+    assert len(merged) == 6
+
