@@ -47,6 +47,13 @@ jobs:
       #   - backend/tests/test_chapter_audit_entrypoints.py
       # 想覆盖它们的唯一低成本路径是把 memory_service 的全局实例改成惰性初始化，
       # 属独立重构，不在此处顺手改。
+      - name: Verify full backend test collection
+        env:
+          ONNX_EMBEDDING_OFFLINE: '1'
+          CHROMA_DB_DIR: /tmp/ci-collect-chroma
+          PYTHONPATH: backend
+        run: pytest --collect-only -q backend/tests
+
       - name: Run curated backend test subset
         env:
           ONNX_EMBEDDING_OFFLINE: '1'
@@ -61,6 +68,7 @@ jobs:
             backend/tests/test_world_facts.py \
             backend/tests/test_agent_conversation_title.py \
             backend/tests/test_agent_conversation_title_generation.py \
+            backend/tests/test_background_task_timestamp_basis.py \
             backend/tests/test_style_profile.py \
             backend/tests/test_style_profile_integration.py \
             backend/tests/test_migration_schema_parity.py \

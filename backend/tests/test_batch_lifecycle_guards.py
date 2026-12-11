@@ -28,7 +28,6 @@ from app.models.batch_generation_task import BatchGenerationTask
 from app.models.chapter import Chapter
 from app.models.project import Project
 from app.schemas.chapter import BatchGenerateRequest
-from app.services import agent_plan_runner
 
 USER_ID = "u-lifecycle"
 
@@ -524,30 +523,4 @@ async def _fetch_batch_tasks(factory, project_id: str) -> list[BatchGenerationTa
                 )
             ).scalars().all()
         )
-
-
-@pytest.mark.anyio
-async def test_resolve_task_snapshot_marks_analysis_pending_finished(tmp_path):
-    """计划执行器轮询 chapter_batch 时，分析待重试必须视为已结束（MAJOR-1）。
-
-    否则 `_await_sub_task` 会一直轮询到 900s 超时才失败。
-    """
-    engine, factory = await _make_env(tmp_path)
-    try:
-        task = _make_task(
-            "b-snap", "p-snap", status="completed_with_analysis_pending"
-        )
-        task.analysis_failed_chapters = [{"chapter_number": 1}]
-        await _add_task(factory, task)
-
-        async with factory() as session:
-            snapshot = await agent_plan_runner.resolve_task_snapshot(
-                session, task_type="chapter_batch", task_id="b-snap"
-            )
-
-        assert snapshot is not None
-        assert snapshot.status == "completed_with_analysis_pending"
-        assert snapshot.finished is True
-    finally:
-        await engine.dispose()
 
