@@ -6,7 +6,6 @@ from app.services.language_resolver import (
     GenerationLanguage,
     append_language_instruction,
 )
-from app.services.skill_loader import get_all_skills_cached
 
 
 class WritingStyleManager:
@@ -3898,14 +3897,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                     "parameters": info["parameters"],
                     "content": template_content
                 })
-        
-        # 加载 Skill 提示词模板
-        try:
-            skill_templates = get_all_skills_cached()
-            templates.extend(skill_templates)
-        except Exception as e:
-            from app.logger import get_logger
-            get_logger(__name__).warning(f"加载 Skill 模板失败: {e}")
         
         return templates
     

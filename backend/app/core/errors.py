@@ -249,7 +249,6 @@ ERROR_REGISTRY: Dict[str, Tuple[str, int]] = {
     "not_found.relationship_character": ("角色A（ID: {{character_id}}）不存在", 404),
     "not_found.relationship_type": ("关系类型不存在", 404),
     "not_found.setting": ("设置不存在，请先创建设置", 404),
-    "not_found.skill": ("未找到 Skill: {{skill_key}}", 404),
     "not_found.task": ("任务不存在", 404),
     "not_found.user": ("用户不存在", 404),
     "not_found.volume": ("分卷不存在", 404),

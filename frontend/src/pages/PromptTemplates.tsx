@@ -69,9 +69,6 @@ const CATEGORY_KEYS: Record<string, string> = {
   '自动组织引入': 'autoOrganization',
   'MCP增强': 'mcpEnhance',
   'MCP测试': 'mcpTest',
-  'Skill·润色': 'skillPolish',
-  'Skill·短篇': 'skillShort',
-  'Skill·长篇': 'skillLong',
 };
 
 export default function PromptTemplates() {

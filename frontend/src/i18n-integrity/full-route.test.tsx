@@ -57,8 +57,6 @@ const ROUTES: string[] = [
   '/project/project-1/foreshadows',
   '/project/project-1/writing-styles',
   '/project/project-1/lexicon-config',
-  '/project/project-1/skill-chat',
-  '/project/project-1/skill-manage',
 ];
 
 // Minimal fixture the detail-style pages destructure on mount.
@@ -119,7 +117,6 @@ const CANNED: Array<[RegExp, unknown]> = [
   [/^\/mcp/, []],
   [/^\/admin\/users/, { total: 0, users: [] }],
   [/^\/users/, []],
-  [/^\/skills/, []],
   [/^\/tasks/, { items: [], has_active_task: false, task: null }],
   [/^\/prompt-templates/, []],
   [/^\/lexicons$/, { items: [], total: 0 }],

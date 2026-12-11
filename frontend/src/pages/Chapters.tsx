@@ -109,10 +109,7 @@ export default function Chapters() {
   const [availableModels, setAvailableModels] = useState<Array<{ value: string, label: string }>>([]);
   const [selectedModel, setSelectedModel] = useState<string | undefined>();
   const [batchSelectedModel, setBatchSelectedModel] = useState<string | undefined>(); // 批量生成的模型选择
-  const [batchSelectedSkillKey, setBatchSelectedSkillKey] = useState<string | undefined>(); // 批量生成的Skill选择
   const [temporaryNarrativePerspective, setTemporaryNarrativePerspective] = useState<string | undefined>(); // 临时人称选择
-  const [availableSkills, setAvailableSkills] = useState<Array<{ template_key: string; template_name: string; description: string; category: string }>>([]);
-  const [selectedSkillKey, setSelectedSkillKey] = useState<string | undefined>();
   const [analysisVisible, setAnalysisVisible] = useState(false);
   const [analysisChapterId, setAnalysisChapterId] = useState<string | null>(null);
   // 分析任务状态管理
@@ -549,21 +546,6 @@ export default function Chapters() {
     } catch (error) {
       console.error('load writing styles failed:', error);
       message.error(t('toast.loadStylesFailed'));
-    }
-  };
-
-  // 加载可用的 Skill 列表
-  const loadAvailableSkills = async () => {
-    try {
-      const response = await fetch('/api/skills/list');
-      if (response.ok) {
-        const data = await response.json();
-        if (Array.isArray(data)) {
-          setAvailableSkills(data);
-        }
-      }
-    } catch (error) {
-      console.error('load skill list failed:', error);
     }
   };
 
@@ -1188,11 +1170,9 @@ export default function Chapters() {
       resetGateReportState();
       setEditingId(id);
       setTemporaryNarrativePerspective(undefined); // 重置人称选择
-      setSelectedSkillKey(undefined); // 重置Skill选择
       setIsEditorOpen(true);
-      // 打开编辑窗口时加载模型列表和Skill列表
+      // 打开编辑窗口时加载模型列表
       loadAvailableModels();
-      loadAvailableSkills();
     }
   };
 
@@ -1294,7 +1274,6 @@ export default function Chapters() {
         },
         selectedModel,  // 传递选中的模型
         temporaryNarrativePerspective,  // 传递临时人称参数
-        selectedSkillKey,  // 传递选中的Skill
         generateContentLanguageRef.current,  // 传递本次生成的内容语言（todo16 仅透传，注入行为在 todo17/19 接入）
         enableContractL2  // 传递本次生成的 L2 剧情契约开关
       );
@@ -1662,7 +1641,6 @@ export default function Chapters() {
         style_id: number;
         target_word_count: number;
         model?: string;
-        skill_key?: string;
         content_language?: ContentLanguage;
         enable_contract_l2: boolean;
       } = {
@@ -1682,12 +1660,6 @@ export default function Chapters() {
         console.log('[batch-generate] request body includes model:', model);
       } else {
         console.log('[batch-generate] request body without model, using backend default');
-      }
-
-      // 如果有 Skill 参数，添加到请求体中
-      if (batchSelectedSkillKey) {
-        requestBody.skill_key = batchSelectedSkillKey;
-        console.log('[batch-generate] request body includes skill_key:', batchSelectedSkillKey);
       }
 
       console.log('[batch-generate] full request body:', JSON.stringify(requestBody, null, 2));
@@ -1931,9 +1903,8 @@ export default function Chapters() {
     }
     const enableAnalysis = canGenerateChapter(firstIncompleteChapter);
 
-    // 打开对话框时加载模型列表和Skill列表，等待完成
+    // 打开对话框时加载模型列表，等待完成
     const defaultModel = await loadAvailableModels();
-    loadAvailableSkills();
 
     console.log('[open-batch-generate] defaultModel:', defaultModel);
     console.log('[open-batch-generate] selectedStyleId:', selectedStyleId);
@@ -2984,45 +2955,12 @@ export default function Chapters() {
             </Form.Item>
           </div>
 
-          {/* 第二行：目标字数 + AI模型 + Skill */}
+          {/* 第二行：目标字数 + AI模型 */}
           <div style={{
             display: isMobile ? 'block' : 'flex',
             gap: isMobile ? 0 : 16,
             marginBottom: isMobile ? 16 : 12
           }}>
-            <Form.Item
-              label={t('editor.labelSkill')}
-              tooltip={t('editor.skillTooltip')}
-              style={{ flex: 1, marginBottom: isMobile ? 16 : 0 }}
-            >
-              <Select
-                placeholder={t('editor.skillPlaceholder')}
-                value={selectedSkillKey}
-                onChange={setSelectedSkillKey}
-                allowClear
-                disabled={isGenerating}
-                showSearch
-                optionFilterProp="label"
-              >
-                {availableSkills.map(skill => (
-                  <Select.Option key={skill.template_key} value={skill.template_key} label={skill.template_name}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span>{skill.template_name}</span>
-                      <Tag style={{ fontSize: 11, lineHeight: '18px', padding: '0 4px' }}>{skill.category}</Tag>
-                    </div>
-                  </Select.Option>
-                ))}
-              </Select>
-              {selectedSkillKey && (() => {
-                const skill = availableSkills.find(s => s.template_key === selectedSkillKey);
-                return skill ? (
-                  <div style={{ color: token.colorSuccess, fontSize: 12, marginTop: 4 }}>
-                    ✓ {skill.description}
-                  </div>
-                ) : null;
-              })()}
-            </Form.Item>
-
             <Form.Item
               label={t('editor.labelWords')}
               tooltip={t('editor.wordsTooltip')}
@@ -3347,7 +3285,7 @@ export default function Chapters() {
               </Form.Item>
             </div>
 
-            {/* 第三行：AI模型 + Skill */}
+            {/* 第三行：AI模型 */}
             <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 0 : 16 }}>
               <Form.Item
                 label={t('batch.labelModel')}
@@ -3365,30 +3303,6 @@ export default function Chapters() {
                   {availableModels.map(model => (
                     <Select.Option key={model.value} value={model.value} label={model.label}>
                       {model.label}
-                    </Select.Option>
-                  ))}
-                </Select>
-              </Form.Item>
-
-              <Form.Item
-                label={t('batch.labelSkill')}
-                tooltip={t('batch.skillTooltip')}
-                style={{ flex: 1, marginBottom: 12 }}
-              >
-                <Select
-                  placeholder={t('editor.skillPlaceholder')}
-                  value={batchSelectedSkillKey}
-                  onChange={setBatchSelectedSkillKey}
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                >
-                  {availableSkills.map(skill => (
-                    <Select.Option key={skill.template_key} value={skill.template_key} label={skill.template_name}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span>{skill.template_name}</span>
-                        <Tag style={{ fontSize: 11, lineHeight: '18px', padding: '0 4px' }}>{skill.category}</Tag>
-                      </div>
                     </Select.Option>
                   ))}
                 </Select>

@@ -644,7 +644,6 @@ export default interface Resources {
       "keepGenerating": "继续生成",
       "labelCount": "生成数量",
       "labelModel": "AI模型",
-      "labelSkill": "应用 Skill",
       "labelStart": "起始章节",
       "labelStyle": "写作风格",
       "labelSync": "同步分析",
@@ -654,7 +653,6 @@ export default interface Resources {
       "phStart": "选择起始章节",
       "phStyle": "请选择写作风格",
       "required": "请选择",
-      "skillTooltip": "选择一个 Skill 工作流指导批量创作，不选则使用标准创作流程",
       "start": "开始批量生成",
       "syncAutoUpdate": "✓ 自动更新角色状态",
       "syncDisabledWarning": "关闭同步分析后，后续章节无法读取上一章最新的角色状态、记忆与伏笔更新，完成后可再一键分析。",
@@ -711,7 +709,6 @@ export default interface Resources {
       "labelContent": "章节内容",
       "labelModel": "AI模型",
       "labelPerspective": "叙事角度",
-      "labelSkill": "应用 Skill",
       "labelStyle": "写作风格",
       "labelTitle": "章节标题",
       "labelWords": "目标字数",
@@ -724,8 +721,6 @@ export default interface Resources {
       "perspectiveDefault": "项目默认: {{perspective}}",
       "perspectiveTooltip": "第一人称(我)代入感强；第三人称(他/她)更客观；全知视角洞悉一切",
       "save": "保存章节",
-      "skillPlaceholder": "不使用 Skill（标准创作）",
-      "skillTooltip": "选择一个 Skill 工作流指导 AI 创作，不选则使用标准创作流程",
       "stylePlaceholder": "请选择写作风格",
       "styleRequired": "请选择写作风格",
       "styleTooltip": "选择AI创作时使用的写作风格",
@@ -1561,7 +1556,6 @@ export default interface Resources {
       "relationship_character": "角色A（ID: {{character_id}}）不存在",
       "relationship_type": "关系类型不存在",
       "setting": "设置不存在，请先创建设置",
-      "skill": "未找到 Skill: {{skill_key}}",
       "task": "任务不存在",
       "user": "用户不存在",
       "volume": "分卷不存在",
@@ -3427,8 +3421,6 @@ export default interface Resources {
       "organizations": "组织管理",
       "outline": "大纲管理",
       "relationships": "关系管理",
-      "skillChat": "Skill 工具箱",
-      "skillManage": "Skill 管理",
       "worldSetting": "世界设定",
       "writingStyles": "写作风格"
     },
@@ -3663,9 +3655,6 @@ export default interface Resources {
       "outlineGeneration": "大纲生成",
       "plotAnalysis": "情节分析",
       "plotExpansion": "情节展开",
-      "skillLong": "Skill·长篇",
-      "skillPolish": "Skill·润色",
-      "skillShort": "Skill·短篇",
       "worldBuilding": "世界构建"
     },
     "editor": {
@@ -4161,127 +4150,6 @@ export default interface Resources {
       "positiveNumber": "请输入大于0的数字",
       "providerRequired": "请选择API提供商",
       "urlInvalid": "请输入有效的URL"
-    }
-  },
-  "skillChat": {
-    "chat": {
-      "back": "返回",
-      "inputPlaceholder": "输入你的需求...",
-      "selectedSkill": "已选择「{{name}}」",
-      "startHint": "输入你的需求开始对话，或直接使用触发词：{{triggers}}",
-      "thinking": "思考中..."
-    },
-    "error": {
-      "generateFailed": "生成失败",
-      "readStreamFailed": "无法读取响应流",
-      "requestFailed": "请求失败",
-      "requestFailedCheckAI": "请求失败，请检查 AI 配置"
-    },
-    "list": {
-      "skillCount": "{{n}} 个 Skill"
-    },
-    "page": {
-      "subtitle": "选择一个 Skill 开始创作对话。每个 Skill 都有专业的写作工作流和知识库。",
-      "title": "Skill 工具箱"
-    },
-    "toast": {
-      "loadSkillsFailed": "加载 Skill 列表失败"
-    }
-  },
-  "skillManage": {
-    "actions": {
-      "addSkill": "添加 Skill",
-      "close": "关闭",
-      "delete": "删除",
-      "edit": "编辑",
-      "refresh": "刷新",
-      "view": "查看"
-    },
-    "buttons": {
-      "cancel": "取消",
-      "create": "创建",
-      "save": "保存"
-    },
-    "createModal": {
-      "title": "添加新 Skill"
-    },
-    "deleteConfirm": {
-      "cancel": "取消",
-      "description": "删除后无法恢复，相关文件将被永久删除。",
-      "ok": "删除",
-      "title": "确定删除此 Skill？"
-    },
-    "editModal": {
-      "title": "编辑 Skill"
-    },
-    "empty": {
-      "noSkills": "暂无 Skill，点击「添加 Skill」创建"
-    },
-    "form": {
-      "body": "工作流指令",
-      "bodyPlaceholderCreate": "# my-new-skill：Skill 标题\n\n你是 xxx 专家。你的任务是帮用户完成 xxx。\n\n## 核心原则\n\n- 原则1...\n\n## 工作流程\n\n### Phase 1：需求确认\n...",
-      "bodyPlaceholderEdit": "输入 Skill 的完整工作流指令...",
-      "bodyRequired": "请输入工作流指令",
-      "bodyTooltipCreate": "Skill 的核心 Markdown 内容",
-      "bodyTooltipEdit": "SKILL.md 中 YAML frontmatter 之后的 Markdown 正文",
-      "category": "分类",
-      "categoryPlaceholder": "请选择或输入分类",
-      "categorySelectRequired": "请选择分类",
-      "categoryTooltip": "表格和工具箱中展示的 Skill 分类",
-      "description": "描述",
-      "descriptionPlaceholder": "简要描述 Skill 功能、适用场景和使用方式...",
-      "descriptionRequired": "请输入描述",
-      "descriptionTooltip": "用于解释 Skill 的用途，不再承担名称和触发词配置",
-      "displayName": "显示名称",
-      "displayNamePlaceholderCreate": "例如：我的新 Skill",
-      "displayNamePlaceholderEdit": "例如：长篇网文拆文",
-      "displayNameRequired": "请输入显示名称",
-      "displayNameTooltip": "表格和工具箱中展示的名称",
-      "internalName": "内部标识",
-      "internalNameTooltip": "来自 SKILL.md 的 name 字段，编辑时不支持修改",
-      "references": "参考资料 (JSON)",
-      "referencesOptional": "参考资料 (JSON，可选)",
-      "referencesPlaceholderCreate": "{\"tips\": \"参考技巧...\", \"examples\": \"示例...\"}",
-      "referencesPlaceholderEdit": "{\"anti-ai-tips\": \"去AI味的技巧...\", \"quality-check\": \"质量检查清单...\"}",
-      "referencesTooltipCreate": "格式：{\"文件名\": \"内容\"}",
-      "referencesTooltipEdit": "格式：{\"文件名\": \"内容\"}。留空则保留原有参考资料",
-      "skillName": "Skill 名称（英文）",
-      "skillNameRequired": "请输入名称",
-      "skillNameTooltip": "英文小写+短横线，如 my-new-skill。将作为目录名和内部标识",
-      "triggers": "触发词",
-      "triggersPlaceholderCreate": "/my-new-skill\n我的新 Skill",
-      "triggersPlaceholderEdit": "/story-long-analyze\n/长篇拆文\n帮我拆这本书",
-      "triggersRequired": "请至少填写一个触发词",
-      "triggersTooltip": "每行一个，也支持用逗号、顿号分隔。建议包含 /skill-name"
-    },
-    "page": {
-      "subtitle": "在线管理 Skill 工作流，添加、编辑或删除",
-      "title": "Skill 管理"
-    },
-    "table": {
-      "actions": "操作",
-      "category": "分类",
-      "description": "描述",
-      "name": "名称",
-      "triggers": "触发词"
-    },
-    "toast": {
-      "categoryRequired": "请选择或输入分类",
-      "createFailed": "创建失败",
-      "createSuccess": "Skill 创建成功",
-      "deleteFailed": "删除失败",
-      "deleteSuccess": "删除成功",
-      "getContentFailed": "获取内容失败",
-      "getDetailFailed": "获取 Skill 详情失败",
-      "loadListFailed": "加载 Skill 列表失败",
-      "refsJsonError": "参考资料 JSON 格式错误",
-      "saveFailed": "保存失败",
-      "triggerRequired": "请至少填写一个触发词",
-      "updateFailed": "更新失败",
-      "updateSuccess": "Skill 更新成功"
-    },
-    "viewModal": {
-      "title": "SKILL.md 原始内容"
     }
   },
   "systemSettings": {

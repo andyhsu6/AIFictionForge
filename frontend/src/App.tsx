@@ -21,8 +21,6 @@ import MCPPlugins from './pages/MCPPlugins';
 import UserManagement from './pages/UserManagement';
 import PromptTemplates from './pages/PromptTemplates';
 import Lexicons from './pages/Lexicons';
-import SkillChat from './pages/SkillChat';
-import SkillManage from './pages/SkillManage';
 // import Polish from './pages/Polish';
 import Login from './pages/Login';
 import AuthCallback from './pages/AuthCallback';
@@ -67,8 +65,6 @@ function App() {
             <Route path="foreshadows" element={<Foreshadows />} />
             <Route path="writing-styles" element={<WritingStyles />} />
             <Route path="lexicon-config" element={<ProjectLexiconPanel />} />
-            <Route path="skill-chat" element={<SkillChat />} />
-            <Route path="skill-manage" element={<SkillManage />} />
             {/* <Route path="polish" element={<Polish />} /> */}
           </Route>
         </Routes>

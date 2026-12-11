@@ -19,8 +19,6 @@ import zhProjectDetail from '../locales/zh/projectDetail.json';
 import zhProjectWizard from '../locales/zh/projectWizard.json';
 import zhPromptTemplates from '../locales/zh/promptTemplates.json';
 import zhRelationships from '../locales/zh/relationships.json';
-import zhSkillChat from '../locales/zh/skillChat.json';
-import zhSkillManage from '../locales/zh/skillManage.json';
 import zhSystemSettings from '../locales/zh/systemSettings.json';
 import zhUserManagement from '../locales/zh/userManagement.json';
 import zhWorldSetting from '../locales/zh/worldSetting.json';
@@ -58,8 +56,6 @@ import enProjectDetail from '../locales/en/projectDetail.json';
 import enProjectWizard from '../locales/en/projectWizard.json';
 import enPromptTemplates from '../locales/en/promptTemplates.json';
 import enRelationships from '../locales/en/relationships.json';
-import enSkillChat from '../locales/en/skillChat.json';
-import enSkillManage from '../locales/en/skillManage.json';
 import enSystemSettings from '../locales/en/systemSettings.json';
 import enUserManagement from '../locales/en/userManagement.json';
 import enWorldSetting from '../locales/en/worldSetting.json';
@@ -100,8 +96,6 @@ export const resources = {
     projectWizard: zhProjectWizard,
     promptTemplates: zhPromptTemplates,
     relationships: zhRelationships,
-    skillChat: zhSkillChat,
-    skillManage: zhSkillManage,
     systemSettings: zhSystemSettings,
     userManagement: zhUserManagement,
     worldSetting: zhWorldSetting,
@@ -141,8 +135,6 @@ export const resources = {
     projectWizard: enProjectWizard,
     promptTemplates: enPromptTemplates,
     relationships: enRelationships,
-    skillChat: enSkillChat,
-    skillManage: enSkillManage,
     systemSettings: enSystemSettings,
     userManagement: enUserManagement,
     worldSetting: enWorldSetting,

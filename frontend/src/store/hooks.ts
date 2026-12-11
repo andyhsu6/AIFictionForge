@@ -322,7 +322,6 @@ export function useChapterSync() {
     onProgressUpdate?: (message: string, progress: number) => void,
     model?: string,
     narrativePerspective?: string,
-    skillKey?: string,
     contentLanguage?: ContentLanguage,
     enableContractL2?: boolean
   ) => {
@@ -338,7 +337,6 @@ export function useChapterSync() {
           target_word_count: targetWordCount,
           model: model,
           narrative_perspective: narrativePerspective,
-          skill_key: skillKey,
           // AI 生成内容语言（todo16：后端仅接受并存储，注入行为在 todo17/19 接入）
           content_language: contentLanguage,
           enable_contract_l2: Boolean(enableContractL2)

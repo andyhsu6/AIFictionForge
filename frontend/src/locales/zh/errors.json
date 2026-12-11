@@ -223,7 +223,6 @@
     "relationship_character": "角色A（ID: {{character_id}}）不存在",
     "relationship_type": "关系类型不存在",
     "setting": "设置不存在，请先创建设置",
-    "skill": "未找到 Skill: {{skill_key}}",
     "task": "任务不存在",
     "user": "用户不存在",
     "volume": "分卷不存在",

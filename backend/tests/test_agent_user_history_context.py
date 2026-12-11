@@ -415,45 +415,6 @@ class _RecordingAIService(AgentAIServiceStub):
 
 
 @pytest.mark.anyio
-async def test_skill_round_keeps_injected_user_history(db_session, monkeypatch):
-    """Skill 命中回合会整体重建 system_prompt，注入段必须仍在（BLOCKER 回归）。"""
-    from app.services import skill_loader
-
-    project = make_project()
-    db_session.add(project)
-    current = add_conversation(db_session, project.id, "当前会话")
-    other = add_conversation(db_session, project.id, "其它会话")
-    await db_session.flush()
-    add_user_message(db_session, other.id, "另一条会话里说过的完整风格约定", datetime(2026, 1, 1, 0, 0, 1))
-    await db_session.commit()
-
-    monkeypatch.setattr(
-        skill_loader,
-        "get_skill_by_trigger",
-        lambda _message: {"name": "s", "template_name": "s", "content": "SKILL-BODY"},
-    )
-    ai_service = _RecordingAIService()
-    service = ProjectAgentService(
-        db=db_session,
-        ai_service=ai_service,
-        project=project,
-        user_id="test",
-    )
-
-    async for _event in service.stream_chat(
-        conversation_id=current.id,
-        message="请按技能工作流处理",
-        page_context={},
-    ):
-        pass
-
-    assert ai_service.system_prompts, "本回合没有调用模型"
-    system_prompt = ai_service.system_prompts[0]
-    assert "SKILL-BODY" in system_prompt
-    assert "另一条会话里说过的完整风格约定" in system_prompt
-
-
-@pytest.mark.anyio
 async def test_base_round_injects_user_history(db_session):
     """未命中 Skill 的基础轮也必须注入（基础赋值路径的 E2E 回归）。"""
     project = make_project()

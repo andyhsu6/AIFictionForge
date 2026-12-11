@@ -223,7 +223,6 @@
     "relationship_character": "Character A (ID: {{character_id}}) not found",
     "relationship_type": "Relationship type not found",
     "setting": "Settings not found; please create them first",
-    "skill": "Skill not found: {{skill_key}}",
     "task": "Task not found",
     "user": "User not found",
     "volume": "Volume not found",

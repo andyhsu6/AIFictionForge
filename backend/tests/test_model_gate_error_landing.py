@@ -40,7 +40,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 import app.models  # noqa: F401 - 注册全部表（settings/background_task 建表需要）
 import app.api.project_agent as project_agent_module
 import app.api.settings as settings_module
-import app.api.skills as skills_module
 import app.services.model_capability_probe as probe_module
 from app.core.errors import ApiError, register_exception_handlers, sse_code_for_exception
 from app.database import Base, get_db
@@ -55,7 +54,6 @@ from app.services.model_capability_probe import (
     VERDICT_UNQUALIFIED,
     triple_key,
 )
-from app.services.skill_loader import get_all_skills_cached
 from app.utils.sse_response import WizardProgressTracker
 
 NOT_CONFIGURED = "validation.ai_model_not_configured"
@@ -67,7 +65,6 @@ GATEWAY = "https://gw.test/v1"
 API_KEY = "sk-stub-not-a-real-key"
 NEUTRAL_PROMPT = "chapter one body text"
 
-SKILL_CHAT_URL = "/api/skills/chat"
 PRESET_FROM_CURRENT_URL = "/settings/presets/from-current"
 # `build_app` 直接 include router，不带 `app/main.py` 那层 `/api` 挂载前缀
 AGENT_CHAT_STREAM_URL = "/projects/proj-gate/agent/chat-stream"
@@ -82,7 +79,7 @@ SSE_ERROR_EMITTERS = frozenset({"send_error", "error", "error_from_exception"})
 # 本身就按异常选码的发射器，写死码的风险不适用。
 CODE_PRESERVING_EMITTERS = frozenset({"error_from_exception"})
 # 评审时实有 18 个 SSE 端点。下限只为「枚举判据被人改掉 ⇒ 守卫静默空转」这一种失效兜底。
-SSE_ENDPOINT_FLOOR = 18
+SSE_ENDPOINT_FLOOR = 17
 
 
 def _now_iso() -> str:
@@ -202,13 +199,6 @@ def client_for(app: FastAPI) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-async def first_skill_key() -> str:
-    """取真实 Skill 目录里的第一个键名（不硬编码，避免目录改名后测试假绿）。"""
-    skills = get_all_skills_cached()
-    assert skills, "Skill 目录为空，无法构造真实流式路径"
-    return skills[0]["template_key"]
-
-
 async def sse_error_event(client: AsyncClient, url: str, user_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     """真发一次 SSE 请求，返回事件流里第一个 `type=="error"` 事件（按 SSE 帧解析 data: 行）。"""
     events: List[Dict[str, Any]] = []
@@ -236,46 +226,21 @@ async def sse_error_event(client: AsyncClient, url: str, user_id: str, payload: 
 
 @pytest.mark.anyio
 async def test_sse_stream_surfaces_not_configured_code(db_factory, no_real_provider_keys):
-    """缺陷 1 的靶心：未配置模型时流式功能必须回 `validation.ai_model_not_configured`。
-
-    修复前：守卫在首次 `__anext__` 抛，被 handler 的 `except Exception` 改写成
-    `internal.generation_failed` ⇒ 本用例在旧代码上必红。
-    """
+    """缺陷 1 的靶心：未配置模型时流式功能必须回 `validation.ai_model_not_configured`。"""
     user_id = "u-sse-none"
     await seed_settings(db_factory, user_id, llm_model=None)
-    app = build_app(db_factory, skills_module.router, settings_module.router)
+    async with db_factory() as session:
+        session.add(Project(id="proj-gate", user_id=user_id, title="Neutral project"))
+        await session.commit()
+    app = build_app(db_factory, project_agent_module.router, settings_module.router)
 
     async with client_for(app) as client:
-        event = await sse_error_event(client, SKILL_CHAT_URL, user_id, {
-            "skill_key": await first_skill_key(), "message": NEUTRAL_PROMPT,
+        event = await sse_error_event(client, AGENT_CHAT_STREAM_URL, user_id, {
+            "message": NEUTRAL_PROMPT, "page_context": {},
         })
 
     assert event["error_code"] == NOT_CONFIGURED, f"码被吞掉了：{event}"
     assert event["code"] == 400, "注册码的 status 应随码下发，而不是旧信封的 500"
-
-
-@pytest.mark.anyio
-async def test_sse_stream_surfaces_below_minimum_code_with_model_name(
-    db_factory, no_real_provider_keys, offline_probe_gateway
-):
-    """同一处也必须覆盖 `validation.ai_model_below_minimum`，且 params 带模型名与下限。"""
-    user_id = "u-sse-small"
-    await seed_settings(db_factory, user_id, llm_model=SMALL_MODEL, preferences={
-        PREFERENCES_KEY: {triple_key("openai", GATEWAY, SMALL_MODEL): _unqualified_entry()}
-    })
-    app = build_app(db_factory, skills_module.router, settings_module.router)
-
-    async with client_for(app) as client:
-        event = await sse_error_event(client, SKILL_CHAT_URL, user_id, {
-            "skill_key": await first_skill_key(), "message": NEUTRAL_PROMPT,
-        })
-
-    assert event["error_code"] == BELOW_MINIMUM, f"码被吞掉了：{event}"
-    assert event["error_params"]["model"] == SMALL_MODEL
-    assert event["error_params"]["min_window"] == MIN_CONTEXT_WINDOW_TOKENS
-    assert event["error_params"]["measured_context_window_tokens"] == 128_000
-    assert event["code"] == 400
-    assert offline_probe_gateway == [], "缓存已有结论却仍去探测：热路径应当零网络"
 
 
 # ========== 1b. 创作助手 /chat-stream：评审第 2 项遗留的吞码汇流口 ==========

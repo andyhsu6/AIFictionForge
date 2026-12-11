@@ -29,8 +29,6 @@ i18n
       'projectWizard',
       'promptTemplates',
       'relationships',
-      'skillChat',
-      'skillManage',
       'systemSettings',
       'userManagement',
       'worldSetting',
