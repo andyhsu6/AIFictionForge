@@ -64,9 +64,10 @@ def rerender_project_profiles(
     }
     try:
         conn.execute("PRAGMA busy_timeout = 30000")
+        field_cols = ", ".join(FACT_FIELDS)
         rows = conn.execute(
-            """
-            SELECT id, is_organization, personality, background, appearance,
+            f"""
+            SELECT id, is_organization, {field_cols},
                    profile_facts, ai_profile_snapshot
             FROM characters
             WHERE project_id = ? AND profile_facts IS NOT NULL AND TRIM(profile_facts) != ''
