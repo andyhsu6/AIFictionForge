@@ -26,7 +26,6 @@ import zhWritingStyles from '../locales/zh/writingStyles.json';
 import zhBookImport from '../locales/zh/bookImport.json';
 import zhProjectList from '../locales/zh/projectList.json';
 import zhForeshadows from '../locales/zh/foreshadows.json';
-import zhInspiration from '../locales/zh/inspiration.json';
 import zhMcpPlugins from '../locales/zh/mcpPlugins.json';
 import zhAiProjectGenerator from '../locales/zh/aiProjectGenerator.json';
 import zhChapterContentComparison from '../locales/zh/chapterContentComparison.json';
@@ -63,7 +62,6 @@ import enWritingStyles from '../locales/en/writingStyles.json';
 import enBookImport from '../locales/en/bookImport.json';
 import enProjectList from '../locales/en/projectList.json';
 import enForeshadows from '../locales/en/foreshadows.json';
-import enInspiration from '../locales/en/inspiration.json';
 import enMcpPlugins from '../locales/en/mcpPlugins.json';
 import enAiProjectGenerator from '../locales/en/aiProjectGenerator.json';
 import enChapterContentComparison from '../locales/en/chapterContentComparison.json';
@@ -103,7 +101,6 @@ export const resources = {
     bookImport: zhBookImport,
     projectList: zhProjectList,
     foreshadows: zhForeshadows,
-    inspiration: zhInspiration,
     mcpPlugins: zhMcpPlugins,
     aiProjectGenerator: zhAiProjectGenerator,
     chapterContentComparison: zhChapterContentComparison,
@@ -142,7 +139,6 @@ export const resources = {
     bookImport: enBookImport,
     projectList: enProjectList,
     foreshadows: enForeshadows,
-    inspiration: enInspiration,
     mcpPlugins: enMcpPlugins,
     aiProjectGenerator: enAiProjectGenerator,
     chapterContentComparison: enChapterContentComparison,

@@ -36,7 +36,6 @@ i18n
       'bookImport',
       'projectList',
       'foreshadows',
-      'inspiration',
       'mcpPlugins',
       'aiProjectGenerator',
       'chapterContentComparison',

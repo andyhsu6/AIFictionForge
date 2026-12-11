@@ -23,7 +23,6 @@ interface BookshelfPageProps {
   onOpenExportModal: () => void;
   onGoSettings: () => void;
   onStartWizard: () => void;
-  onOpenInspiration: () => void;
   onEnterProject: (project: Project) => void;
   onDeleteProject: (projectId: string) => void;
   onGenerateCover: (project: Project, overwrite?: boolean) => void | Promise<void>;
@@ -48,7 +47,6 @@ export default function BookshelfPage({
   onOpenExportModal,
   onGoSettings,
   onStartWizard,
-  onOpenInspiration,
   onEnterProject,
   onDeleteProject,
   onGenerateCover,
@@ -410,22 +408,6 @@ export default function BookshelfPage({
                     block
                   >
                     {t('newProject.quickStart')}
-                  </Button>
-                  <Button
-                    size={isMobile ? 'middle' : 'large'}
-                    icon={<BulbOutlined />}
-                    onClick={onOpenInspiration}
-                    style={{
-                      height: isMobile ? 42 : 52,
-                      fontSize: isMobile ? '14px' : '16px',
-                      borderRadius: 10,
-                      borderColor: alphaColor(token.colorWarning, isDark ? 0.34 : 0.5),
-                      color: `color-mix(in srgb, ${token.colorWarning} ${isDark ? 78 : 72}%, ${token.colorText} ${isDark ? 22 : 28}%)`,
-                      background: `linear-gradient(180deg, ${alphaColor(token.colorWarning, isDark ? 0.12 : 0.12)} 0%, ${alphaColor(token.colorWarning, isDark ? 0.2 : 0.2)} 100%)`,
-                    }}
-                    block
-                  >
-                    {t('newProject.inspiration')}
                   </Button>
                 </div>
 

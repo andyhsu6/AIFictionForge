@@ -3,7 +3,7 @@
   "careersError": "职业体系生成失败: {{error}}",
   "charactersError": "角色生成失败: {{error}}",
   "checkingStatus": "检查项目状态...",
-  "confirmRestartContent": "当前生成进度将被放弃，并返回灵感对话重新配置。已创建的项目数据不会自动删除。",
+  "confirmRestartContent": "当前生成进度将被放弃，并返回向导重新配置。已创建的项目数据不会自动删除。",
   "confirmRestartTitle": "确认重新开始生成",
   "createFailed": "创建项目失败：{{error}}",
   "creatingProject": "开始创建项目...",

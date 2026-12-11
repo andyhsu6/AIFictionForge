@@ -37,7 +37,6 @@ const ROUTES: string[] = [
   '/',
   '/projects',
   '/wizard',
-  '/inspiration',
   '/settings',
   '/prompt-templates',
   '/lexicons',
@@ -123,7 +122,6 @@ const CANNED: Array<[RegExp, unknown]> = [
   [/^\/lexicon-rules$/, { items: [], total: 0 }],
   [/^\/lexicons\/upstream\/check$/, { source_url: '', schema_version: '1.0', package_version: '1.0.0', generated_at: '', items: [], summary: { total: 0, up_to_date: 0, update_available: 0, new: 0 } }],
   [/^\/agent/, []],
-  [/^\/inspiration/, {}],
   [/^\/book-import/, { items: [], tasks: [] }],
   [/^\/system/, {}],
 ];

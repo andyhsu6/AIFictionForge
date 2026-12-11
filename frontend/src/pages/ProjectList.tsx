@@ -897,7 +897,6 @@ export default function ProjectList() {
               onOpenExportModal={handleOpenExportModal}
               onGoSettings={() => changeView('settings')}
               onStartWizard={() => navigate('/wizard')}
-              onOpenInspiration={() => navigate('/inspiration')}
               onEnterProject={handleEnterProject}
               onDeleteProject={handleDelete}
               onGenerateCover={handleGenerateCover}

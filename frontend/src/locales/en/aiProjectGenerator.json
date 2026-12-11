@@ -3,7 +3,7 @@
   "careersError": "Failed to generate career system: {{error}}",
   "charactersError": "Failed to generate characters: {{error}}",
   "checkingStatus": "Checking project status...",
-  "confirmRestartContent": "Current generation progress will be discarded and you will return to the inspiration conversation to reconfigure. Already-created project data will not be deleted automatically.",
+  "confirmRestartContent": "Current generation progress will be discarded and you will return to the wizard to reconfigure. Already-created project data will not be deleted automatically.",
   "confirmRestartTitle": "Confirm restart generation",
   "createFailed": "Failed to create project: {{error}}",
   "creatingProject": "Creating project...",

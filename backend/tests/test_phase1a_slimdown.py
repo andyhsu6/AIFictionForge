@@ -25,3 +25,9 @@ def test_app_imports_cleanly_without_dead_modules():
     import app.main  # noqa: F401
     import app.database  # noqa: F401
 
+
+def test_system_templates_exclude_inspiration():
+    keys = [t["template_key"] for t in PromptService.get_all_system_templates()]
+    assert not any(k.startswith("INSPIRATION_") for k in keys)
+
+
