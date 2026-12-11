@@ -507,6 +507,7 @@ async def test_manual_edit_is_planned_as_preserved_and_not_written(db_session):
         "old": "占位手改",
         "new": "占位新性格",
         "action": "preserved",
+        "preserved_reason": "user_edited",
     }
 
     result = await character_profile_sync_service.apply_plan(
@@ -1624,7 +1625,7 @@ async def test_partial_apply_marks_changed_field_stale_and_skips_unselected_fact
     ], "失配字段进 stale，带 fields 列表"
     assert result["applied"] == 1
     assert result["fields_written"] == 1, "只有 background 被写"
-    assert result["facts_merged"] == 2, "选中字段的事实合并，未选字段（appearance）不合并"
+    assert result["facts_merged"] == 1, "仅实际落库的选中字段事实合并，stale 与未选字段均不合并"
 
     character = await _character(db_session, "角色甲")
     assert character.personality == "占位外部修改", "stale 字段保持外部值"
@@ -1635,6 +1636,7 @@ async def test_partial_apply_marks_changed_field_stale_and_skips_unselected_fact
     assert "appearance" not in snapshot
     claims = {fact["claim"] for fact in json.loads(character.profile_facts)}
     assert "占位出身背景" in claims
+    assert "占位新性格" not in claims, "stale 字段的事实不得合并"
     assert "身材修长" not in claims, "未选字段的事实不得合并"
 
 
@@ -1881,3 +1883,283 @@ async def test_preview_omits_quality_warnings_on_healthy_change(db_session):
     row = _row(collector.entities[character.id], "personality")
     assert row["action"] == "change"
     assert "quality_warnings" not in row
+
+
+class _FailSecondBatchAI:
+    """首批返回成功 payload，第二批抛 ApiError(ai.output_truncated)。"""
+
+    def __init__(self, first_response):
+        self.first_response = first_response
+        self.calls = 0
+
+    async def call_with_json_retry(self, *, prompt, **kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            return self.first_response
+        raise ApiError(code="ai.output_truncated", detail="truncated")
+
+
+async def test_bypass_watermark_replaces_covered_chapter_facts_and_preserves_skipped(
+    db_session, monkeypatch
+):
+    """全量重算仅替换成功覆盖章节的旧事实，被 skipped 章节的旧事实必须原样保留。"""
+    monkeypatch.setattr(
+        "app.services.character_profile_sync_service._PROMPT_CHAR_BUDGET", 40
+    )
+    q10 = "第十章角色甲获授三路暗哨调遣权原文"
+    q11 = "第十一章角色甲继续驻守北境关隘原文"
+    old_facts = [
+        {"field": "background", "claim": "旧版可调遣七十二处暗哨", "quote": "旧引文甲一二三四五", "chapter_number": 10, "inferred": False},
+        {"field": "background", "claim": "驻守北境关隘", "quote": "旧引文乙一二三四五", "chapter_number": 11, "inferred": False},
+    ]
+    await _seed(
+        db_session,
+        chapters=[
+            (10, f"角色甲在阵前听命。{q10}。" + "甲" * 30),
+            (11, f"角色甲巡视城防。{q11}。" + "乙" * 30),
+        ],
+        characters=[
+            {
+                "name": "角色甲",
+                "background": "旧版可调遣七十二处暗哨、驻守北境关隘",
+                "profile_facts": json.dumps(old_facts, ensure_ascii=False),
+                "ai_profile_snapshot": json.dumps(
+                    {"background": "旧版可调遣七十二处暗哨、驻守北境关隘"},
+                    ensure_ascii=False,
+                ),
+            }
+        ],
+    )
+    first_payload = _facts_only_payload(
+        "角色甲",
+        [_fact("background", "获授三路暗哨调遣权", q10, 10)],
+    )
+
+    # 1) dry_run 预览：plan 中记录 replaced_chapters == [10]（11 章 skipped 不进入）
+    collector = ProfileDiffCollector()
+    await character_profile_sync_service.sync(
+        db=db_session,
+        user_id=USER_ID,
+        project_id=PROJECT_ID,
+        through_chapter=11,
+        ai_service=_FailSecondBatchAI(first_payload),
+        bypass_watermark=True,
+        dry_run=True,
+        collector=collector,
+    )
+    character = await _character(db_session, "角色甲")
+    entity = collector.entities[character.id]
+    assert entity["replaced_chapters"] == [10]
+    plan = {"entities": list(collector.entities.values())}
+
+    # 2) apply_plan 整单回放：第 10 章旧事实被替换，第 11 章旧事实原样保留
+    res = await character_profile_sync_service.apply_plan(
+        db=db_session, project_id=PROJECT_ID, plan=plan
+    )
+    assert res["applied"] == 1
+    character = await _character(db_session, "角色甲")
+    claims = [f["claim"] for f in json.loads(character.profile_facts)]
+    assert "旧版可调遣七十二处暗哨" not in claims
+    assert "获授三路暗哨调遣权" in claims
+    assert "驻守北境关隘" in claims
+    assert "旧版可调遣七十二处暗哨" not in (character.background or "")
+    assert "获授三路暗哨调遣权" in (character.background or "")
+    assert "驻守北境关隘" in (character.background or "")
+
+
+async def test_bypass_watermark_zero_new_facts_evicts_old_facts_to_none_and_skips_empty_dry_run_card(
+    db_session,
+):
+    """全量重算某章抽出 0 新事实时：有旧事实者驱逐写回 None，无旧事实者不生成空卡片。"""
+    await _seed(
+        db_session,
+        chapters=[(5, "角色甲与角色乙同行。占位正文甲。")],
+        characters=[
+            {
+                "name": "角色甲",
+                "appearance": "左额有旧疤",
+                "profile_facts": json.dumps(
+                    [{"field": "appearance", "claim": "左额有旧疤", "quote": "旧引文甲一二三四五", "chapter_number": 5, "inferred": False}],
+                    ensure_ascii=False,
+                ),
+            },
+            {
+                "name": "角色乙",
+                "profile_facts": None,
+            },
+        ],
+    )
+    empty_payload = {
+        "characters": [
+            {"name": "角色甲", "profile_facts": [], "organizations": []},
+            {"name": "角色乙", "profile_facts": [], "organizations": []},
+        ]
+    }
+
+    # dry_run：角色甲有驱逐变化应进入 plan 且 replaced_chapters=[5]；角色乙无变化不得生成空卡片
+    collector = ProfileDiffCollector()
+    await character_profile_sync_service.sync(
+        db=db_session,
+        user_id=USER_ID,
+        project_id=PROJECT_ID,
+        through_chapter=5,
+        ai_service=FakeAIService(empty_payload),
+        bypass_watermark=True,
+        dry_run=True,
+        collector=collector,
+    )
+    char_a = await _character(db_session, "角色甲")
+    char_b = await _character(db_session, "角色乙")
+    assert char_a.id in collector.entities
+    assert collector.entities[char_a.id]["replaced_chapters"] == [5]
+    assert char_b.id not in collector.entities
+    plan = {"entities": list(collector.entities.values())}
+
+    # apply_plan 整单回放：角色甲 profile_facts 写回 None
+    res = await character_profile_sync_service.apply_plan(
+        db=db_session, project_id=PROJECT_ID, plan=plan
+    )
+    assert res["applied"] == 1
+    char_a = await _character(db_session, "角色甲")
+    assert char_a.profile_facts is None
+
+    # 重置后验证非 dry_run 直接同步也写回 None
+    char_a.profile_facts = json.dumps(
+        [{"field": "appearance", "claim": "左额有旧疤", "quote": "旧引文甲一二三四五", "chapter_number": 5, "inferred": False}],
+        ensure_ascii=False,
+    )
+    await db_session.commit()
+    await character_profile_sync_service.sync(
+        db=db_session,
+        user_id=USER_ID,
+        project_id=PROJECT_ID,
+        through_chapter=5,
+        ai_service=FakeAIService(empty_payload),
+        bypass_watermark=True,
+        dry_run=False,
+    )
+    char_a = await _character(db_session, "角色甲")
+    assert char_a.profile_facts is None
+
+
+async def test_partial_apply_with_replaced_chapters_only_evicts_applied_fields(db_session):
+    """部分字段应用带 replaced_chapters 时，仅驱逐实际落库字段的旧事实，未选字段原样保留。"""
+    old_facts = [
+        {"field": "background", "claim": "旧版第84章身世", "quote": "旧引文甲一二三四五", "chapter_number": 84, "inferred": False},
+        {"field": "appearance", "claim": "旧版第84章外貌", "quote": "旧引文乙一二三四五", "chapter_number": 84, "inferred": False},
+    ]
+    await _seed(
+        db_session,
+        chapters=[(84, "角色甲登场。占位正文甲。")],
+        characters=[
+            {
+                "name": "角色甲",
+                "background": "旧版第84章身世",
+                "appearance": "旧版第84章外貌",
+                "profile_facts": json.dumps(old_facts, ensure_ascii=False),
+                "ai_profile_snapshot": json.dumps(
+                    {"background": "旧版第84章身世", "appearance": "旧版第84章外貌"},
+                    ensure_ascii=False,
+                ),
+            }
+        ],
+    )
+    character = await _character(db_session, "角色甲")
+    plan = {
+        "entities": [
+            {
+                "id": character.id,
+                "name": "角色甲",
+                "kind": "character",
+                "fingerprint": profile_fingerprint(character),
+                "replaced_chapters": [84],
+                "fields": [
+                    {"field": "background", "old": "旧版第84章身世", "new": "新版第84章身世", "action": "change"},
+                    {"field": "appearance", "old": "旧版第84章外貌", "new": "新版第84章外貌", "action": "change"},
+                ],
+                "facts_delta": [
+                    {"field": "background", "claim": "新版第84章身世", "quote": QUOTE, "chapter_number": 84, "inferred": False},
+                    {"field": "appearance", "claim": "新版第84章外貌", "quote": QUOTE, "chapter_number": 84, "inferred": False},
+                ],
+                "stats": {},
+            }
+        ]
+    }
+    res = await character_profile_sync_service.apply_plan(
+        db=db_session,
+        project_id=PROJECT_ID,
+        plan=plan,
+        selection=[{"entity_id": character.id, "fields": ["background"]}],
+    )
+    assert res["applied"] == 1
+    character = await _character(db_session, "角色甲")
+    parsed_facts = json.loads(character.profile_facts)
+    bg_claims = [f["claim"] for f in parsed_facts if f["field"] == "background"]
+    app_claims = [f["claim"] for f in parsed_facts if f["field"] == "appearance"]
+    assert bg_claims == ["新版第84章身世"]
+    assert app_claims == ["旧版第84章外貌"]
+
+
+async def test_preserved_reason_distinguishes_no_snapshot_and_user_edited(db_session):
+    """preserved 行明确区分无快照基线（no_snapshot）与用户手改（user_edited）。"""
+    await _seed(
+        db_session,
+        chapters=[(1, "角色甲登场。占位正文甲。")],
+        characters=[
+            {
+                "name": "角色甲",
+                "personality": "历史无快照性格",
+                "background": "用户手改背景",
+                "ai_profile_snapshot": json.dumps(
+                    {"background": "旧AI背景"}, ensure_ascii=False
+                ),
+            }
+        ],
+    )
+    _plan, collector, _stats = await _preview(
+        db_session,
+        FakeAIService(
+            _fields_payload("角色甲", personality="新AI性格", background="新AI背景")
+        ),
+    )
+    entry = next(iter(collector.entities.values()))
+    p_row = _row(entry, "personality")
+    b_row = _row(entry, "background")
+    assert p_row["action"] == "preserved"
+    assert p_row["preserved_reason"] == "no_snapshot"
+    assert b_row["action"] == "preserved"
+    assert b_row["preserved_reason"] == "user_edited"
+
+
+async def test_apply_plan_legacy_plan_without_replaced_chapters_still_succeeds(db_session):
+    """不含 replaced_chapters 键的历史格式 plan 回放时平滑兼容。"""
+    await _seed(
+        db_session,
+        chapters=[(1, "角色甲登场。占位正文甲。")],
+        characters=[{"name": "角色甲"}],
+    )
+    character = await _character(db_session, "角色甲")
+    legacy_plan = {
+        "entities": [
+            {
+                "id": character.id,
+                "name": "角色甲",
+                "kind": "character",
+                "fingerprint": profile_fingerprint(character),
+                "fields": [
+                    {"field": "personality", "old": None, "new": "沉稳果断", "action": "add"}
+                ],
+                "facts_delta": [
+                    {"field": "personality", "claim": "沉稳果断", "quote": QUOTE, "chapter_number": 1, "inferred": False}
+                ],
+                "stats": {},
+            }
+        ]
+    }
+    res = await character_profile_sync_service.apply_plan(
+        db=db_session, project_id=PROJECT_ID, plan=legacy_plan
+    )
+    assert res["applied"] == 1
+    assert res["facts_merged"] == 1
+    character = await _character(db_session, "角色甲")
+    assert character.personality == "沉稳果断"

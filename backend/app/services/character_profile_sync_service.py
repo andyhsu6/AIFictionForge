@@ -441,6 +441,7 @@ class ProfileDiffCollector:
         new: Any,
         action: str,
         quality_warnings: Optional[List[str]] = None,
+        preserved_reason: Optional[str] = None,
     ) -> None:
         entry = self.entity_entry(target)
         if action == "rejected":
@@ -457,6 +458,8 @@ class ProfileDiffCollector:
             # 质量预警只挂在真实变更行上；无预警不写该键（保持旧行结构向后兼容）
             if action == "change" and quality_warnings:
                 row["quality_warnings"] = list(quality_warnings)
+            if action == "preserved" and preserved_reason:
+                row["preserved_reason"] = preserved_reason
             return row
 
         rows = entry["fields"]
@@ -490,6 +493,19 @@ class ProfileDiffCollector:
         if entry["facts_delta"] is None:
             entry["facts_delta"] = []
         entry["facts_delta"].extend(facts)
+
+    def set_replaced_chapters(self, character: Character, chapters: Iterable[int]) -> None:
+        cleaned = sorted(
+            {
+                ch
+                for ch in chapters
+                if isinstance(ch, int) and not isinstance(ch, bool) and ch > 0
+            }
+        )
+        if not cleaned:
+            return
+        entry = self.entity_entry(character)
+        entry["replaced_chapters"] = cleaned
 
     def add_stats(self, character: Character, stats: Dict[str, int]) -> None:
         bucket = self.entity_entry(character)["stats"]
@@ -600,7 +616,14 @@ def _apply_profile_values(
                 # 历史数据：没有 AI 快照可对照，无法证明是 AI 写的 → 保护用户值
                 stats["fields_preserved"] += 1
                 if collector is not None:
-                    collector.record(target, field, current, new_value, "preserved")
+                    collector.record(
+                        target,
+                        field,
+                        current,
+                        new_value,
+                        "preserved",
+                        preserved_reason="no_snapshot",
+                    )
                 logger.debug("保留历史字段（无快照）: %s.%s", label, field)
                 continue
             if collector is not None:
@@ -617,7 +640,14 @@ def _apply_profile_values(
             # 用户手改过该字段：保留用户值，也不动快照（否则下次会误判为 AI 值）
             stats["fields_preserved"] += 1
             if collector is not None:
-                collector.record(target, field, current, new_value, "preserved")
+                collector.record(
+                    target,
+                    field,
+                    current,
+                    new_value,
+                    "preserved",
+                    preserved_reason="user_edited",
+                )
             logger.debug("保留用户手改字段: %s.%s", label, field)
             continue
         if current != new_value:
@@ -760,6 +790,12 @@ class CharacterProfileSyncService:
         pending_facts: Optional[Dict[str, List[Dict[str, Any]]]] = (
             {} if bypass_watermark else None
         )
+        # issue #375：全量重算记录每个实体成功覆盖的章号，收尾时仅替换已覆盖章节的旧事实。
+        covered_chapters_by_char: Optional[Dict[str, set[int]]] = (
+            {} if (bypass_watermark and PROFILE_FACTS_PROMPT_ENABLED) else None
+        )
+        # 全量模式下若模型返回 legacy fields 响应，登记实体 ID 避免被 _finalize_pending_facts 干扰。
+        legacy_handled_ids: Optional[set[str]] = set() if bypass_watermark else None
         # issue #327：autoflush 关闭后，本会话内新增的成员行对后续 SELECT 不可见。
         # 去重集合必须是**本次运行级**（同一角色会出现在多个章节批次里），否则同一
         # 组织从属关系会被重复插入并重复累加 member_count。
@@ -796,14 +832,22 @@ class CharacterProfileSyncService:
                 dry_run=dry_run,
                 collector=collector,
                 pending_facts=pending_facts,
+                covered_chapters_by_char=covered_chapters_by_char,
+                legacy_handled_ids=legacy_handled_ids,
                 pending_org_members=pending_org_members,
                 on_batch=_on_batch,
             )
 
-        if pending_facts and not stats.get("cancelled"):
+        if (
+            bypass_watermark
+            and not stats.get("cancelled")
+            and (pending_facts or covered_chapters_by_char)
+        ):
             await self._finalize_pending_facts(
                 db=db,
-                pending_facts=pending_facts,
+                pending_facts=pending_facts or {},
+                covered_chapters_by_char=covered_chapters_by_char,
+                legacy_handled_ids=legacy_handled_ids,
                 stats=stats,
                 force=force,
                 dry_run=dry_run,
@@ -1092,16 +1136,23 @@ class CharacterProfileSyncService:
             if snapshot_touched:
                 character.ai_profile_snapshot = json.dumps(snapshot, ensure_ascii=False)
 
-            # 与 _apply_entry 的真实写入保持一致：facts 非空就合并、就 bump 时间，
-            # 不看字段动作（rejected 只是不写文本，不阻断溯源）。
+            # 与 _apply_entry / _finalize_pending_facts 保持同源：支持按 replaced_chapters 驱逐旧事实，
+            # facts_delta 非空必刷新时间戳，0 新事实驱逐产生变化时允许写回 None（issue #375）。
             facts_delta = entity.get("facts_delta")
-            if isinstance(facts_delta, list) and facts_delta:
-                character.profile_facts = merge_profile_facts(
-                    character.profile_facts, facts_delta
+            replaced_chapters = entity.get("replaced_chapters")
+            facts_list = facts_delta if isinstance(facts_delta, list) else []
+            replaced_list = replaced_chapters if isinstance(replaced_chapters, list) else None
+            if facts_list or replaced_list:
+                merged = merge_profile_facts(
+                    character.profile_facts,
+                    facts_list,
+                    replace_chapters=replaced_list or None,
                 )
-                character.profile_facts_updated_at = datetime.utcnow()
+                if facts_list or merged != character.profile_facts:
+                    character.profile_facts = merged
+                    character.profile_facts_updated_at = datetime.utcnow()
                 # 按传入条数计（merge_profile_facts 的去重/截断不再二次统计）
-                facts_merged += len(facts_delta)
+                facts_merged += len(facts_list)
 
             applied += 1
 
@@ -1186,6 +1237,7 @@ class CharacterProfileSyncService:
             snapshot_touched = False
             processed = False
             stale_fields: List[str] = []
+            applied_fields: set[str] = set()
             for row in entity.get("fields") or []:
                 if not isinstance(row, dict):
                     continue
@@ -1210,6 +1262,7 @@ class CharacterProfileSyncService:
                     snapshot[field] = new_value
                     snapshot_touched = True
                     processed = True
+                    applied_fields.add(field)
                 else:  # same：当前值等于 new 时只刷新快照（幂等）
                     if (current or "") != (row.get("new") or ""):
                         stale_fields.append(field)
@@ -1217,23 +1270,32 @@ class CharacterProfileSyncService:
                     snapshot[field] = row.get("new")
                     snapshot_touched = True
                     processed = True
+                    applied_fields.add(field)
 
             if snapshot_touched:
                 character.ai_profile_snapshot = json.dumps(snapshot, ensure_ascii=False)
 
-            # facts 只并入选中字段的条目；未选字段的溯源与快照都不动。
+            # facts 仅对真正落库的 applied_fields 执行替换与合并，不触碰未选或 stale 字段（issue #375）。
             facts_delta = entity.get("facts_delta")
-            if isinstance(facts_delta, list) and facts_delta:
+            replaced_chapters = entity.get("replaced_chapters")
+            facts_list = facts_delta if isinstance(facts_delta, list) else []
+            replaced_list = replaced_chapters if isinstance(replaced_chapters, list) else None
+            if applied_fields and (facts_list or replaced_list):
                 picked = [
                     fact
-                    for fact in facts_delta
-                    if isinstance(fact, dict) and fact.get("field") in wanted
+                    for fact in facts_list
+                    if isinstance(fact, dict) and fact.get("field") in applied_fields
                 ]
-                if picked:
-                    character.profile_facts = merge_profile_facts(
-                        character.profile_facts, picked
+                if picked or replaced_list:
+                    merged = merge_profile_facts(
+                        character.profile_facts,
+                        picked,
+                        replace_chapters=replaced_list or None,
+                        replace_fields=applied_fields,
                     )
-                    character.profile_facts_updated_at = datetime.utcnow()
+                    if picked or merged != character.profile_facts:
+                        character.profile_facts = merged
+                        character.profile_facts_updated_at = datetime.utcnow()
                     facts_merged += len(picked)
 
             if stale_fields:
@@ -1265,6 +1327,8 @@ class CharacterProfileSyncService:
         dry_run: bool = False,
         collector: Optional[ProfileDiffCollector] = None,
         pending_facts: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        covered_chapters_by_char: Optional[Dict[str, set[int]]] = None,
+        legacy_handled_ids: Optional[set[str]] = None,
         pending_org_members: Optional[set[tuple[str, str]]] = None,
         on_batch: Optional[Callable[[], Awaitable[None]]] = None,
     ) -> None:
@@ -1310,6 +1374,7 @@ class CharacterProfileSyncService:
                     dry_run=dry_run,
                     collector=collector,
                     pending_facts=pending_facts,
+                    legacy_handled_ids=legacy_handled_ids,
                     pending_org_members=pending_org_members,
                 )
             return True
@@ -1338,6 +1403,14 @@ class CharacterProfileSyncService:
                 await on_batch()
 
         for character, mentions in chunk:
+            if covered_chapters_by_char is not None:
+                covered_nums = {
+                    chapter.chapter_number
+                    for chapter in mentions
+                    if covered.get(chapter.id, False)
+                }
+                if covered_nums:
+                    covered_chapters_by_char.setdefault(character.id, set()).update(covered_nums)
             if dry_run:
                 # 预览不推进水位（漏掉这条会让预览静默吃掉增量范围）
                 continue
@@ -1544,6 +1617,7 @@ class CharacterProfileSyncService:
         dry_run: bool = False,
         collector: Optional[ProfileDiffCollector] = None,
         pending_facts: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        legacy_handled_ids: Optional[set[str]] = None,
         pending_org_members: Optional[set[tuple[str, str]]] = None,
     ) -> None:
         snapshot = _loads_json(character.ai_profile_snapshot, {})
@@ -1600,6 +1674,11 @@ class CharacterProfileSyncService:
                 else:
                     values = rendered
 
+        if legacy_handled_ids is not None and any(
+            isinstance(v, str) and v.strip() for v in values.values()
+        ):
+            legacy_handled_ids.add(character.id)
+
         changed = _apply_profile_values(
             character,
             values,
@@ -1633,18 +1712,24 @@ class CharacterProfileSyncService:
         *,
         db: AsyncSession,
         pending_facts: Dict[str, List[Dict[str, Any]]],
+        covered_chapters_by_char: Optional[Dict[str, set[int]]] = None,
+        legacy_handled_ids: Optional[set[str]] = None,
         stats: Dict[str, Any],
         force: bool = False,
         dry_run: bool = False,
         collector: Optional[ProfileDiffCollector] = None,
     ) -> None:
-        """全量模式收尾：把各批事实合并进档案后**统一渲染一次**并走同一套判定。
+        """全量模式收尾：把各批事实按已覆盖章节替换旧事实后**统一渲染一次**并走同一套判定。
 
         渲染源与 `profile_facts` 同源（同一份 merged），因此字段文本不会与溯源
         事实脱节；手改保护仍由 `_apply_profile_values` 的快照比对负责。
         """
-        for character_id, facts in pending_facts.items():
-            if not facts:
+        all_ids = sorted(
+            set(pending_facts.keys()) | set((covered_chapters_by_char or {}).keys())
+        )
+        for character_id in all_ids:
+            facts = pending_facts.get(character_id, [])
+            if not facts and legacy_handled_ids and character_id in legacy_handled_ids:
                 continue
             character = (
                 await db.execute(select(Character).where(Character.id == character_id))
@@ -1652,7 +1737,15 @@ class CharacterProfileSyncService:
             if character is None:
                 continue
 
-            merged = merge_profile_facts(character.profile_facts, facts)
+            replaced = sorted((covered_chapters_by_char or {}).get(character_id, set()))
+            merged = merge_profile_facts(
+                character.profile_facts,
+                facts,
+                replace_chapters=replaced or None,
+            )
+            if not facts and merged == character.profile_facts:
+                continue
+
             merged_facts = json.loads(merged) if merged else []
             kind = "organization" if character.is_organization else "character"
             rendered = filter_org_profile_values(
@@ -1663,26 +1756,31 @@ class CharacterProfileSyncService:
             if not isinstance(snapshot, dict):
                 snapshot = {}
 
-            changed = _apply_profile_values(
-                character,
-                rendered,
-                snapshot,
-                PROFILE_FIELDS,
-                stats,
-                label=character.name,
-                force=force,
-                dry_run=dry_run,
-                collector=collector,
-                facts_for_quality=merged_facts,
-            )
+            changed = False
+            if rendered:
+                changed = _apply_profile_values(
+                    character,
+                    rendered,
+                    snapshot,
+                    PROFILE_FIELDS,
+                    stats,
+                    label=character.name,
+                    force=force,
+                    dry_run=dry_run,
+                    collector=collector,
+                    facts_for_quality=merged_facts,
+                )
 
             if dry_run:
-                # 预览不落库：事实进计划，由 apply 回放时合并成同一份 merged
+                # 预览不落库：事实与替换章节范围进计划，由 apply 回放时合并成同一份 merged
                 if collector is not None:
-                    collector.set_facts_delta(character, facts)
+                    if facts:
+                        collector.set_facts_delta(character, facts)
+                    if replaced:
+                        collector.set_replaced_chapters(character, replaced)
                 continue
 
-            if merged is not None:
+            if facts or merged != character.profile_facts:
                 character.profile_facts = merged
                 character.profile_facts_updated_at = datetime.utcnow()
             if snapshot:

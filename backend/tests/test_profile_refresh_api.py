@@ -1414,3 +1414,24 @@ async def test_latest_plan_falls_back_to_usable_plan_when_active_task_stalled(ha
     assert body["task_id"] == task["id"], "应回退到可恢复的 completed 计划"
     assert body["status"] == "completed"
     assert body["resumable"] is True
+
+
+def test_profile_plan_summary_counts_preserved_no_snapshot():
+    """_profile_plan_summary 精确统计 preserved_no_snapshot，旧格式行不报错且计为 0。"""
+    from app.api.projects import _profile_plan_summary
+
+    entities = [
+        {
+            "id": "c1",
+            "fields": [
+                {"field": "personality", "action": "preserved", "preserved_reason": "no_snapshot"},
+                {"field": "background", "action": "preserved", "preserved_reason": "user_edited"},
+                {"field": "appearance", "action": "preserved"},
+                {"field": "preferences", "action": "add"},
+            ],
+        }
+    ]
+    summary = _profile_plan_summary(entities, no_mention=0, skipped_batches=0)
+    assert summary["preserved"] == 3
+    assert summary["preserved_no_snapshot"] == 1
+    assert summary["add"] == 1

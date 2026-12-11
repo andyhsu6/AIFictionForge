@@ -740,6 +740,7 @@ def _profile_plan_summary(entities: List[dict], *, no_mention: int, skipped_batc
         "add": 0,
         "change": 0,
         "preserved": 0,
+        "preserved_no_snapshot": 0,
         "rejected": 0,
         "same": 0,
         "entities": len(entities),
@@ -748,9 +749,13 @@ def _profile_plan_summary(entities: List[dict], *, no_mention: int, skipped_batc
     }
     for entry in entities:
         for row in entry.get("fields") or []:
-            action = row.get("action") if isinstance(row, dict) else None
+            if not isinstance(row, dict):
+                continue
+            action = row.get("action")
             if action in ("add", "change", "preserved", "rejected", "same"):
                 summary[action] += 1
+            if action == "preserved" and row.get("preserved_reason") == "no_snapshot":
+                summary["preserved_no_snapshot"] += 1
     return summary
 
 
