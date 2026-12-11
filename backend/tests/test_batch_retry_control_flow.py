@@ -99,7 +99,6 @@ async def _run_batch(monkeypatch, exc: BaseException):
             batch_id="b-flow",
             user_id="u-flow",
             ai_service=object(),
-            enable_mcp=False,
         )
         async with session_factory() as session:
             task = await session.get(BatchGenerationTask, "b-flow")
@@ -199,7 +198,6 @@ async def test_batch_cascade_stops_after_root_failure(monkeypatch):
             batch_id="b-cascade",
             user_id="u-cascade",
             ai_service=object(),
-            enable_mcp=False,
         )
         async with session_factory() as session:
             task = await session.get(BatchGenerationTask, "b-cascade")
@@ -280,7 +278,6 @@ async def test_batch_cascade_stops_on_analysis_block(monkeypatch):
             batch_id="b-analysis",
             user_id="u-analysis",
             ai_service=object(),
-            enable_mcp=False,
         )
         async with session_factory() as session:
             task = await session.get(BatchGenerationTask, "b-analysis")
@@ -376,7 +373,6 @@ async def test_batch_retries_only_analysis_without_regenerating_chapter(monkeypa
             batch_id="b-sync-retry",
             user_id="u-sync",
             ai_service=object(),
-            enable_mcp=False,
         )
         async with session_factory() as session:
             task = await session.get(BatchGenerationTask, "b-sync-retry")
@@ -483,7 +479,6 @@ async def test_batch_analysis_exhausted_records_real_error_and_does_not_regenera
             batch_id="b-ana-fail",
             user_id="u-ana-fail",
             ai_service=object(),
-            enable_mcp=False,
         )
         async with session_factory() as session:
             task = await session.get(BatchGenerationTask, "b-ana-fail")
@@ -582,7 +577,6 @@ async def test_batch_single_chapter_analysis_timeout_preserves_saved_chapter(mon
             batch_id="b-to",
             user_id="u-to",
             ai_service=object(),
-            enable_mcp=False,
         )
         async with session_factory() as session:
             task = await session.get(BatchGenerationTask, "b-to")
@@ -678,7 +672,6 @@ async def test_analysis_stage_failure_before_analysis_is_not_misclassified(monke
             batch_id="b-stage",
             user_id="u-stage",
             ai_service=object(),
-            enable_mcp=False,
         )
         async with session_factory() as session:
             task = await session.get(BatchGenerationTask, "b-stage")
@@ -871,7 +864,6 @@ async def test_batch_honors_enable_analysis_false_and_skips_previous_analysis_ch
             batch_id=response.batch_id,
             user_id="u-noana",
             ai_service=object(),
-            enable_mcp=False,
         )
 
         async with session_factory() as session:

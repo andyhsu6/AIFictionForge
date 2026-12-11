@@ -67,21 +67,6 @@ class TokenUsage:
 
 
 @dataclass
-class ToolCallMetrics:
-    """MCP 工具调用统计"""
-
-    tool_calls_count: int = 0
-    mcp_rounds: int = 0
-    tool_error_count: int = 0
-    tool_names: List[str] = field(default_factory=list)
-    usage: TokenUsage = field(default_factory=TokenUsage)
-
-    def add_tool_name(self, tool_name: str) -> None:
-        if tool_name and tool_name not in self.tool_names:
-            self.tool_names.append(tool_name)
-
-
-@dataclass
 class AICallMetrics:
     """单次 AI 调用统计"""
 
@@ -90,7 +75,6 @@ class AICallMetrics:
     model: str
     user_id: Optional[str] = None
     stream: bool = False
-    auto_mcp: bool = False
     tools_count: int = 0
     prompt_length: int = 0
     response_length: int = 0
@@ -105,7 +89,6 @@ class AICallMetrics:
     duration_ms: Optional[int] = None
     has_output: bool = False
     usage: TokenUsage = field(default_factory=TokenUsage)
-    tool_metrics: ToolCallMetrics = field(default_factory=ToolCallMetrics)
     started_at: float = field(default_factory=time.perf_counter)
     first_chunk_at: Optional[float] = None
 
@@ -146,10 +129,6 @@ class AICallMetrics:
                     raw_msg = repr(error)
             self.error_message = self._truncate(raw_msg, 180)
 
-    def merge_tool_metrics(self, tool_metrics: ToolCallMetrics) -> None:
-        self.tool_metrics = tool_metrics
-        self.usage.add(tool_metrics.usage)
-
     def to_log_message(self, title: str) -> str:
         fields = [
             ("请求类型", self.request_mode),
@@ -164,10 +143,7 @@ class AICallMetrics:
             ("输出Token", self._format_optional_number(self.usage.completion_tokens)),
             ("总Token", self._format_optional_number(self.usage.total_tokens)),
             ("流式块数", str(self.chunk_count) if self.stream else "不适用"),
-            ("启用MCP", "是" if self.auto_mcp else "否"),
             ("工具数", str(self.tools_count)),
-            ("工具调用次数", str(self.tool_metrics.tool_calls_count)),
-            ("MCP轮次", str(self.tool_metrics.mcp_rounds)),
             ("重试次数", str(self.retry_count) if self.retry_count else "0"),
             ("JSON解析", self._format_json_parse_result()),
             ("结束原因", self.finish_reason or "未知"),
@@ -175,8 +151,6 @@ class AICallMetrics:
 
         if self.user_id:
             fields.append(("用户ID", self.user_id))
-        if self.tool_metrics.tool_names:
-            fields.append(("工具名称", ",".join(self.tool_metrics.tool_names)))
         if self.error_type:
             fields.append(("异常类型", self.error_type))
         if self.error_message:

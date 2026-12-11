@@ -740,7 +740,6 @@ async def _check_and_create_missing_characters_from_outlines(
     db: AsyncSession,
     user_ai_service: AIService,
     user_id: str = None,
-    enable_mcp: bool = True,
     tracker = None
 ) -> dict:
     """
@@ -753,7 +752,6 @@ async def _check_and_create_missing_characters_from_outlines(
         db: 数据库会话
         user_ai_service: AI服务实例
         user_id: 用户ID
-        enable_mcp: 是否启用MCP
         tracker: 可选，WizardProgressTracker用于发送进度
         
     Returns:
@@ -775,7 +773,6 @@ async def _check_and_create_missing_characters_from_outlines(
             outline_data_list=outline_data,
             db=db,
             user_id=user_id,
-            enable_mcp=enable_mcp,
             progress_callback=progress_cb
         )
         
@@ -798,7 +795,6 @@ async def _check_and_create_missing_organizations_from_outlines(
     db: AsyncSession,
     user_ai_service: AIService,
     user_id: str = None,
-    enable_mcp: bool = True,
     tracker = None
 ) -> dict:
     """
@@ -811,7 +807,6 @@ async def _check_and_create_missing_organizations_from_outlines(
         db: 数据库会话
         user_ai_service: AI服务实例
         user_id: 用户ID
-        enable_mcp: 是否启用MCP
         tracker: 可选，WizardProgressTracker用于发送进度
         
     Returns:
@@ -832,7 +827,6 @@ async def _check_and_create_missing_organizations_from_outlines(
             outline_data_list=outline_data,
             db=db,
             user_id=user_id,
-            enable_mcp=enable_mcp,
             progress_callback=progress_cb
         )
         
@@ -1075,7 +1069,6 @@ async def new_outline_generator(
         project_id = data.get("project_id")
         # 确保chapter_count是整数（前端可能传字符串）
         chapter_count = int(data.get("chapter_count", 10))
-        enable_mcp = data.get("enable_mcp", True)
         
         # 验证项目
         yield await tracker.loading("加载项目信息...", 0.3)
@@ -1149,7 +1142,6 @@ async def new_outline_generator(
             prompt=prompt,
             provider=provider_param,
             model=model_param,
-            auto_mcp=enable_mcp
         ):
             chunk_count += 1
             accumulated_text += chunk
@@ -1211,7 +1203,6 @@ async def new_outline_generator(
                     prompt=retry_prompt,
                     provider=provider_param,
                     model=model_param,
-                    auto_mcp=enable_mcp
                 ):
                     chunk_count += 1
                     accumulated_text += chunk
@@ -1329,7 +1320,6 @@ async def new_outline_generator(
                 db=db,
                 user_ai_service=user_ai_service,
                 user_id=data.get("user_id"),
-                enable_mcp=data.get("enable_mcp", True),
                 tracker=tracker
             )
             if char_check_result["created_count"] > 0:
@@ -1350,7 +1340,6 @@ async def new_outline_generator(
                 db=db,
                 user_ai_service=user_ai_service,
                 user_id=data.get("user_id"),
-                enable_mcp=data.get("enable_mcp", True),
                 tracker=tracker
             )
             if org_check_result["created_count"] > 0:
@@ -1619,7 +1608,6 @@ async def continue_outline_generator(
                 prompt=prompt,
                 provider=provider_param,
                 model=model_param,
-                auto_mcp=data.get("enable_mcp", True)
             ):
                 chunk_count += 1
                 accumulated_text += chunk
@@ -1686,7 +1674,6 @@ async def continue_outline_generator(
                         prompt=retry_prompt,
                         provider=provider_param,
                         model=model_param,
-                        auto_mcp=data.get("enable_mcp", True)
                     ):
                         chunk_count += 1
                         accumulated_text += chunk
@@ -1716,7 +1703,6 @@ async def continue_outline_generator(
                     db=db,
                     user_ai_service=user_ai_service,
                     user_id=user_id,
-                    enable_mcp=data.get("enable_mcp", True),
                     tracker=tracker
                 )
                 if char_check_result["created_count"] > 0:
@@ -1739,7 +1725,6 @@ async def continue_outline_generator(
                     db=db,
                     user_ai_service=user_ai_service,
                     user_id=user_id,
-                    enable_mcp=data.get("enable_mcp", True),
                     tracker=tracker
                 )
                 if org_check_result["created_count"] > 0:
@@ -2159,7 +2144,7 @@ async def _run_new_outline_bg(
     await tracker.generating(current_chars=0, estimated_total=estimated_total)
 
     async for chunk in user_ai_service.generate_text_stream(
-        prompt=prompt, provider=provider_param, model=model_param, auto_mcp=data.get("enable_mcp", True)
+        prompt=prompt, provider=provider_param, model=model_param
     ):
         chunk_count += 1
         accumulated_text += chunk
@@ -2197,7 +2182,7 @@ async def _run_new_outline_bg(
             accumulated_text = ""
             retry_prompt = prompt + "\n\n【重要提醒】请确保返回完整的JSON数组。"
             async for chunk in user_ai_service.generate_text_stream(
-                prompt=retry_prompt, provider=provider_param, model=model_param, auto_mcp=data.get("enable_mcp", True)
+                prompt=retry_prompt, provider=provider_param, model=model_param
             ):
                 accumulated_text += chunk
             ai_content = accumulated_text
@@ -2246,7 +2231,7 @@ async def _run_new_outline_bg(
         await _check_and_create_missing_characters_from_outlines(
             outline_data=outline_data, project_id=project_id, db=db,
             user_ai_service=user_ai_service, user_id=data.get("user_id"),
-            enable_mcp=data.get("enable_mcp", True), tracker=tracker
+            tracker=tracker
         )
     except Exception:
         pass
@@ -2256,7 +2241,7 @@ async def _run_new_outline_bg(
         await _check_and_create_missing_organizations_from_outlines(
             outline_data=outline_data, project_id=project_id, db=db,
             user_ai_service=user_ai_service, user_id=data.get("user_id"),
-            enable_mcp=data.get("enable_mcp", True), tracker=tracker
+            tracker=tracker
         )
     except Exception:
         pass
@@ -2407,7 +2392,6 @@ async def _run_continue_outline_bg(
             prompt=prompt,
             provider=data.get("provider"),
             model=model_param,
-            auto_mcp=data.get("enable_mcp", True)
         ):
             chunk_count += 1
             accumulated_text += chunk
@@ -2443,7 +2427,6 @@ async def _run_continue_outline_bg(
                     prompt=retry_prompt,
                     provider=data.get("provider"),
                     model=model_param,
-                    auto_mcp=data.get("enable_mcp", True)
                 ):
                     accumulated_text += chunk
 
@@ -2462,12 +2445,12 @@ async def _run_continue_outline_bg(
             char_check_result = await _check_and_create_missing_characters_from_outlines(
                 outline_data=outline_data, project_id=project_id, db=db,
                 user_ai_service=user_ai_service, user_id=user_id,
-                enable_mcp=data.get("enable_mcp", True), tracker=tracker
+                tracker=tracker
             )
             org_check_result = await _check_and_create_missing_organizations_from_outlines(
                 outline_data=outline_data, project_id=project_id, db=db,
                 user_ai_service=user_ai_service, user_id=user_id,
-                enable_mcp=data.get("enable_mcp", True), tracker=tracker
+                tracker=tracker
             )
             if char_check_result.get("created_count", 0) or org_check_result.get("created_count", 0):
                 characters_result = await db.execute(select(Character).where(Character.project_id == project_id))

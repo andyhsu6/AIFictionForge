@@ -651,7 +651,6 @@ def service_factory(monkeypatch):
             default_model=default_model,
             user_id=user_id,
             db_session=session,
-            enable_mcp=False,
         )
         provider = _RecordingProvider()
         svc._openai_provider = provider
@@ -1013,7 +1012,6 @@ async def test_dispatch_path_can_only_use_the_dispatch_trigger(monkeypatch):
         default_model=QUALIFIED_MODEL,
         user_id="u-dispatch-trigger",
         db_session=None,
-        enable_mcp=False,
     )
     resolved = await svc._require_model()
 

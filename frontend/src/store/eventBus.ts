@@ -121,5 +121,4 @@ export const EventNames = {
   BACKGROUND_TASK_SETTLED: 'backgroundTask:settled',
 
   // 视图切换事件
-  SWITCH_TO_MCP_VIEW: 'view:switchToMcp',
 } as const;

@@ -190,52 +190,6 @@ async def test_other_connection_can_write_while_llm_call_is_running(
 
 
 @pytest.mark.anyio
-async def test_mcp_execution_starts_without_open_transaction(
-    db_session, monkeypatch
-):
-    """MCP 工具执行是外部网络 IO：进入前同样必须先落盘释放写锁（issue #222 第二处）。"""
-    conversation = await make_conversation(db_session)
-    svc = make_service(db_session)
-    svc.mcp_tools = [
-        {
-            "type": "function",
-            "function": {
-                "name": "lock_probe_mcp_read",
-                "description": "回归用只读 MCP 假工具",
-                "parameters": {"type": "object", "properties": {}},
-            },
-        }
-    ]
-    # 只读 MCP 工具免确认 ⇒ 走回合内直接执行分支（另一分支只落 preview）
-    monkeypatch.setattr(pas, "mcp_tool_is_read_only", lambda metadata: True)
-    observed: list[bool] = []
-
-    async def fake_execute_mcp(user_id, name, arguments, record_id):
-        observed.append(svc.db.in_transaction())
-        return {"success": True, "message": "ok"}
-
-    monkeypatch.setattr(pas, "execute_mcp_tool_call", fake_execute_mcp)
-    round_observed: list[bool] = []
-    install_call_round_recorder(
-        svc, [tool_call("lock_probe_mcp_read"), answer("回答")], round_observed
-    )
-
-    events = [
-        event
-        async for event in svc.stream_chat(
-            conversation_id=conversation.id,
-            message="调用外部工具",
-            page_context={"route": "/"},
-        )
-    ]
-
-    assert observed == [False], (
-        "进入 execute_mcp_tool_call 时仍持有未提交事务 ⇒ 外部网络 IO 期间写锁被独占"
-    )
-    assert any(event["type"] == "result" for event in events)
-
-
-@pytest.mark.anyio
 async def test_every_round_starts_without_open_transaction(db_session, monkeypatch):
     """多轮（工具轮 + 回答轮）同样：每一轮进入 LLM 调用都不得持有写事务。"""
     conversation = await make_conversation(db_session)

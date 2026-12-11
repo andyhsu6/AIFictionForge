@@ -1,12 +1,11 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Card, Button, Modal, App, Spin, Space, Tag, Typography, Upload, Checkbox, Tooltip, Drawer, Menu, theme } from 'antd';
-import { EditOutlined, BookOutlined, CalendarOutlined, FileTextOutlined, TrophyOutlined, SettingOutlined, UploadOutlined, ApiOutlined, FileSearchOutlined, MenuUnfoldOutlined, MenuFoldOutlined, BulbOutlined, MoonOutlined, DesktopOutlined, MailOutlined, ReadOutlined } from '@ant-design/icons';
+import { EditOutlined, BookOutlined, CalendarOutlined, FileTextOutlined, TrophyOutlined, SettingOutlined, UploadOutlined, FileSearchOutlined, MenuUnfoldOutlined, MenuFoldOutlined, BulbOutlined, MoonOutlined, DesktopOutlined, MailOutlined, ReadOutlined } from '@ant-design/icons';
 import { authApi, changelogApi, projectApi } from '../services/api';
 import { hasSeenChangelogInSession, markChangelogSeenInSession } from '../services/changelogService';
 import { useStore } from '../store';
 import { useProjectSync } from '../store/hooks';
-import { eventBus, EventNames } from '../store/eventBus';
 import type { ReactNode } from 'react';
 import type { Project, User } from '../types';
 import UserMenu from '../components/UserMenu';
@@ -15,7 +14,6 @@ import ThemeSwitch from '../components/ThemeSwitch';
 import { useThemeMode } from '../theme/useThemeMode';
 import SettingsPage from './Settings';
 import SystemSettingsPage from './SystemSettings';
-import MCPPluginsPage from './MCPPlugins';
 import PromptTemplates from './PromptTemplates';
 import Lexicons from './Lexicons';
 import BookImport from './BookImport';
@@ -45,11 +43,11 @@ const formatWordCount = (count: number): string => {
   }
 };
 
-type ProjectListView = 'projects' | 'settings' | 'system-settings' | 'mcp' | 'prompts' | 'lexicons' | 'book-import';
+type ProjectListView = 'projects' | 'settings' | 'system-settings' | 'prompts' | 'lexicons' | 'book-import';
 
 const parseViewFromSearch = (search: string): ProjectListView => {
   const view = new URLSearchParams(search).get('view');
-  if (view === 'settings' || view === 'system-settings' || view === 'mcp' || view === 'prompts' || view === 'lexicons' || view === 'book-import' || view === 'projects') {
+  if (view === 'settings' || view === 'system-settings' || view === 'prompts' || view === 'lexicons' || view === 'book-import' || view === 'projects') {
     return view;
   }
   return 'projects';
@@ -114,11 +112,6 @@ export default function ProjectList() {
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // 处理切换到 MCP 视图的事件
-  const handleSwitchToMcp = useCallback(() => {
-    changeView('mcp');
-  }, [changeView]);
-
   useEffect(() => {
     refreshProjects();
     authApi.getCurrentUser().then(setCurrentUser).catch(() => setCurrentUser(null));
@@ -133,15 +126,8 @@ export default function ProjectList() {
         })
         .catch(() => {});
     }
-    
-    // 监听切换到 MCP 视图的事件
-    eventBus.on(EventNames.SWITCH_TO_MCP_VIEW, handleSwitchToMcp);
-    
-    return () => {
-      eventBus.off(EventNames.SWITCH_TO_MCP_VIEW, handleSwitchToMcp);
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handleSwitchToMcp]);
+  }, []);
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -430,9 +416,7 @@ export default function ProjectList() {
         ? t('viewTitle.lexicons')
         : activeView === 'book-import'
         ? t('viewTitle.bookImport')
-        : activeView === 'mcp'
-          ? t('viewTitle.mcp')
-          : activeView === 'system-settings'
+        : activeView === 'system-settings'
             ? t('viewTitle.systemSettings')
             : t('viewTitle.settings');
 
@@ -452,11 +436,6 @@ export default function ProjectList() {
           key: 'book-import',
           icon: <UploadOutlined />,
           label: t('sidebar.bookImport'),
-        },
-        {
-          key: 'mcp',
-          icon: <ApiOutlined />,
-          label: t('sidebar.mcpPlugins'),
         },
         {
           key: 'prompts',
@@ -498,11 +477,6 @@ export default function ProjectList() {
       key: 'book-import',
       icon: <UploadOutlined />,
       label: t('sidebar.bookImport'),
-    },
-    {
-      key: 'mcp',
-      icon: <ApiOutlined />,
-      label: t('sidebar.mcpPlugins'),
     },
     {
       key: 'prompts',
@@ -879,7 +853,6 @@ export default function ProjectList() {
         >
           {activeView === 'settings' && <SettingsPage embedded />}
           {activeView === 'system-settings' && <SystemSettingsPage embedded />}
-          {activeView === 'mcp' && <MCPPluginsPage />}
           {activeView === 'prompts' && <PromptTemplates />}
           {activeView === 'lexicons' && <Lexicons />}
           

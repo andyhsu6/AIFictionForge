@@ -13,7 +13,6 @@ from app.models.memory import StoryMemory, PlotAnalysis
 from app.models.writing_style import WritingStyle
 from app.models.project_default_style import ProjectDefaultStyle
 from app.models.project_style_anchor import ProjectStyleAnchor
-from app.models.mcp_plugin import MCPPlugin
 from app.models.user import User, UserPassword
 from app.models.regeneration_task import RegenerationTask
 from app.models.career import Career, CharacterCareer
@@ -49,7 +48,6 @@ __all__ = [
     "WritingStyle",
     "ProjectDefaultStyle",
     "ProjectStyleAnchor",
-    "MCPPlugin",
     "User",
     "UserPassword",
     "RegenerationTask",

@@ -101,17 +101,6 @@
     "updated": "界面语言已更新",
     "zhLabel": "简体中文"
   },
-  "mcp": {
-    "configChangedBody": "检测到您修改了 API 配置（提供商、地址或模型），为确保 MCP 插件正常工作，系统已自动禁用所有插件。",
-    "configChangedPresetBody": "切换到预设「{{name}}」后，API 配置发生了变化。为确保 MCP 插件正常工作，系统已自动禁用所有插件。",
-    "configChangedTitle": "API 配置已更改",
-    "goToMcp": "前往 MCP 页面",
-    "later": "稍后处理",
-    "step1": "前往 MCP 插件管理页面",
-    "step2": "重新进行\"模型能力检查\"",
-    "step3": "确认新模型支持 Function Calling 后再启用插件",
-    "stepsLabel": "请完成以下步骤："
-  },
   "modelSelect": {
     "clickToFetch": "点击输入框自动获取，或直接输入模型名称",
     "fetchEmpty": "未能获取到模型列表，可直接输入模型名称",
@@ -226,10 +215,8 @@
     "deleted": "设置已删除",
     "deleteFailed": "删除设置失败",
     "deleteFailedShort": "删除失败",
-    "disablingMcp": "正在禁用 MCP 插件...",
     "fillKeyAndUrl": "请先填写 API 密钥和 API 地址",
     "loadFailed": "加载设置失败",
-    "mcpDisabled": "已禁用所有 MCP 插件",
     "modelsFetched": "成功获取 {{n}} 个可用模型",
     "modelsFetchFailed": "获取模型列表失败",
     "presetActivated": "已激活预设: {{name}}",

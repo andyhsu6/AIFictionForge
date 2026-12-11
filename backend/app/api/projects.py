@@ -1185,7 +1185,6 @@ async def merge_character_profile_field(
                 system_prompt=system_prompt,
                 max_retries=2,
                 expected_type="object",
-                auto_mcp=False,
             ),
             timeout=_PROFILE_MERGE_FIELD_TIMEOUT_SECONDS,
         )

@@ -1016,7 +1016,6 @@ class _SelfHealRecordingAI(_RecordingAIService):
     async def generate_text_stream(self, *, prompt, **kwargs):
         if (
             self.heal_handler is not None
-            and kwargs.get("auto_mcp") is False
             and kwargs.get("reasoning_effort") == "low"
         ):
             self.generate_text_calls.append({"prompt": prompt, **kwargs})

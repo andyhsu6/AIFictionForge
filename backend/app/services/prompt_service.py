@@ -2029,60 +2029,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 - 从故事内容直接开始，保持叙事的连贯性
 </output>
 """
-    # MCP工具测试提示词
-    MCP_TOOL_TEST = """你是MCP插件测试助手，需要测试插件 '{plugin_name}' 的功能。
-
-⚠️ 重要规则：生成参数时，必须严格使用工具 schema 中定义的原始参数名称，不要转换为 snake_case 或其他格式。
-例如：如果 schema 中是 'nextThoughtNeeded'，就必须使用 'nextThoughtNeeded'，不能改成 'next_thought_needed'。
-
-请选择一个合适的工具进行测试，优先选择搜索、查询类工具。
-生成真实有效的测试参数（例如搜索"人工智能最新进展"而不是"test"）。
-
-现在开始测试这个插件。"""
-
-    MCP_TOOL_TEST_SYSTEM = """你是专业的API测试工具。当给定工具列表时，选择一个工具并使用合适的参数调用它。
-
-⚠️ 关键规则：调用工具时，必须严格使用 schema 中定义的原始参数名，不要自行转换命名风格。
-- 如果参数名是 camelCase（如 nextThoughtNeeded），就使用 camelCase
-- 如果参数名是 snake_case（如 next_thought），就使用 snake_case
-- 保持与 schema 中定义的完全一致，包括大小写和命名风格"""
-
-    # 世界观资料收集提示词（MCP增强用）
-    MCP_WORLD_BUILDING_PLANNING = """你正在为小说《{title}》设计世界观。
-
-【小说信息】
-- 题材：{genre}
-- 主题：{theme}
-- 简介：{description}
-
-【任务】
-请使用可用工具搜索相关背景资料，帮助构建更真实、更有深度的世界观设定。
-你可以查询：
-1. 历史背景（如果是历史题材）
-2. 地理环境和文化特征
-3. 相关领域的专业知识
-4. 类似作品的设定参考
-
-请查询最关键的1个问题（不要超过1个）。"""
-
-    # 角色资料收集提示词（MCP增强用）
-    MCP_CHARACTER_PLANNING = """你正在为小说《{title}》设计角色。
-
-【小说信息】
-- 题材：{genre}
-- 主题：{theme}
-- 时代背景：{time_period}
-- 地理位置：{location}
-
-【任务】
-请使用可用工具搜索相关参考资料，帮助设计更真实、更有深度的角色。
-你可以查询：
-1. 该时代/地域的真实历史人物特征
-2. 文化背景和社会习俗
-3. 职业特点和生活方式
-4. 相关领域的人物原型
-
-请查询最关键的1个问题（不要超过1个）。"""
 
     # 自动角色引入 - 预测性分析提示词 V2（RTCO框架）
     AUTO_CHARACTER_ANALYSIS = """<system>
@@ -3367,41 +3313,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 
         return joined_prompt
 
-    @classmethod
-    async def get_mcp_tool_test_prompts(
-        cls,
-        plugin_name: str,
-        user_id: str = None,
-        db = None
-    ) -> Dict[str, str]:
-        """
-        获取MCP工具测试的提示词（支持自定义）
-        
-        Args:
-            plugin_name: 插件名称
-            user_id: 用户ID（可选）
-            db: 数据库会话（可选）
-            
-        Returns:
-            包含user和system提示词的字典
-        """
-        # 获取用户自定义或系统默认的user提示词
-        if user_id and db:
-            user_template = await cls.get_template("MCP_TOOL_TEST", user_id, db)
-        else:
-            user_template = cls.MCP_TOOL_TEST
-        
-        # 获取用户自定义或系统默认的system提示词
-        if user_id and db:
-            system_template = await cls.get_template("MCP_TOOL_TEST_SYSTEM", user_id, db)
-        else:
-            system_template = cls.MCP_TOOL_TEST_SYSTEM
-        
-        return {
-            "user": cls.format_prompt(user_template, plugin_name=plugin_name),
-            "system": system_template
-        }
-
     # ========== 自定义提示词支持 ==========
     
     @classmethod
@@ -3662,30 +3573,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                              "characters_info", "outline_order_index", "outline_title", "outline_content", 
                              "context_info", "previous_context", "strategy_instruction", "start_index", 
                              "end_index", "target_chapter_count", "scene_instruction", "scene_field"]
-            },
-            "MCP_TOOL_TEST": {
-                "name": "MCP工具测试(用户提示词)",
-                "category": "MCP测试",
-                "description": "用于测试MCP插件功能的用户提示词",
-                "parameters": ["plugin_name"]
-            },
-            "MCP_TOOL_TEST_SYSTEM": {
-                "name": "MCP工具测试(系统提示词)",
-                "category": "MCP测试",
-                "description": "用于测试MCP插件功能的系统提示词",
-                "parameters": []
-            },
-            "MCP_WORLD_BUILDING_PLANNING": {
-                "name": "MCP世界观规划",
-                "category": "MCP增强",
-                "description": "使用MCP工具搜索资料辅助世界观设计",
-                "parameters": ["title", "genre", "theme", "description"]
-            },
-            "MCP_CHARACTER_PLANNING": {
-                "name": "MCP角色规划",
-                "category": "MCP增强",
-                "description": "使用MCP工具搜索资料辅助角色设计",
-                "parameters": ["title", "genre", "theme", "time_period", "location"]
             },
             "AUTO_CHARACTER_ANALYSIS": {
                 "name": "自动角色分析",

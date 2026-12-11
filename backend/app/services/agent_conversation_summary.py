@@ -136,7 +136,6 @@ async def summarize_with(
         system_prompt=SUMMARY_PROMPT,
         temperature=0.2,
         max_tokens=600,
-        auto_mcp=False,
         handle_tool_calls=False,
     )
     summary = _clean_summary((response or {}).get("content") or "")

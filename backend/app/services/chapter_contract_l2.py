@@ -338,7 +338,6 @@ async def run_contract_check_l2(
                     prompt=prompt,
                     model=model,
                     max_tokens=effective_max_tokens,
-                    auto_mcp=False,
                     reasoning_effort=reasoning_effort,
                     response_format={"type": "json_object"},
                 )
@@ -358,7 +357,6 @@ async def run_contract_check_l2(
                 prompt=prompt,
                 model=model,
                 max_tokens=effective_max_tokens,
-                auto_mcp=False,
             )
             return response.get("content", "") if isinstance(response, dict) else ""
 

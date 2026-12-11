@@ -73,26 +73,6 @@ class AnthropicProvider(BaseAIProvider):
                 
                 # 检查是否结束
                 if chunk.get("done"):
-                    if tool_calls_buffer:
-                        logger.info(f"🔧 流式结束，处理 {len(tool_calls_buffer)} 个工具调用")
-                        from app.mcp import mcp_client
-                        actual_user_id = user_id or ""
-                        tool_results = await mcp_client.batch_call_tools(
-                            user_id=actual_user_id,
-                            tool_calls=tool_calls_buffer
-                        )
-                        # 将工具结果注入到上下文中
-                        tool_context = mcp_client.build_tool_context(tool_results, format="markdown")
-                        
-                        # 构建最终提示词，要求AI基于工具结果回答
-                        final_prompt = f"{prompt}\n\n{tool_context}\n\n请基于以上工具查询结果，给出完整详细的回答。"
-                        final_messages = [{"role": "user", "content": final_prompt}]
-                        
-                        # 递归调用生成最终结果
-                        async for final_chunk in self._generate_with_tools(
-                            final_messages, model, temperature, max_tokens, system_prompt, tools, user_id
-                        ):
-                            yield final_chunk
                     if chunk.get("finish_reason"):
                         yield {"finish_reason": chunk.get("finish_reason"), "done": True}
                     break
@@ -151,21 +131,6 @@ class AnthropicProvider(BaseAIProvider):
                 logger.debug(f"🔧 _generate_with_tools 收到工具调用: {len(chunk['tool_calls'])} 个")
             
             if chunk.get("done"):
-                if tool_calls_buffer:
-                    from app.mcp import mcp_client
-                    actual_user_id = user_id or ""
-                    tool_results = await mcp_client.batch_call_tools(
-                        user_id=actual_user_id,
-                        tool_calls=tool_calls_buffer
-                    )
-                    tool_context = mcp_client.build_tool_context(tool_results, format="markdown")
-                    
-                    messages.append({"role": "user", "content": f"{tool_context}\n\n请基于以上工具查询结果，给出完整详细的回答。"})
-                    
-                    async for final_chunk in self._generate_with_tools(
-                        messages, model, temperature, max_tokens, system_prompt, tools, user_id
-                    ):
-                        yield final_chunk
                 if chunk.get("finish_reason"):
                     yield {"finish_reason": chunk.get("finish_reason"), "done": True}
                 break

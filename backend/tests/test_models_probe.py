@@ -141,7 +141,7 @@ async def env(monkeypatch):
     session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
 
     harness = _Harness()
-    monkeypatch.setattr(settings_module, "create_user_ai_service_with_mcp", harness.fake_create)
+    monkeypatch.setattr(settings_module, "create_user_ai_service", harness.fake_create)
     _MODEL_PROBE_CACHE.clear()
 
     app = FastAPI()
@@ -180,7 +180,7 @@ async def test_success_returns_ok_true(env: _Env):
     kwargs = env.harness.stream_kwargs[0]
     assert kwargs["prompt"] == "ping"
     assert kwargs["max_tokens"] == 1
-    assert kwargs["auto_mcp"] is True  # 默认与 outline 生成请求 enable_mcp=True 对齐
+    assert "auto_mcp" not in kwargs
 
 
 @pytest.mark.anyio
@@ -326,16 +326,6 @@ async def test_commandcode_alias_normalized_like_generation(env: _Env):
     assert kwargs["provider"] == "commandcode"  # 请求 provider 原样透传给生成路径（内部再归一）
     key = next(iter(_MODEL_PROBE_CACHE))
     assert key[0] == "u-1" and key[1] == "openai" and key[2] == UPSTREAM_BASE  # 缓存 key 用归一后 provider
-
-
-# ========== (i) auto_mcp 透传 ==========
-
-@pytest.mark.anyio
-async def test_enable_mcp_false_passed_through(env: _Env):
-    await env.seed("u-1")
-    await env.probe("u-1", {"model": "m-1", "enable_mcp": False})
-    assert env.harness.stream_kwargs[-1]["auto_mcp"] is False
-    assert env.harness.stream_kwargs[-1]["temperature"] == 0
 
 
 # ========== (j) 校验与鉴权 ==========

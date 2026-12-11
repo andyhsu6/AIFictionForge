@@ -574,7 +574,6 @@ async def test_coroutine_exits_when_externally_failed(monkeypatch):
             batch_id="b-stopped",
             user_id="u-watchdog",
             ai_service=object(),
-            enable_mcp=False,
         )
 
         assert calls == 1

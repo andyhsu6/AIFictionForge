@@ -45,7 +45,6 @@
     "bookshelf": "My Bookshelf",
     "createTools": "Creation Tools",
     "lexicons": "Lexicon Management",
-    "mcpPlugins": "MCP Plugins",
     "platformSettings": "Platform Settings",
     "promptManage": "Prompt Management",
     "settings": "Settings",
@@ -119,7 +118,6 @@
     "bookImport": "Import Book",
     "bookshelf": "My Bookshelf",
     "lexicons": "Lexicon Management",
-    "mcp": "MCP Plugins",
     "promptTemplates": "Prompt Templates",
     "settings": "Settings",
     "systemSettings": "System Settings"

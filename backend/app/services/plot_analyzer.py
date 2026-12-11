@@ -119,7 +119,6 @@ class PlotAnalyzer:
                     async for chunk in self.ai_service.generate_text_stream(
                         prompt=prompt,
                         temperature=0.3,  # 降低温度以获得更稳定的JSON输出
-                        auto_mcp=False,
                         reasoning_effort="low",
                         response_format={"type": "json_object"},
                     ):

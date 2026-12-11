@@ -16,7 +16,6 @@ import Foreshadows from './pages/Foreshadows';
 import WritingStyles from './pages/WritingStyles';
 import ProjectLexiconPanel from './components/lexicons/ProjectLexiconPanel';
 import Settings from './pages/Settings';
-import MCPPlugins from './pages/MCPPlugins';
 import UserManagement from './pages/UserManagement';
 import PromptTemplates from './pages/PromptTemplates';
 import Lexicons from './pages/Lexicons';
@@ -46,7 +45,6 @@ function App() {
           <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
           <Route path="/prompt-templates" element={<ProtectedRoute><><PromptTemplates /><AppFooter /></></ProtectedRoute>} />
           <Route path="/lexicons" element={<ProtectedRoute><><Lexicons /><AppFooter /></></ProtectedRoute>} />
-          <Route path="/mcp-plugins" element={<ProtectedRoute><MCPPlugins /></ProtectedRoute>} />
           <Route path="/user-management" element={<ProtectedRoute><UserManagement /></ProtectedRoute>} />
           <Route path="/chapters/:chapterId/reader" element={<ProtectedRoute><ChapterReader /></ProtectedRoute>} />
           <Route path="/project/:projectId" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>}>

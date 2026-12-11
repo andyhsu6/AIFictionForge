@@ -1548,7 +1548,6 @@ class CharacterProfileSyncService:
                         system_prompt=system_prompt,
                         max_retries=2,
                         expected_type="object",
-                        auto_mcp=False,
                     ),
                     timeout=_PROFILE_CALL_TIMEOUT_SECONDS,
                 )

@@ -2944,7 +2944,6 @@ async def generate_chapter_content_stream(
                     "system_prompt": system_prompt_with_style,
                     "tool_choice": "required",
                     "max_tokens": calculated_max_tokens,
-                    "auto_mcp": bool(generate_request.enable_mcp),
                     "finish_sink": finish_sink,
                     "reasoning_effort": generate_request.reasoning_effort,
                 }
@@ -3046,7 +3045,6 @@ async def generate_chapter_content_stream(
                     topup_kwargs["max_tokens"] = top_up_max_tokens(
                         len(full_content), target_word_count, calculated_max_tokens
                     )
-                    topup_kwargs["auto_mcp"] = False
                     try:
                         async for chunk in user_ai_service.generate_text_stream(**topup_kwargs):
                             full_content += chunk
@@ -3276,7 +3274,6 @@ async def generate_chapter_content_background(
             "chapter_id": chapter_id,
             "style_id": generate_request.style_id,
             "target_word_count": generate_request.target_word_count or 3000,
-            "enable_mcp": generate_request.enable_mcp,
             "model": generate_request.model,
             "narrative_perspective": generate_request.narrative_perspective,
             "content_language": generate_request.content_language,
@@ -3311,7 +3308,6 @@ async def generate_chapter_content_background(
                         "chapter_id": chapter_id,
                         "style_id": generate_request.style_id,
                         "target_word_count": generate_request.target_word_count or 3000,
-                        "enable_mcp": generate_request.enable_mcp,
                         "model": generate_request.model,
                         "narrative_perspective": generate_request.narrative_perspective,
                         "content_language": generate_request.content_language,
@@ -3751,7 +3747,6 @@ async def generate_chapter_content_background_legacy(
             "chapter_id": chapter_id,
             "style_id": generate_request.style_id,
             "target_word_count": generate_request.target_word_count or 3000,
-            "enable_mcp": generate_request.enable_mcp,
             "model": generate_request.model,
             "narrative_perspective": generate_request.narrative_perspective,
             "content_language": generate_request.content_language,
@@ -3785,7 +3780,6 @@ async def generate_chapter_content_background_legacy(
                         "chapter_id": chapter_id,
                         "style_id": generate_request.style_id,
                         "target_word_count": generate_request.target_word_count or 3000,
-                        "enable_mcp": generate_request.enable_mcp,
                         "model": generate_request.model,
                         "narrative_perspective": generate_request.narrative_perspective,
                         "content_language": generate_request.content_language,
@@ -4015,7 +4009,6 @@ async def _run_chapter_generation_bg(
     target_word_count = task_input.get("target_word_count", 3000)
     custom_model = task_input.get("model")
     temp_narrative_perspective = task_input.get("narrative_perspective")
-    enable_mcp = task_input.get("enable_mcp", True)
     reasoning_effort = task_input.get("reasoning_effort")
     enable_contract_l2 = bool(task_input.get("enable_contract_l2", False))
     write_lock = await get_db_write_lock(user_id)
@@ -4303,7 +4296,6 @@ async def _run_chapter_generation_bg(
         "system_prompt": system_prompt_with_style,
         "tool_choice": "required",
         "max_tokens": calculated_max_tokens,
-        "auto_mcp": bool(enable_mcp),
         "finish_sink": finish_sink,
         "reasoning_effort": reasoning_effort,
     }
@@ -4386,7 +4378,6 @@ async def _run_chapter_generation_bg(
         topup_kwargs["max_tokens"] = top_up_max_tokens(
             len(full_content), target_word_count, calculated_max_tokens
         )
-        topup_kwargs["auto_mcp"] = False
         try:
             async for chunk in ai_service.generate_text_stream(**topup_kwargs):
                 full_content += chunk
@@ -5287,7 +5278,6 @@ async def batch_generate_chapters_in_order(
             batch_id=batch_id,
             user_id=user_id,
             custom_model=batch_request.model,
-            enable_mcp=batch_request.enable_mcp,
             narrative_perspective=batch_request.narrative_perspective,
             content_language=batch_request.content_language,
             reasoning_effort=batch_request.reasoning_effort,
@@ -5558,7 +5548,6 @@ async def execute_batch_generation_in_order(
     user_id: str,
     ai_service: Optional[AIService] = None,
     custom_model: Optional[str] = None,
-    enable_mcp: bool = True,
     narrative_perspective: Optional[str] = None,
     content_language: Optional[str] = None,
     reasoning_effort: Optional[str] = None,
@@ -5786,7 +5775,6 @@ async def execute_batch_generation_in_order(
                             custom_model=custom_model,
                             previous_summary_context=last_generated_summary,
                             batch_id=batch_id,
-                            enable_mcp=enable_mcp,
                             temp_narrative_perspective=narrative_perspective,
                             content_language=content_language,
                             anchor_override=task.anchor_settings,
@@ -6223,7 +6211,6 @@ async def generate_single_chapter_for_batch(
     custom_model: Optional[str] = None,
     previous_summary_context: Optional[str] = None,
     batch_id: Optional[str] = None,
-    enable_mcp: bool = True,
     temp_narrative_perspective: Optional[str] = None,
     content_language: Optional[str] = None,
     anchor_override: Optional[dict] = None,
@@ -6523,7 +6510,6 @@ async def generate_single_chapter_for_batch(
         "system_prompt": system_prompt_with_style,
         "tool_choice": "required",
         "max_tokens": calculated_max_tokens,
-        "auto_mcp": bool(enable_mcp),
         "finish_sink": finish_sink,
         "reasoning_effort": reasoning_effort,
     }
@@ -6595,7 +6581,6 @@ async def generate_single_chapter_for_batch(
         topup_kwargs["max_tokens"] = top_up_max_tokens(
             len(full_content), target_word_count, calculated_max_tokens
         )
-        topup_kwargs["auto_mcp"] = False
         try:
             async for chunk in ai_service.generate_text_stream(**topup_kwargs):
                 full_content += chunk

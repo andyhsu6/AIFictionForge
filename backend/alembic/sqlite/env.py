@@ -25,7 +25,7 @@ from app.models import (
     Settings, WritingStyle, ProjectDefaultStyle,
     RelationshipType, CharacterRelationship, RelationshipTypeLink, Organization, OrganizationMember,
     StoryMemory, PlotAnalysis, AnalysisTask, BatchGenerationTask,
-    RegenerationTask, Career, CharacterCareer, User, MCPPlugin, PromptTemplate,
+    RegenerationTask, Career, CharacterCareer, User, PromptTemplate,
     BackgroundTask
 )
 

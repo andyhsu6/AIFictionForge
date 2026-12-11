@@ -66,8 +66,6 @@ const CATEGORY_KEYS: Record<string, string> = {
   '拆书导入': 'bookImport',
   '自动角色引入': 'autoCharacter',
   '自动组织引入': 'autoOrganization',
-  'MCP增强': 'mcpEnhance',
-  'MCP测试': 'mcpTest',
 };
 
 export default function PromptTemplates() {

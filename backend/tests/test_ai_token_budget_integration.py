@@ -53,7 +53,7 @@ async def test_unbound_service_falls_back_to_default_regardless_of_model_name():
         rec = _RecordingProvider()
         svc = _make_service(rec, max_tokens=32000, model=model)
 
-        await svc.generate_text(prompt="生成 5 个角色 JSON", auto_mcp=False)
+        await svc.generate_text(prompt="生成 5 个角色 JSON")
 
         assert rec.calls[0]["max_tokens"] == 32000
 
@@ -63,7 +63,7 @@ async def test_generate_text_respects_explicit_max_tokens():
     rec = _RecordingProvider()
     svc = _make_service(rec, max_tokens=32000, model="deepseek-v4-flash")
 
-    await svc.generate_text(prompt="生成", max_tokens=20000, auto_mcp=False)
+    await svc.generate_text(prompt="生成", max_tokens=20000)
 
     assert rec.calls[0]["max_tokens"] == 20000
 
@@ -88,10 +88,10 @@ async def test_bound_service_uses_window_tiered_budget_regardless_of_model_name(
         svc = _make_service(rec, max_tokens=32000, model=model, bound=True)
 
         # generate_text 无 tools -> text_generation：1M * 0.08 撞上限 65,536
-        await svc.generate_text(prompt="生成", auto_mcp=False)
+        await svc.generate_text(prompt="生成")
         assert rec.calls[0]["max_tokens"] == 65_536
 
         # generate_text_stream -> stream_generation：1M * 0.12 = 120,000
-        async for _ in svc.generate_text_stream(prompt="生成", auto_mcp=False):
+        async for _ in svc.generate_text_stream(prompt="生成"):
             pass
         assert rec.calls[-1]["max_tokens"] == 120_000

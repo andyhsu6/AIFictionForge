@@ -1714,7 +1714,6 @@ export default interface Resources {
       "lexicon_upstream_invalid": "上游词库清单或资产校验失败",
       "main_career_delete_blocked": "无法删除主职业，只能更换",
       "main_career_invalid": "主职业不存在或类型错误",
-      "mcp_config_invalid": "配置JSON必须包含mcpServers字段",
       "missing": "缺少必填参数",
       "model_list_endpoint_unsupported": "该 API 提供商不支持模型列表查询接口 (/models 返回 404)，请手动输入模型名称。当前请求地址: {{api_base_url}}/models",
       "model_list_http_error": "无法从 API 获取模型列表 (HTTP {{status}})",
@@ -2478,162 +2477,6 @@ export default interface Resources {
       "loginSuccess": "登录成功！",
       "registerSuccess": "注册成功，已自动登录",
       "resetSuccess": "密码重置成功"
-    }
-  },
-  "mcpPlugins": {
-    "addPlugin": "添加插件",
-    "button": {
-      "cancel": "取消",
-      "close": "关闭",
-      "delete": "删除",
-      "edit": "编辑",
-      "save": "保存",
-      "test": "测试",
-      "tools": "工具"
-    },
-    "category": {
-      "analysis": "分析类 (Analysis) - 数据分析、文本处理",
-      "api": "API调用 (API) - 第三方服务接口",
-      "database": "数据库 (Database) - 数据库查询",
-      "filesystem": "文件系统 (FileSystem) - 文件读写操作",
-      "general": "通用 (General) - 其他功能",
-      "generation": "生成类 (Generation) - 内容生成工具",
-      "search": "搜索类 (Search) - 网络搜索、信息查询"
-    },
-    "configChange": {
-      "content": "检测到您更换了 AI 模型或接口地址。为了防止错误调用，系统已自动暂停所有 MCP 插件。请重新进行\"模型能力检查\"，确认新模型支持 Function Calling 后再启用插件。",
-      "ok": "知道了",
-      "title": "配置变更提醒"
-    },
-    "deleteModal": {
-      "cancel": "取消",
-      "content": "确定要删除插件 \"{{name}}\" 吗？",
-      "ok": "确定",
-      "title": "删除插件"
-    },
-    "empty": {
-      "addFirst": "添加第一个插件",
-      "noPlugins": "还没有添加任何插件",
-      "noTools": "该插件没有提供任何工具"
-    },
-    "fcCheck": {
-      "apiProvider": "API 提供商",
-      "detailTitle": "📊 检测详情",
-      "errorInfo": "错误信息:",
-      "failTitle": "❌ Function Calling 支持检测",
-      "modelInfo": "🔧 模型信息",
-      "responsePreview": "📝 模型返回内容（前200字符）",
-      "responseTime": "响应时间",
-      "responseType": "✓ 响应类型: {{type}}",
-      "successTitle": "✅ Function Calling 支持检测",
-      "suggestions": "💡 建议",
-      "testTool": "✓ 测试工具: {{tool}}",
-      "toolCallCount": "✓ 工具调用数量: {{count}}",
-      "toolCallExample": "🔨 工具调用示例",
-      "unsupportedMessage": "模型不支持 Function Calling"
-    },
-    "form": {
-      "categoryExtra": "选择插件的功能类别，用于AI智能匹配使用场景",
-      "categoryLabel": "插件分类",
-      "categoryPlaceholder": "请选择分类",
-      "categoryRequired": "请选择插件分类",
-      "configJsonExtra": "粘贴标准MCP配置，系统自动提取插件名称。支持HTTP和Stdio类型",
-      "configJsonLabel": "MCP配置JSON",
-      "configJsonPlaceholder": "示例：",
-      "configJsonRequired": "请输入配置JSON"
-    },
-    "formModal": {
-      "addTitle": "添加插件",
-      "editTitle": "编辑插件"
-    },
-    "modelCheck": {
-      "reCheck": "重新检测",
-      "startCheck": "开始检测",
-      "statusSupported": "当前模型支持 Function Calling，可正常使用 MCP 插件",
-      "statusUnknown": "请先检测模型是否支持 Function Calling 能力",
-      "statusUnsupported": "当前模型不支持 Function Calling，无法使用 MCP 插件",
-      "title": "模型能力检查"
-    },
-    "modelCheckModal": {
-      "cancel": "取消",
-      "content": "为了确保 MCP 插件正常工作，您当前使用的 AI 模型必须支持 Function Calling（工具调用）能力。请先进行模型支持检测。",
-      "ok": "去检测",
-      "title": "模型能力检查"
-    },
-    "pluginList": {
-      "lastError": "错误: {{error}}"
-    },
-    "status": {
-      "active": "运行中",
-      "disabled": "已禁用",
-      "error": "错误",
-      "inactive": "未激活"
-    },
-    "subtitle": "扩展AI能力，连接外部工具与服务",
-    "switch": {
-      "off": "关",
-      "on": "开"
-    },
-    "testFailed": {
-      "errorInfo": "错误信息:",
-      "message": "MCP插件测试失败",
-      "suggestions": "💡 建议:",
-      "title": "测试失败",
-      "updatedCheck": "插件状态已更新，请检查配置后重试"
-    },
-    "testSuccess": {
-      "aiSelectedTool": "🤖 AI选择的工具",
-      "autoUpdatedActive": "插件状态已自动更新为\"运行中\"",
-      "availableTools": "可用工具数",
-      "callParams": "📝 调用参数",
-      "resultPreview": "📊 返回结果预览",
-      "title": "🎉 测试成功",
-      "totalResponseTime": "总响应时间"
-    },
-    "title": "MCP插件管理",
-    "toast": {
-      "autoDisableLoading": "检测到模型配置变更，正在为了安全自动禁用插件...",
-      "autoDisableSuccess": "已自动禁用所有插件，请重新检测模型能力",
-      "checkFailed": "检测失败，请稍后重试",
-      "configChanged": "检测到模型配置已变更，请重新检测模型能力",
-      "configureModelFirst": "请先在设置页面配置模型",
-      "deleteFailed": "删除插件失败",
-      "getToolsFailed": "获取工具列表失败",
-      "initFailed": "页面初始化失败",
-      "jsonFormatError": "配置JSON格式错误，请检查",
-      "loadListFailed": "加载插件列表失败",
-      "operationFailed": "操作失败",
-      "pluginCreated": "插件已创建",
-      "pluginDeleted": "插件已删除",
-      "pluginDisabled": "插件已禁用",
-      "pluginEnabled": "插件已启用",
-      "pluginUpdated": "插件已更新",
-      "testFailed": "测试插件失败",
-      "toggleFailed": "切换插件状态失败"
-    },
-    "toolsModal": {
-      "close": "关闭",
-      "description": "描述：",
-      "inputSchema": "输入参数：",
-      "title": "可用工具列表",
-      "toolCount": "{{count}} 个工具"
-    },
-    "tooltip": {
-      "checkFirst": "请先完成模型能力检查",
-      "delete": "删除",
-      "disablePlugin": "禁用插件",
-      "edit": "编辑",
-      "enablePlugin": "启用插件",
-      "testConnect": "测试连接",
-      "viewTools": "查看工具"
-    },
-    "warning": {
-      "checkRequired": "请先完成模型能力检查，才能操作插件",
-      "unsupported": "当前模型不支持 Function Calling，所有插件操作已禁用"
-    },
-    "whatIsMCP": {
-      "content": "MCP (Model Context Protocol) 协议允许 AI 调用外部工具获取数据。通过添加插件，AI 可以访问搜索引擎、数据库、API 等服务，大幅增强创作能力。",
-      "title": "什么是 MCP 插件？"
     }
   },
   "organizations": {
@@ -3405,7 +3248,6 @@ export default interface Resources {
       "bookshelf": "我的书架",
       "createTools": "创作工具",
       "lexicons": "词库管理",
-      "mcpPlugins": "MCP 插件",
       "platformSettings": "平台设置",
       "promptManage": "提示词管理",
       "settings": "设置",
@@ -3477,7 +3319,6 @@ export default interface Resources {
       "bookImport": "拆书导入",
       "bookshelf": "我的书架",
       "lexicons": "词库管理",
-      "mcp": "MCP 插件",
       "promptTemplates": "提示词模板",
       "settings": "设置",
       "systemSettings": "系统设置"
@@ -3569,8 +3410,6 @@ export default interface Resources {
       "chapterWriting": "章节创作",
       "characterGeneration": "角色生成",
       "coverGeneration": "封面生成",
-      "mcpEnhance": "MCP增强",
-      "mcpTest": "MCP测试",
       "outlineGeneration": "大纲生成",
       "plotAnalysis": "情节分析",
       "plotExpansion": "情节展开",
@@ -3916,17 +3755,6 @@ export default interface Resources {
       "updated": "界面语言已更新",
       "zhLabel": "简体中文"
     },
-    "mcp": {
-      "configChangedBody": "检测到您修改了 API 配置（提供商、地址或模型），为确保 MCP 插件正常工作，系统已自动禁用所有插件。",
-      "configChangedPresetBody": "切换到预设「{{name}}」后，API 配置发生了变化。为确保 MCP 插件正常工作，系统已自动禁用所有插件。",
-      "configChangedTitle": "API 配置已更改",
-      "goToMcp": "前往 MCP 页面",
-      "later": "稍后处理",
-      "step1": "前往 MCP 插件管理页面",
-      "step2": "重新进行\"模型能力检查\"",
-      "step3": "确认新模型支持 Function Calling 后再启用插件",
-      "stepsLabel": "请完成以下步骤："
-    },
     "modelSelect": {
       "clickToFetch": "点击输入框自动获取，或直接输入模型名称",
       "fetchEmpty": "未能获取到模型列表，可直接输入模型名称",
@@ -4041,10 +3869,8 @@ export default interface Resources {
       "deleteFailed": "删除设置失败",
       "deleteFailedShort": "删除失败",
       "deleted": "设置已删除",
-      "disablingMcp": "正在禁用 MCP 插件...",
       "fillKeyAndUrl": "请先填写 API 密钥和 API 地址",
       "loadFailed": "加载设置失败",
-      "mcpDisabled": "已禁用所有 MCP 插件",
       "modelsFetchFailed": "获取模型列表失败",
       "modelsFetched": "成功获取 {{n}} 个可用模型",
       "presetActivated": "已激活预设: {{name}}",

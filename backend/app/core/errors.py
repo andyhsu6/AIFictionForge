@@ -395,7 +395,6 @@ ERROR_REGISTRY: Dict[str, Tuple[str, int]] = {
     "validation.lexicon_upstream_invalid": ("上游词库清单或资产校验失败", 400),
     "validation.main_career_delete_blocked": ("无法删除主职业，只能更换", 400),
     "validation.main_career_invalid": ("主职业不存在或类型错误", 400),
-    "validation.mcp_config_invalid": ("配置JSON必须包含mcpServers字段", 400),
     "validation.model_list_endpoint_unsupported": ("该 API 提供商不支持模型列表查询接口 (/models 返回 404)，请手动输入模型名称。当前请求地址: {{api_base_url}}/models", 400),
     "validation.model_list_http_error": ("无法从 API 获取模型列表 (HTTP {{status}})", 400),
     "validation.model_provider_unsupported": ("不支持的提供商: {{provider}}", 400),

@@ -194,7 +194,6 @@ async def test_plot_analyzer_uses_low_reasoning_no_mcp_json_and_handles_empty_tr
     assert result is not None
     assert len(recorded_calls) == 2
     call_kwargs = recorded_calls[0]
-    assert call_kwargs["auto_mcp"] is False
     assert call_kwargs["reasoning_effort"] == "low"
     assert call_kwargs["response_format"] == {"type": "json_object"}
     assert len(retry_events) == 1

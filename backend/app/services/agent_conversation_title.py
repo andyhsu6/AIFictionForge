@@ -87,7 +87,6 @@ async def generate_title_with(
         system_prompt=TITLE_SYSTEM_PROMPT,
         temperature=0.3,
         max_tokens=64,
-        auto_mcp=False,
         handle_tool_calls=False,
     )
     title = clean_generated_title((response or {}).get("content") or "")

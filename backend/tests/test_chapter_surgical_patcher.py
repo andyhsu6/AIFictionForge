@@ -387,7 +387,6 @@ async def test_run_surgical_self_heal_normal_repair_strips_anchors_injects_hard_
     assert patched != content
 
     for call in captured_calls:
-        assert call["auto_mcp"] is False
         assert call["max_tokens"] is None  # 思考型模型
         assert "<hard_limits" in call["prompt"]
         assert "严禁使用现代电子设备术语" in call["prompt"]
@@ -720,7 +719,6 @@ async def test_run_surgical_self_heal_streams_with_low_reasoning_effort():
 
     assert len(stream_ai.stream_calls) == 1
     call = stream_ai.stream_calls[0]
-    assert call["auto_mcp"] is False
     assert call["reasoning_effort"] == "low"
     assert patched != content
     assert updated["self_heal"]["rolled_back"] is False
