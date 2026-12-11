@@ -16,6 +16,7 @@ vi.mock('../services/profileRefreshService', async (importOriginal) => {
       estimate: vi.fn(),
       preview: vi.fn(),
       apply: vi.fn(),
+      latestPlan: vi.fn(),
     },
   };
 });
@@ -100,6 +101,8 @@ const qualityWarningPlan = {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  // 默认没有历史预览任务：既有用例只关心 estimate/preview 流程。
+  vi.mocked(profileRefreshApi.latestPlan).mockResolvedValue(null);
   await i18n.changeLanguage('zh');
 });
 
@@ -287,6 +290,232 @@ describe('profile refresh modals', () => {
     await waitFor(() => expect(mapTaskStatusMessage).toHaveBeenCalledWith(expect.objectContaining({ status_message: 'failed' })));
     // antd message 是异步挂载的：CI 上比本地慢一拍，这里必须用 findByText 等它出现。
     expect(await screen.findByText('Preview task failed with a useful reason')).toBeTruthy();
+  });
+
+  it('takes over an in-progress preview instead of showing the estimate form', async () => {
+    vi.mocked(profileRefreshApi.estimate).mockResolvedValue({
+      mode: 'incremental', through_chapter: 12, entities_total: 3, candidates: 2,
+      no_mention: 1, chunks: 1, calls_min: 1, calls_max: 3,
+    });
+    vi.mocked(profileRefreshApi.latestPlan).mockResolvedValue({
+      task_id: 'task-live',
+      status: 'running',
+      mode: 'full',
+      from_chapter: 1,
+      through_chapter: null,
+      plan_created_at: null,
+      expires_at: null,
+      applied_at: null,
+      stale_reason: null,
+      resumable: true,
+      summary: null,
+    });
+    vi.mocked(getTaskStatus).mockResolvedValue({
+      id: 'task-live', task_type: 'profile_preview', project_id: 'project-1', status: 'running',
+      task_result: null, progress: 30,
+      progress_details: { stage: 'profile_previewing', batches_done: 1, batches_total: 4 },
+    } as never);
+
+    render(<AntdApp><RefreshEstimateModal open projectId="project-1" onClose={vi.fn()} /></AntdApp>);
+
+    expect(await screen.findByText('第 1/4 批')).toBeTruthy();
+    expect(getTaskStatus).toHaveBeenCalledWith('task-live');
+    expect(profileRefreshApi.preview).not.toHaveBeenCalled();
+  });
+
+  it('restores a finished preview from the estimate window', async () => {
+    vi.mocked(profileRefreshApi.estimate).mockResolvedValue({
+      mode: 'incremental', through_chapter: 12, entities_total: 3, candidates: 2,
+      no_mention: 1, chunks: 1, calls_min: 1, calls_max: 3,
+    });
+    vi.mocked(profileRefreshApi.latestPlan).mockResolvedValue({
+      task_id: 'task-done',
+      status: 'completed',
+      mode: 'full',
+      from_chapter: 1,
+      through_chapter: 12,
+      plan_created_at: '2026-10-30T00:00:00',
+      expires_at: new Date(Date.now() + 30 * 60000).toISOString(),
+      applied_at: null,
+      stale_reason: null,
+      resumable: true,
+      summary: plan.summary,
+    });
+    vi.mocked(getTaskStatus).mockResolvedValue({
+      id: 'task-done', task_type: 'profile_preview', project_id: 'project-1', status: 'completed',
+      task_result: { plan }, progress: 100,
+    } as never);
+
+    render(<AntdApp><RefreshEstimateModal open projectId="project-1" onClose={vi.fn()} /></AntdApp>);
+
+    expect(await screen.findByText(/上次差异预览已生成，约剩 \d+ 分钟可应用/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '查看上次差异' }));
+    expect(await screen.findByText('档案差异预览')).toBeTruthy();
+    expect(getTaskStatus).toHaveBeenCalledWith('task-done');
+  });
+
+  it('explains stale plans instead of silently hiding them', async () => {    vi.mocked(profileRefreshApi.estimate).mockResolvedValue({
+      mode: 'incremental', through_chapter: 12, entities_total: 3, candidates: 2,
+      no_mention: 1, chunks: 1, calls_min: 1, calls_max: 3,
+    });
+    vi.mocked(profileRefreshApi.latestPlan).mockResolvedValue({
+      task_id: 'task-stale',
+      status: 'completed',
+      mode: 'full',
+      from_chapter: 1,
+      through_chapter: 12,
+      plan_created_at: '2026-10-30T00:00:00',
+      expires_at: '2026-10-30T01:00:00',
+      applied_at: null,
+      stale_reason: 'project_changed',
+      resumable: false,
+      summary: plan.summary,
+    });
+
+    render(<AntdApp><RefreshEstimateModal open projectId="project-1" onClose={vi.fn()} /></AntdApp>);
+
+    expect(await screen.findByText('上次差异预览已过期，请重新生成')).toBeTruthy();
+    expect(screen.getByText('预览生成后章节正文已变动')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '查看上次差异' })).toBeNull();
+  });
+
+  it('does not take over a preview that stopped making progress', async () => {
+    vi.mocked(profileRefreshApi.estimate).mockResolvedValue({
+      mode: 'incremental', through_chapter: 12, entities_total: 3, candidates: 2,
+      no_mention: 1, chunks: 1, calls_min: 1, calls_max: 3,
+    });
+    vi.mocked(profileRefreshApi.latestPlan).mockResolvedValue({
+      task_id: 'task-stalled',
+      status: 'running',
+      mode: 'full',
+      from_chapter: 1,
+      through_chapter: null,
+      plan_created_at: null,
+      expires_at: null,
+      applied_at: null,
+      stale_reason: 'stalled',
+      resumable: false,
+      summary: null,
+    });
+
+    render(<AntdApp><RefreshEstimateModal open projectId="project-1" onClose={vi.fn()} /></AntdApp>);
+
+    expect(await screen.findByText('上次预览任务长时间没有进展，可能已中断')).toBeTruthy();
+    expect(screen.getByText('超过 15 分钟没有进度更新')).toBeTruthy();
+    expect(getTaskStatus).not.toHaveBeenCalled();
+    // 不让接管占住 footer：用户必须还能重新发起一次预览
+    await waitFor(() => expect(screen.getByText('1–3')).toBeTruthy());
+    expect((screen.getByRole('button', { name: '生成差异预览' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('labels a completed preview with a missing plan as unavailable', async () => {    vi.mocked(profileRefreshApi.estimate).mockResolvedValue({
+      mode: 'incremental', through_chapter: 12, entities_total: 3, candidates: 2,
+      no_mention: 1, chunks: 1, calls_min: 1, calls_max: 3,
+    });
+    vi.mocked(profileRefreshApi.latestPlan).mockResolvedValue({
+      task_id: 'task-empty',
+      status: 'completed',
+      mode: 'full',
+      from_chapter: 1,
+      through_chapter: 12,
+      plan_created_at: null,
+      expires_at: null,
+      applied_at: null,
+      stale_reason: 'plan_missing',
+      resumable: false,
+      summary: null,
+    });
+
+    render(<AntdApp><RefreshEstimateModal open projectId="project-1" onClose={vi.fn()} /></AntdApp>);
+
+    expect(await screen.findByText('上次差异预览不可用，请重新生成')).toBeTruthy();
+    expect(screen.getByText('差异计划缺失或已损坏')).toBeTruthy();
+  });
+
+  it('stops polling and re-checks the backend when a taken-over preview stalls', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.mocked(profileRefreshApi.estimate).mockResolvedValue({
+        mode: 'incremental', through_chapter: 12, entities_total: 3, candidates: 2,
+        no_mention: 1, chunks: 1, calls_min: 1, calls_max: 3,
+      });
+      const activeStatus = {
+        task_id: 'task-live',
+        status: 'running' as const,
+        mode: 'full' as const,
+        from_chapter: 1,
+        through_chapter: null,
+        plan_created_at: null,
+        expires_at: null,
+        applied_at: null,
+        stale_reason: null,
+        resumable: true,
+        summary: null,
+      };
+      vi.mocked(profileRefreshApi.latestPlan)
+        .mockResolvedValueOnce(activeStatus)
+        .mockResolvedValue({ ...activeStatus, stale_reason: 'stalled', resumable: false });
+      vi.mocked(getTaskStatus).mockResolvedValue({
+        id: 'task-live', task_type: 'profile_preview', project_id: 'project-1', status: 'running',
+        task_result: null, progress: 30, status_message: '正在重算档案差异...',
+        progress_details: { stage: 'profile_previewing', batches_done: 1, batches_total: 4 },
+      } as never);
+
+      render(<AntdApp><RefreshEstimateModal open projectId="project-1" onClose={vi.fn()} /></AntdApp>);
+
+      expect(await screen.findByText('第 1/4 批')).toBeTruthy();
+
+      // 进度一直不变 + 时间越过停摆阈值：下一次轮询应停止接管并回查最新状态
+      vi.setSystemTime(Date.now() + 16 * 60 * 1000);
+      await waitFor(
+        () => expect(screen.getByText('上次预览任务长时间没有进展，可能已中断')).toBeTruthy(),
+        { timeout: 6000 },
+      );
+      expect(profileRefreshApi.latestPlan).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closes the diff and refreshes the notice when apply reports a stale plan', async () => {
+    vi.mocked(profileRefreshApi.estimate).mockResolvedValue({
+      mode: 'incremental', through_chapter: 12, entities_total: 3, candidates: 2,
+      no_mention: 1, chunks: 1, calls_min: 1, calls_max: 3,
+    });
+    vi.mocked(profileRefreshApi.latestPlan)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({
+        task_id: 'task-apply',
+        status: 'completed',
+        mode: 'full',
+        from_chapter: 1,
+        through_chapter: 12,
+        plan_created_at: '2026-10-30T00:00:00',
+        expires_at: '2026-10-30T01:00:00',
+        applied_at: null,
+        stale_reason: 'expired',
+        resumable: false,
+        summary: plan.summary,
+      });
+    vi.mocked(profileRefreshApi.preview).mockResolvedValue({ id: 'task-apply', task_type: 'profile_preview' });
+    vi.mocked(getTaskStatus).mockResolvedValue({
+      id: 'task-apply', task_type: 'profile_preview', project_id: 'project-1', status: 'completed',
+      task_result: { plan }, progress: 100,
+    } as never);
+    vi.mocked(profileRefreshApi.apply).mockRejectedValue({
+      response: { data: { code: 'conflict.profile_plan_stale' } },
+    });
+
+    render(<AntdApp><RefreshEstimateModal open projectId="project-1" onClose={vi.fn()} /></AntdApp>);
+
+    await waitFor(() => expect(screen.getByText('候选实体')).toBeTruthy());
+    fireEvent.click(await screen.findByText('生成差异预览'));
+    expect(await screen.findByText('档案差异预览')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '应用选中的 1 项' }));
+
+    await waitFor(() => expect(screen.queryByText('档案差异预览')).toBeNull());
+    expect(await screen.findByText('上次差异预览已过期，请重新生成')).toBeTruthy();
+    expect(screen.getByText('已超过 1 小时有效窗口')).toBeTruthy();
   });
 });
 

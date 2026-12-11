@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { useResumePreviewParam } from '../hooks/useResumePreviewParam';
 import { Button, Modal, Form, Input, Select, App, Row, Col, Empty, Tabs, Divider, Typography, Space, InputNumber, Checkbox, Alert, Tag, theme } from 'antd';
 import { ThunderboltOutlined, UserOutlined, TeamOutlined, PlusOutlined, ExportOutlined, ImportOutlined, DownloadOutlined, SyncOutlined } from '@ant-design/icons';
 import { useStore } from '../store';
@@ -125,7 +126,13 @@ export default function Characters() {
   const [selectedCharacters, setSelectedCharacters] = useState<string[]>([]);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isRefreshEstimateOpen, setIsRefreshEstimateOpen] = useState(false);
+  /** 浮窗跳转带来的预览任务 id；读到即从 URL 清参，避免刷新重弹。 */
+  const [resumeTaskId, clearResumeTaskId] = useResumePreviewParam();
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (resumeTaskId) setIsRefreshEstimateOpen(true);
+  }, [resumeTaskId]);
 
   const {
     refreshCharacters,
@@ -832,6 +839,8 @@ export default function Characters() {
       <RefreshEstimateModal
         open={isRefreshEstimateOpen}
         projectId={currentProject.id}
+        resumeTaskId={resumeTaskId}
+        onResumeHandled={clearResumeTaskId}
         onClose={() => setIsRefreshEstimateOpen(false)}
       />
       <div style={{

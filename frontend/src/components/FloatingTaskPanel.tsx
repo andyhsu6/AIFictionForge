@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import { App, Card, List, Button, Space, Badge, Tag, Progress, Popconfirm, Empty, theme, Tooltip } from 'antd';
 import {
   ClockCircleOutlined,
@@ -25,6 +26,18 @@ const SETTLED_TASK_STATUSES: TaskStatus['status'][] = [
 
 const isSettledTaskStatus = (status: TaskStatus['status']) => SETTLED_TASK_STATUSES.includes(status);
 
+/**
+ * 已完成但尚未应用的档案预览：计划仍在窗口内（或已过期）都值得给一个入口，
+ * 具体能否应用由角色页的弹窗用 `refresh-plan/latest` 判定。
+ */
+const isResumablePreviewTask = (task: TaskStatus) => {
+  if (task.task_type !== 'profile_preview' || task.status !== 'completed') return false;
+  const result = task.task_result as { applied_at?: unknown } | null;
+  // 存量任务可能没有 task_result（详情里连 plan 都没有）：没有计划就没有差异可看
+  if (!result) return false;
+  return !result.applied_at;
+};
+
 interface FloatingTaskPanelProps {
   projectId: string;
   autoRefreshInterval?: number; // 自动刷新间隔（毫秒），默认3000
@@ -42,6 +55,7 @@ export const FloatingTaskPanel: React.FC<FloatingTaskPanelProps> = ({
 }) => {
   const { message } = App.useApp();
   const { t } = useTranslation('floatingTaskPanel');
+  const navigate = useNavigate();
   const [taskList, setTaskList] = useState<TaskStatus[]>([]);
   const [loading, setLoading] = useState(false);
   const [collapsed, setCollapsed] = useState(true); // 默认收起
@@ -442,6 +456,18 @@ export const FloatingTaskPanel: React.FC<FloatingTaskPanelProps> = ({
 
                       <div style={{ marginTop: 8 }}>
                         <Space size={4}>
+                          {isResumablePreviewTask(task) && (
+                            <Button
+                              size="small"
+                              type="primary"
+                              ghost
+                              onClick={() => navigate(
+                                `/project/${projectId}/characters?resumePreview=${encodeURIComponent(task.id)}`,
+                              )}
+                            >
+                              {t('viewDiff')}
+                            </Button>
+                          )}
                           {task.can_cancel && (task.status === 'running' || task.status === 'pending') && (
                             <Popconfirm
                               title={t('cancelTaskConfirm')}
@@ -456,7 +482,9 @@ export const FloatingTaskPanel: React.FC<FloatingTaskPanelProps> = ({
                           )}
                           {task.can_delete && isSettledTaskStatus(task.status) && (
                               <Popconfirm
-                                title={t('deleteTaskConfirm')}
+                                title={isResumablePreviewTask(task)
+                                  ? t('deleteUnappliedPreviewConfirm')
+                                  : t('deleteTaskConfirm')}
                                 onConfirm={() => handleDeleteTask(task.id)}
                                 okText={t('confirm')}
                                 cancelText={t('cancel')}

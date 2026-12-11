@@ -40,4 +40,9 @@ describe('profileRefreshApi request paths', () => {
       preview_task_id: 'task-1',
     });
   });
+
+  it('queries the lightweight latest-plan endpoint for recovery', () => {
+    profileRefreshApi.latestPlan('p1');
+    expect(get).toHaveBeenCalledWith('/projects/p1/characters/refresh-plan/latest');
+  });
 });

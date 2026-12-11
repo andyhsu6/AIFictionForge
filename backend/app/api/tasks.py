@@ -51,10 +51,17 @@ def _background_task_data(task: BackgroundTask, include_result: bool = True) -> 
 
 
 def _profile_preview_summary(task: BackgroundTask) -> Optional[dict]:
-    """列表态只透出预览摘要：完整 plan 可能很大，留给详情接口。"""
+    """列表态只透出预览摘要：完整 plan 可能很大，留给详情接口。
+
+    `applied_at` 是标量，带上它前端才能在任务浮窗里判断「是否还需要提供
+    查看差异入口」；未应用时保持既有 `{"summary": ...}` 形状不变。
+    """
     result = task.task_result
     if isinstance(result, dict) and isinstance(result.get("summary"), dict):
-        return {"summary": result["summary"]}
+        summary = {"summary": result["summary"]}
+        if isinstance(result.get("applied_at"), str):
+            summary["applied_at"] = result["applied_at"]
+        return summary
     return None
 
 

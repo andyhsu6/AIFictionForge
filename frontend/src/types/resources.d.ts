@@ -1825,6 +1825,7 @@ export default interface Resources {
     "confirm": "确认",
     "delete": "删除",
     "deleteTaskConfirm": "确认删除任务记录？",
+    "deleteUnappliedPreviewConfirm": "该预览尚未应用，删除后差异计划将丢失，确认删除？",
     "empty": "暂无任务",
     "errorMessage": "错误: {{message}}",
     "gateGoToSettings": "前往设置修改模型",
@@ -1850,7 +1851,8 @@ export default interface Resources {
     "typeOutlineExpand": "大纲展开",
     "typeOutlineNew": "大纲生成",
     "typeProfilePreview": "档案预览",
-    "typeWizard": "向导创建"
+    "typeWizard": "向导创建",
+    "viewDiff": "查看差异"
   },
   "foreshadows": {
     "alert": {
@@ -3251,6 +3253,21 @@ export default interface Resources {
       "quote_not_found": "引文未命中"
     },
     "rejectionReasons": "丢弃原因",
+    "resume": {
+      "applied": "上次差异预览已应用",
+      "available": "上次差异预览已生成，约剩 {{minutes}} 分钟可应用",
+      "availableUnknown": "上次差异预览已生成，可直接查看并应用",
+      "expired": "上次差异预览已过期，请重新生成",
+      "staleReason": {
+        "expired": "已超过 1 小时有效窗口",
+        "plan_missing": "差异计划缺失或已损坏",
+        "project_changed": "预览生成后章节正文已变动",
+        "stalled": "超过 15 分钟没有进度更新"
+      },
+      "stalled": "上次预览任务长时间没有进展，可能已中断",
+      "unavailable": "上次差异预览不可用，请重新生成",
+      "view": "查看上次差异"
+    },
     "rewritten": "整段重写（旧 {{old}} 字 → 新 {{new}} 字）",
     "scopeNotice": "本次不含世界设定与组织成员关系",
     "selectEntity": "选择 {{name}} 的全部字段",

@@ -1099,3 +1099,318 @@ async def test_apply_selection_ignores_unknown_entity_and_field(harness):
             "personality": "占位旧性格",
             "background": "占位旧背景",
         }
+
+
+# --- ⑮ refresh-plan/latest：关闭页面后恢复未应用的差异预览 -------------------
+
+
+def _stored_plan(
+    *,
+    created_at: str,
+    project_signal: dict,
+    mode: str = "full",
+    from_chapter: int = 1,
+    through_chapter: int = 1,
+) -> dict:
+    """直接落库的计划桩：只保留端点判定需要的字段。"""
+    return {
+        "plan_version": 1,
+        "mode": mode,
+        "from_chapter": from_chapter,
+        "through_chapter": through_chapter,
+        "created_at": created_at,
+        "project_signal": project_signal,
+        "summary": {
+            "add": 1,
+            "change": 0,
+            "preserved": 0,
+            "rejected": 0,
+            "same": 0,
+            "entities": 1,
+            "no_mention": 0,
+            "skipped_batches": 0,
+        },
+        "skipped": [],
+        "entities": [
+            {
+                "id": "e1",
+                "name": "占位实体",
+                "kind": "character",
+                "fingerprint": "fp",
+                "fields": [],
+                "facts_delta": None,
+                "stats": {},
+            }
+        ],
+    }
+
+
+async def test_latest_plan_returns_null_without_preview(harness):
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, f"角色甲登场。{QUOTE}。")],
+        characters=[{"name": "角色甲"}],
+    )
+    async with harness.client() as client:
+        resp = await client.get(f"/projects/{PROJECT_ID}/characters/refresh-plan/latest")
+        assert resp.status_code == 200, resp.text
+        assert resp.json() is None
+
+
+async def test_latest_plan_prefers_active_task(harness):
+    """预览还在跑时先让前端接管轮询，而不是提示「重新估算」。"""
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, f"角色甲登场。{QUOTE}。")],
+        characters=[{"name": "角色甲"}],
+    )
+    async with harness.session_factory() as db:
+        db.add(
+            BackgroundTask(
+                user_id=USER_ID,
+                project_id=PROJECT_ID,
+                task_type="profile_preview",
+                status="running",
+                progress=20,
+                task_input={"mode": "full", "from_chapter": 3},
+            )
+        )
+        await db.commit()
+
+    async with harness.client() as client:
+        body = (
+            await client.get(f"/projects/{PROJECT_ID}/characters/refresh-plan/latest")
+        ).json()
+
+    assert body["status"] == "running"
+    assert body["resumable"] is True
+    assert body["mode"] == "full"
+    assert body["from_chapter"] == 3
+    assert body["summary"] is None, "进行中的任务还没有计划"
+
+
+async def test_latest_plan_marks_fresh_plan_resumable(harness):
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, f"角色甲登场。{QUOTE}。")],
+        characters=[{"name": "角色甲"}],
+    )
+    harness.ai.response = _fields_payload("角色甲", personality="占位新性格")
+
+    async with harness.client() as client:
+        task = await _preview(harness, client, mode="full")
+        body = (
+            await client.get(f"/projects/{PROJECT_ID}/characters/refresh-plan/latest")
+        ).json()
+
+    plan = task["task_result"]["plan"]
+    assert body["task_id"] == task["id"]
+    assert body["status"] == "completed"
+    assert body["resumable"] is True
+    assert body["applied_at"] is None
+    assert body["stale_reason"] is None
+    assert body["mode"] == "full"
+    assert body["through_chapter"] == 1
+    assert body["summary"] == plan["summary"]
+    assert "entities" not in body, "轻量端点不得回传计划正文"
+
+    created = datetime.fromisoformat(body["plan_created_at"])
+    expires = datetime.fromisoformat(body["expires_at"])
+    assert (expires - created).total_seconds() == 3600
+
+
+async def test_latest_plan_reports_expired_plan(harness):
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, f"角色甲登场。{QUOTE}。")],
+        characters=[{"name": "角色甲"}],
+    )
+    created = (_naive_utc_now() - timedelta(hours=2)).isoformat()
+    plan = _stored_plan(
+        created_at=created,
+        project_signal={"chapters_max_updated_at": None, "chapters_with_content": 1},
+    )
+    async with harness.session_factory() as db:
+        db.add(
+            BackgroundTask(
+                user_id=USER_ID,
+                project_id=PROJECT_ID,
+                task_type="profile_preview",
+                status="completed",
+                progress=100,
+                task_result={"summary": plan["summary"], "plan_available": True, "plan": plan},
+                completed_at=_naive_utc_now() - timedelta(hours=2),
+            )
+        )
+        await db.commit()
+
+    async with harness.client() as client:
+        body = (
+            await client.get(f"/projects/{PROJECT_ID}/characters/refresh-plan/latest")
+        ).json()
+
+    assert body["stale_reason"] == "expired"
+    assert body["resumable"] is False
+
+
+async def test_latest_plan_reports_project_changed_after_chapter_edit(harness):
+    """预览后正文变动：TTL 内也会失效，必须明确告知「章节已变化」。"""
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, f"角色甲登场。{QUOTE}。")],
+        characters=[{"name": "角色甲"}],
+    )
+    harness.ai.response = _fields_payload("角色甲", personality="占位新性格")
+
+    async with harness.client() as client:
+        task = await _preview(harness, client, mode="full")
+        plan_created = datetime.fromisoformat(task["task_result"]["plan"]["created_at"])
+
+        async with harness.session_factory() as db:
+            chapter = (
+                await db.execute(select(Chapter).where(Chapter.project_id == PROJECT_ID))
+            ).scalars().first()
+            chapter.content = f"{chapter.content}补写正文。"
+            # 显式推进更新时间：SQLite CURRENT_TIMESTAMP 只有秒级精度，
+            # 不显式设置会让「预览后立刻编辑」落在同一秒，测试不稳定。
+            chapter.updated_at = plan_created + timedelta(minutes=1)
+            await db.commit()
+
+        body = (
+            await client.get(f"/projects/{PROJECT_ID}/characters/refresh-plan/latest")
+        ).json()
+
+    assert body["stale_reason"] == "project_changed"
+    assert body["resumable"] is False
+
+
+async def test_applied_plan_is_not_resumable_and_list_exposes_applied_at(harness):
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, "角色甲登场。占位正文甲。")],
+        characters=[
+            {
+                "name": "角色甲",
+                "personality": "占位旧性格",
+                "ai_profile_snapshot": json.dumps(
+                    {"personality": "占位旧性格"}, ensure_ascii=False
+                ),
+            }
+        ],
+    )
+    harness.ai.response = _fields_payload("角色甲", personality="占位新性格")
+
+    async with harness.client() as client:
+        task = await _preview(harness, client, mode="full")
+        applied = await client.post(
+            f"/projects/{PROJECT_ID}/characters/refresh-apply",
+            json={"preview_task_id": task["id"]},
+        )
+        assert applied.status_code == 200, applied.text
+
+        body = (
+            await client.get(f"/projects/{PROJECT_ID}/characters/refresh-plan/latest")
+        ).json()
+        listed = await client.get("/tasks", params={"project_id": PROJECT_ID})
+        item = next(i for i in listed.json()["items"] if i["id"] == task["id"])
+
+    assert body["applied_at"]
+    assert body["resumable"] is False
+    assert item["task_result"]["applied_at"] == body["applied_at"]
+    assert "plan" not in item["task_result"], "列表态仍不得回传完整 plan"
+
+
+async def test_latest_plan_marks_stalled_active_task_not_resumable(harness):
+    """孤儿 pending/running（长时间无进度更新）不能被接管，否则弹窗会永久卡住。"""
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, f"角色甲登场。{QUOTE}。")],
+        characters=[{"name": "角色甲"}],
+    )
+    async with harness.session_factory() as db:
+        db.add(
+            BackgroundTask(
+                user_id=USER_ID,
+                project_id=PROJECT_ID,
+                task_type="profile_preview",
+                status="running",
+                progress=20,
+                task_input={"mode": "full", "from_chapter": 1},
+                updated_at=_naive_utc_now() - timedelta(minutes=20),
+            )
+        )
+        await db.commit()
+
+    async with harness.client() as client:
+        body = (
+            await client.get(f"/projects/{PROJECT_ID}/characters/refresh-plan/latest")
+        ).json()
+
+    assert body["status"] == "running"
+    assert body["stale_reason"] == "stalled"
+    assert body["resumable"] is False
+
+
+async def test_latest_plan_reports_missing_plan_separately_from_expiry(harness):
+    """计划正文缺失不能用「超过 1 小时」解释，必须给出独立原因。"""
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, f"角色甲登场。{QUOTE}。")],
+        characters=[{"name": "角色甲"}],
+    )
+    async with harness.session_factory() as db:
+        db.add(
+            BackgroundTask(
+                user_id=USER_ID,
+                project_id=PROJECT_ID,
+                task_type="profile_preview",
+                status="completed",
+                progress=100,
+                task_result={"summary": {"add": 1}, "plan_available": True},
+                completed_at=_naive_utc_now(),
+            )
+        )
+        await db.commit()
+
+    async with harness.client() as client:
+        body = (
+            await client.get(f"/projects/{PROJECT_ID}/characters/refresh-plan/latest")
+        ).json()
+
+    assert body["stale_reason"] == "plan_missing"
+    assert body["resumable"] is False
+    assert body["plan_created_at"] is None
+
+
+async def test_latest_plan_falls_back_to_usable_plan_when_active_task_stalled(harness):
+    """停摆的孤儿任务不能遮蔽更早那份仍在窗口内的计划。"""
+    await _seed(
+        harness.session_factory,
+        chapters=[(1, f"角色甲登场。{QUOTE}。")],
+        characters=[{"name": "角色甲"}],
+    )
+    harness.ai.response = _fields_payload("角色甲", personality="占位新性格")
+
+    async with harness.client() as client:
+        task = await _preview(harness, client, mode="full")
+        async with harness.session_factory() as db:
+            db.add(
+                BackgroundTask(
+                    user_id=USER_ID,
+                    project_id=PROJECT_ID,
+                    task_type="profile_preview",
+                    status="running",
+                    progress=20,
+                    task_input={"mode": "full", "from_chapter": 1},
+                    updated_at=_naive_utc_now() - timedelta(minutes=20),
+                )
+            )
+            await db.commit()
+
+        body = (
+            await client.get(f"/projects/{PROJECT_ID}/characters/refresh-plan/latest")
+        ).json()
+
+    assert body["task_id"] == task["id"], "应回退到可恢复的 completed 计划"
+    assert body["status"] == "completed"
+    assert body["resumable"] is True
