@@ -69,7 +69,7 @@
 
 ### 智能代理、扩展与轻量化部署
 - 🧭 **随身责编（项目 AI 助手）**：面向小说作者的对话式创作顾问，支持检索全书设定、人物、大纲、伏笔与章节一致性，并通过可视化预览确认卡安全执行轻量设定微调。
-- 🛠️ **写作技能与 MCP 插件**：内置写作技能（扫描、分析、写作、去 AI 味）对话与管理，并支持 MCP 插件扩展。
+- 🛠️ **写作技能与 MCP 插件**：内置写作技能（扫描、分析、写作、去 AI 味）对话与管理，支持 MCP 插件扩展，并提供零常驻后台的本地 `stdio` MCP Server（`python -m app.mcp_server`，详见 [docs/mcp-server.md](docs/mcp-server.md)）。
 - 🤖 **多 AI 服务商、国际化与部署**：支持 OpenAI、Gemini、Claude 及任意 OpenAI 兼容端点（仅指协议兼容；所配置的模型仍需具备 >=900,000 token 上下文窗口）；中英双语 UI 与 `content_language` 生成语言控制；支持本地、邮箱或 LinuxDO OAuth 登录；支持项目（含分卷）及角色/组织卡片导入导出；SQLite 唯一数据库 + 后端 8008 单端口服务 + `frontend/package.json` 单一版本真源（详见[发版指南](docs/releasing.md)）。
 
 ## 📸 项目预览

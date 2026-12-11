@@ -69,7 +69,7 @@
 
 ### Project Agent, Extensibility & Deployment
 - 🧭 **Project Creative Advisor (Project Agent)**: conversational story editor & lore advisor for querying chapters, outlines, characters, worldbuilding, foreshadowing, and consistency, with manual confirmation cards for lightweight lore edits.
-- 🛠️ **Writing skills & MCP plugins**: bundled writing skills (scan, analyze, write, deslop), skill chat & management, and MCP plugin integration.
+- 🛠️ **Writing skills & MCP plugins**: bundled writing skills (scan, analyze, write, deslop), skill chat & management, MCP plugin integration, and a zero-daemon local `stdio` MCP Server (`python -m app.mcp_server`, see [docs/mcp-server.md](docs/mcp-server.md)).
 - 🤖 **Multiple AI providers, i18n & lightweight deployment**: OpenAI, Gemini, Claude, and any OpenAI-compatible endpoint (protocol compatibility only; the model you configure still needs a >=900,000 token window); zh/en UI with `content_language` control; local, email, or LinuxDO OAuth login; project (including volumes) and character/organization card import/export; SQLite-only single-port (8008) deployment with `frontend/package.json` as the single version source (see [releasing guide](docs/releasing.md)).
 
 ## 📸 Project Preview

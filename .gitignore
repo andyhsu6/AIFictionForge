@@ -141,6 +141,7 @@ backend/app/**/*_test.py
 docs/*
 !docs/i18n.md
 !docs/releasing.md
+!docs/mcp-server.md
 # 交付给人和 agent 的计划/交接文档，需要被 @ 文件检索到（索引遵循 .gitignore）；
 # 原始书稿证据仍留在 .omo/，后者保持忽略。
 !docs/handoffs/
