@@ -396,6 +396,7 @@ export default function RefreshEstimateModal({
       {plan && (
         <RefreshDiffModal
           open
+          projectId={projectId}
           plan={plan}
           applying={applying}
           result={applyResult}

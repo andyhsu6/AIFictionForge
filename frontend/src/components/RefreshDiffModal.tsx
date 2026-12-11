@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Checkbox, Collapse, Drawer, Modal, Space, Tag, Typography } from 'antd';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Checkbox, Collapse, Drawer, Input, Modal, Segmented, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { profileRefreshApi } from '../services/profileRefreshService';
 import type {
   RefreshApplyResult,
   RefreshApplySelection,
@@ -11,13 +12,32 @@ import type {
 import { summarizeFieldChange } from '../utils/profileFieldDiff';
 import type { FieldChangeSummary } from '../utils/profileFieldDiff';
 
-/** 只有 add/change 行会被写入，其余（preserved/same/rejected）不可勾选。 */
-function isSelectableField(field: RefreshField): boolean {
-  return field.action === 'add' || field.action === 'change';
+type FieldDecisionMode = 'keep' | 'ai' | 'edit';
+
+interface FieldDecision {
+  mode: FieldDecisionMode;
+  customText?: string;
+}
+
+/** 有非空 AI 建议的 add/change/preserved 行支持三态操作，其余（空新值 preserved / same / rejected）只读。 */
+function isActionableField(field: RefreshField): boolean {
+  return (field.action === 'add' || field.action === 'change' || field.action === 'preserved')
+    && Boolean(field.new?.trim());
+}
+
+/** 实体级全选仅控制 add/change 行，避免一键覆写 preserved 保护字段。 */
+function isBulkSelectableField(field: RefreshField): boolean {
+  return (field.action === 'add' || field.action === 'change') && Boolean(field.new?.trim());
 }
 
 function hasQualityWarnings(field: RefreshField): boolean {
   return field.action === 'change' && Array.isArray(field.quality_warnings) && field.quality_warnings.length > 0;
+}
+
+function defaultFieldMode(field: RefreshField): FieldDecisionMode {
+  if (field.action === 'add') return 'ai';
+  if (field.action === 'change') return hasQualityWarnings(field) ? 'keep' : 'ai';
+  return 'keep';
 }
 
 function selectionKey(entityId: string, field: string): string {
@@ -85,11 +105,12 @@ function OldNewBlocks({
 
 interface RefreshDiffModalProps {
   open: boolean;
+  projectId?: string;
   plan: RefreshPlan;
   applying: boolean;
   result: RefreshApplyResult | null;
   onCancel: () => void;
-  /** 只应用用户勾选的字段；selection 非空且仅含 add/change 字段。 */
+  /** 只应用用户选中（采用 AI 或融合编辑）的字段。 */
   onApply: (selection: RefreshApplySelection[]) => void;
 }
 
@@ -112,23 +133,36 @@ const REJECTION_KEYS = [
   'org_preferences_dropped',
 ] as const;
 
-export default function RefreshDiffModal({ open, plan, applying, result, onCancel, onApply }: RefreshDiffModalProps) {
+export default function RefreshDiffModal({
+  open,
+  projectId,
+  plan,
+  applying,
+  result,
+  onCancel,
+  onApply,
+}: RefreshDiffModalProps) {
   const { t } = useTranslation('profileRefresh');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [isMobile, setIsMobile] = useState(() => window.innerWidth <= 768);
 
-  // 可应用字段的勾选状态，key = `${entityId}:${field}`；默认全选 add/change。
-  const defaultSelected = useMemo(() => {
-    const keys = new Set<string>();
+  // 可操作字段的三态决策表，key = `${entityId}:${field}`。
+  const defaultDecisions = useMemo(() => {
+    const next: Record<string, FieldDecision> = {};
     for (const entity of plan.entities) {
       for (const field of entity.fields) {
-        if (isSelectableField(field) && !hasQualityWarnings(field)) keys.add(selectionKey(entity.id, field.field));
+        if (isActionableField(field)) {
+          next[selectionKey(entity.id, field.field)] = { mode: defaultFieldMode(field) };
+        }
       }
     }
-    return keys;
+    return next;
   }, [plan]);
 
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(defaultSelected));
+  const [decisions, setDecisions] = useState<Record<string, FieldDecision>>(() => ({ ...defaultDecisions }));
+  const [mergingKeys, setMergingKeys] = useState<Record<string, boolean>>({});
+  const planSessionRef = useRef(0);
+  const mergeRequestSeqRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 768);
@@ -136,33 +170,114 @@ export default function RefreshDiffModal({ open, plan, applying, result, onCance
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // open/plan 变化时重置展开态与勾选态（默认重新全选）。
+  // open/plan 变化时重置展开态、决策态与在途融合请求序号。
   useEffect(() => {
+    planSessionRef.current += 1;
+    mergeRequestSeqRef.current = {};
+    setMergingKeys({});
     if (!open) return;
     setExpanded({});
-    setSelected(new Set(defaultSelected));
-  }, [open, defaultSelected]);
+    setDecisions({ ...defaultDecisions });
+  }, [open, defaultDecisions]);
 
-  const toggleField = (key: string) => {
-    setSelected(current => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+  const bumpMergeSeq = (fieldKey: string): number => {
+    const next = (mergeRequestSeqRef.current[fieldKey] ?? 0) + 1;
+    mergeRequestSeqRef.current[fieldKey] = next;
+    return next;
+  };
+
+  const clearMergingKey = (fieldKey: string) => {
+    setMergingKeys(current => {
+      if (!current[fieldKey]) return current;
+      const next = { ...current };
+      delete next[fieldKey];
       return next;
     });
   };
 
+  const setFieldMode = (fieldKey: string, field: RefreshField, nextMode: FieldDecisionMode) => {
+    bumpMergeSeq(fieldKey);
+    clearMergingKey(fieldKey);
+    setDecisions(current => {
+      const prev = current[fieldKey] ?? { mode: defaultFieldMode(field) };
+      const next: FieldDecision = { ...prev, mode: nextMode };
+      if (nextMode === 'edit' && next.customText === undefined) {
+        next.customText = field.old || field.new || '';
+      }
+      return { ...current, [fieldKey]: next };
+    });
+  };
+
+  const updateCustomText = (fieldKey: string, text: string) => {
+    bumpMergeSeq(fieldKey);
+    clearMergingKey(fieldKey);
+    setDecisions(current => {
+      const prev = current[fieldKey] ?? { mode: 'edit' as const };
+      return { ...current, [fieldKey]: { ...prev, mode: 'edit', customText: text } };
+    });
+  };
+
+  const handleAiMerge = async (entityId: string, field: RefreshField) => {
+    if (!projectId) return;
+    if (!field.old?.trim() || !field.new?.trim()) return;
+    const fieldKey = selectionKey(entityId, field.field);
+    const session = planSessionRef.current;
+    const seq = bumpMergeSeq(fieldKey);
+    setMergingKeys(current => ({ ...current, [fieldKey]: true }));
+    try {
+      const res = await profileRefreshApi.mergeField(projectId, {
+        entity_id: entityId,
+        field: field.field,
+        old_value: field.old ?? '',
+        new_value: field.new ?? '',
+      });
+      if (planSessionRef.current !== session || mergeRequestSeqRef.current[fieldKey] !== seq) return;
+      setDecisions(current => {
+        const existing = current[fieldKey];
+        if (!existing || existing.mode !== 'edit') return current;
+        return { ...current, [fieldKey]: { ...existing, customText: res.merged_text } };
+      });
+    } catch {
+      // 拦截器已展示本地化错误
+    } finally {
+      if (planSessionRef.current === session && mergeRequestSeqRef.current[fieldKey] === seq) {
+        clearMergingKey(fieldKey);
+      }
+    }
+  };
+
+  const actionableKeys = Object.keys(defaultDecisions);
+  const selectedCount = actionableKeys.filter(key => {
+    const mode = decisions[key]?.mode;
+    return mode === 'ai' || mode === 'edit';
+  }).length;
+  const hasEmptyEdit = actionableKeys.some(
+    key => decisions[key]?.mode === 'edit' && !(decisions[key]?.customText ?? '').trim(),
+  );
+  const isAnyMerging = Object.values(mergingKeys).some(Boolean);
+  const applyDisabled = selectedCount === 0 || hasEmptyEdit || isAnyMerging;
+
   const applySelection = () => {
-    if (selected.size === 0) return;
+    if (applyDisabled) return;
     const selection: RefreshApplySelection[] = [];
     for (const entity of plan.entities) {
       const fields: string[] = [];
+      const overrides: Record<string, string> = {};
       for (const field of entity.fields) {
-        if (!isSelectableField(field)) continue;
-        if (!selected.has(selectionKey(entity.id, field.field))) continue;
+        if (!isActionableField(field)) continue;
+        const fieldKey = selectionKey(entity.id, field.field);
+        const decision = decisions[fieldKey];
+        if (!decision || decision.mode === 'keep') continue;
         if (!fields.includes(field.field)) fields.push(field.field);
+        if (decision.mode === 'edit') {
+          overrides[field.field] = (decision.customText ?? '').trim();
+        }
       }
-      if (fields.length > 0) selection.push({ entity_id: entity.id, fields });
+      if (fields.length > 0) {
+        const item: RefreshApplySelection = { entity_id: entity.id, fields };
+        if (Object.keys(overrides).length > 0) item.overrides = overrides;
+        selection.push(item);
+      }
     }
     onApply(selection);
   };
@@ -178,6 +293,10 @@ export default function RefreshDiffModal({ open, plan, applying, result, onCance
     .join('、');
   const hasSkippedBatches = skippedBatchCount > 0 || skippedBatches.length > 0;
   const hasAnyQualityWarnings = plan.entities.some(entity => entity.fields.some(hasQualityWarnings));
+  const hasNoSnapshotPreserved = (plan.summary.preserved_no_snapshot ?? 0) > 0
+    || plan.entities.some(entity =>
+      entity.fields.some(field => field.action === 'preserved' && field.preserved_reason === 'no_snapshot'),
+    );
 
   const content = (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -210,6 +329,9 @@ export default function RefreshDiffModal({ open, plan, applying, result, onCance
           {hasAnyQualityWarnings && (
             <Alert type="warning" showIcon message={t('qualityWarningNotice')} />
           )}
+          {hasNoSnapshotPreserved && (
+            <Alert type="info" showIcon message={t('noSnapshotNotice')} />
+          )}
           <Space wrap size={[8, 8]}>
             <Tag color="blue">{t('summary.add', { count: plan.summary.add })}</Tag>
             <Tag color="orange">{t('summary.change', { count: plan.summary.change })}</Tag>
@@ -221,16 +343,23 @@ export default function RefreshDiffModal({ open, plan, applying, result, onCance
             <Typography.Text type="secondary">{t('emptyDiff')}</Typography.Text>
           ) : plan.entities.map((entity: RefreshEntity) => {
             const entityKeys = Array.from(new Set(
-              entity.fields.filter(isSelectableField).map(field => selectionKey(entity.id, field.field)),
+              entity.fields.filter(isBulkSelectableField).map(field => selectionKey(entity.id, field.field)),
             ));
-            const entitySelectedCount = entityKeys.filter(key => selected.has(key)).length;
+            const entitySelectedCount = entityKeys.filter(key => {
+              const mode = decisions[key]?.mode;
+              return mode === 'ai' || mode === 'edit';
+            }).length;
             const entityAllSelected = entityKeys.length > 0 && entitySelectedCount === entityKeys.length;
             const entityIndeterminate = entitySelectedCount > 0 && !entityAllSelected;
             const toggleEntity = () => {
-              setSelected(current => {
-                const next = new Set(current);
-                if (entityAllSelected) entityKeys.forEach(key => next.delete(key));
-                else entityKeys.forEach(key => next.add(key));
+              const targetMode: FieldDecisionMode = entityAllSelected ? 'keep' : 'ai';
+              setDecisions(current => {
+                const next = { ...current };
+                for (const key of entityKeys) {
+                  const existing = next[key];
+                  if (existing?.mode === 'edit') continue;
+                  next[key] = { ...existing, mode: targetMode };
+                }
                 return next;
               });
             };
@@ -252,38 +381,63 @@ export default function RefreshDiffModal({ open, plan, applying, result, onCance
                     const key = `${entity.id}:${index}`;
                     const isChange = field.action === 'change';
                     const isRejected = field.action === 'rejected';
-                    const isSelectable = isSelectableField(field);
+                    const isPreserved = field.action === 'preserved';
+                    const isActionable = isActionableField(field);
                     const fieldKey = selectionKey(entity.id, field.field);
+                    const decision = isActionable ? (decisions[fieldKey] ?? { mode: defaultFieldMode(field) }) : undefined;
                     const fieldLabel = t(`fields.${field.field}`, { defaultValue: field.field });
                     const changeSummary = isChange ? summarizeFieldChange(field.old, field.new) : null;
-                    const value = field.action === 'preserved'
+                    const value = isPreserved
                       ? field.old || t('emptyValue')
                       : field.action === 'same'
                         ? field.old || t('emptyValue')
                         : [field.old || t('emptyValue'), field.new || t('emptyValue')].join(' → ');
                     const isExpanded = expanded[key] ?? false;
                     const toggle = () => setExpanded(current => ({ ...current, [key]: !isExpanded }));
+                    const actionTagLabel = isPreserved
+                      ? field.preserved_reason === 'no_snapshot'
+                        ? t('actions.preservedNoSnapshot')
+                        : field.preserved_reason === 'user_edited'
+                          ? t('actions.preservedUserEdited')
+                          : t('actions.preserved')
+                      : t(`actions.${field.action}`);
+                    const showPreservedOldNew = isPreserved && isActionable && decision && decision.mode !== 'keep' && isExpanded;
+                    const customText = decision?.customText ?? '';
+                    const isEmptyEdit = decision?.mode === 'edit' && !customText.trim();
+                    const isMerging = Boolean(mergingKeys[fieldKey]);
+                    const canAiMerge = Boolean(projectId && field.old?.trim() && field.new?.trim());
                     return (
                       <div key={key} style={{ minWidth: 0 }}>
-                        <Space size={6} wrap>
-                          {isSelectable && (
-                            // 勾选只切换选中态，不触发行展开/收起。
-                            <span onClick={event => event.stopPropagation()}>
-                              <Checkbox
-                                checked={selected.has(fieldKey)}
-                                onChange={() => toggleField(fieldKey)}
-                                aria-label={t('selectField', { field: fieldLabel })}
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                          <Space size={6} wrap>
+                            <Typography.Text type="secondary">{fieldLabel}</Typography.Text>
+                            <Tag color={ACTION_COLORS[field.action]}>{actionTagLabel}</Tag>
+                            {hasQualityWarnings(field) && field.quality_warnings!.map(code => (
+                              <Tag color="gold" key={code}>
+                                {t(`qualityWarnings.${code}`, { defaultValue: code })}
+                              </Tag>
+                            ))}
+                          </Space>
+                          {isActionable && decision && (
+                            <span
+                              role="radiogroup"
+                              aria-label={t('fieldActionAria', { field: fieldLabel })}
+                              onClick={event => event.stopPropagation()}
+                            >
+                              <Segmented
+                                name={fieldKey}
+                                size="small"
+                                value={decision.mode}
+                                onChange={val => setFieldMode(fieldKey, field, val as FieldDecisionMode)}
+                                options={[
+                                  { label: t('decisions.keep'), value: 'keep' },
+                                  { label: t('decisions.ai'), value: 'ai' },
+                                  { label: t('decisions.edit'), value: 'edit' },
+                                ]}
                               />
                             </span>
                           )}
-                          <Typography.Text type="secondary">{fieldLabel}</Typography.Text>
-                          <Tag color={ACTION_COLORS[field.action]}>{t(`actions.${field.action}`)}</Tag>
-                          {hasQualityWarnings(field) && field.quality_warnings!.map(code => (
-                            <Tag color="gold" key={code}>
-                              {t(`qualityWarnings.${code}`, { defaultValue: code })}
-                            </Tag>
-                          ))}
-                        </Space>
+                        </div>
                         <div
                           onClick={toggle}
                           style={{
@@ -300,7 +454,7 @@ export default function RefreshDiffModal({ open, plan, applying, result, onCance
                           }}
                           title={t('expandValue')}
                         >
-                          {isChange && isExpanded ? (
+                          {(isChange && isExpanded) || showPreservedOldNew ? (
                             <OldNewBlocks
                               oldLabel={t('oldValue')}
                               newLabel={t('newValue')}
@@ -326,10 +480,56 @@ export default function RefreshDiffModal({ open, plan, applying, result, onCance
                             value
                           )}
                         </div>
-                        {field.action === 'preserved' && field.new && (
+                        {isPreserved && field.new && (!isActionable || decision?.mode === 'keep') && (
                           <Typography.Text type="secondary" style={{ display: 'block', marginTop: 4, overflowWrap: 'anywhere' }}>
                             {t('aiSuggestion', { suggestion: field.new })}
                           </Typography.Text>
+                        )}
+                        {isActionable && decision?.mode === 'edit' && (
+                          <div
+                            style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}
+                            onClick={event => event.stopPropagation()}
+                          >
+                            <Input.TextArea
+                              autoSize={{ minRows: 2, maxRows: 6 }}
+                              value={customText}
+                              onChange={event => updateCustomText(fieldKey, event.target.value)}
+                              placeholder={t('fusion.placeholder')}
+                              status={isEmptyEdit ? 'error' : undefined}
+                            />
+                            <Space wrap size={6}>
+                              {canAiMerge && (
+                                <Button
+                                  size="small"
+                                  type="primary"
+                                  ghost
+                                  loading={isMerging}
+                                  onClick={() => void handleAiMerge(entity.id, field)}
+                                >
+                                  {isMerging ? t('fusion.merging') : t('fusion.aiMerge')}
+                                </Button>
+                              )}
+                              {Boolean(field.old?.trim()) && (
+                                <Button
+                                  size="small"
+                                  onClick={() => updateCustomText(fieldKey, field.old ?? '')}
+                                >
+                                  {t('fusion.resetOld')}
+                                </Button>
+                              )}
+                              <Button
+                                size="small"
+                                onClick={() => updateCustomText(fieldKey, field.new ?? '')}
+                              >
+                                {t('fusion.resetAi')}
+                              </Button>
+                            </Space>
+                            {isEmptyEdit && (
+                              <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                                {t('fusion.emptyError')}
+                              </Typography.Text>
+                            )}
+                          </div>
                         )}
                       </div>
                     );
@@ -361,21 +561,21 @@ export default function RefreshDiffModal({ open, plan, applying, result, onCance
     </div>
   );
 
-  const applyButtonLabel = t('applySelected', { count: selected.size });
+  const applyButtonLabel = t('applySelected', { count: selectedCount });
 
   const footer = result ? (
     <Button type="primary" onClick={onCancel}>{t('close')}</Button>
   ) : isMobile ? (
     <Space direction="vertical" style={{ width: '100%' }}>
       <Button block onClick={onCancel}>{t('cancel')}</Button>
-      <Button block type="primary" loading={applying} onClick={applySelection} disabled={selected.size === 0}>
+      <Button block type="primary" loading={applying} onClick={applySelection} disabled={applyDisabled}>
         {applyButtonLabel}
       </Button>
     </Space>
   ) : (
     <Space>
       <Button onClick={onCancel}>{t('cancel')}</Button>
-      <Button type="primary" loading={applying} onClick={applySelection} disabled={selected.size === 0}>
+      <Button type="primary" loading={applying} onClick={applySelection} disabled={applyDisabled}>
         {applyButtonLabel}
       </Button>
     </Space>
