@@ -269,7 +269,7 @@ async def world_building_generator(
             logger.warning(f"设置默认写作风格失败: {e}，不影响项目创建")
         
         # 更新向导步骤状态为1（世界观已完成）
-        # wizard_step: 0=未开始, 1=世界观已完成, 2=职业体系已完成, 3=角色已完成, 4=大纲已完成
+        # wizard_step: 0=未开始, 1=世界观已完成, 2=角色已开始, 3=角色已完成, 4=大纲已完成
         project.wizard_step = 1
         await db.commit()
         
@@ -824,7 +824,7 @@ async def characters_generator(
         logger.info(f"  - 创建组织成员：{members_created} 条")
         
         # 更新项目的角色数量和向导步骤状态为3（角色已完成）
-        # wizard_step: 0=未开始, 1=世界观已完成, 2=职业体系已完成, 3=角色已完成, 4=大纲已完成
+        # wizard_step: 0=未开始, 1=世界观已完成, 2=角色已开始, 3=角色已完成, 4=大纲已完成
         project.character_count = len(created_characters)
         project.wizard_step = 3
         logger.info(f"✅ 更新项目角色数量: {project.character_count}")
@@ -1129,7 +1129,7 @@ async def outline_generator(
             logger.info(f"📝 细化模式：跳过章节创建，用户可在大纲页面手动展开")
         
         # 更新项目信息
-        # wizard_step: 0=未开始, 1=世界观已完成, 2=职业体系已完成, 3=角色已完成, 4=大纲已完成
+        # wizard_step: 0=未开始, 1=世界观已完成, 2=角色已开始, 3=角色已完成, 4=大纲已完成
         project.chapter_count = len(created_chapters)  # 记录实际创建的章节数
         project.narrative_perspective = narrative_perspective
         project.target_words = target_words
