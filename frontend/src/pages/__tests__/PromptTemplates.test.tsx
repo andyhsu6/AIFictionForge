@@ -94,9 +94,10 @@ describe('PromptTemplates page', () => {
 
     expect(await screen.findByText('核心模板甲')).toBeInTheDocument();
     expect(screen.queryByText('契约模板乙')).not.toBeInTheDocument();
-    expect(screen.getByText('系统契约模板')).toBeInTheDocument();
+    const contractToggle = screen.getByRole('button', { name: /系统契约模板/ });
+    expect(contractToggle).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('系统契约模板'));
+    fireEvent.click(contractToggle);
     expect(await screen.findByText('契约模板乙')).toBeInTheDocument();
   });
 

@@ -724,7 +724,7 @@ export default function PromptTemplates() {
                     <Trans ns="promptTemplates" i18nKey="usage.item2" components={{ strong: <strong />, code: <Text code /> }} />
                   </Text>
                   <Text style={{ fontSize: isMobile ? 12 : 13, display: 'block' }}>
-                    {t('usage.item3')}
+                    <Trans ns="promptTemplates" i18nKey="usage.item3" components={{ strong: <strong /> }} />
                   </Text>
                 </div>
               }
