@@ -140,6 +140,7 @@ export default function PromptInspectorTab({
 }: PromptInspectorTabProps) {
   const { message } = App.useApp();
   const { t } = useTranslation('promptTemplates');
+  const tx = t as (key: string, options?: Record<string, unknown>) => string;
   const { token } = theme.useToken();
 
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -276,12 +277,13 @@ export default function PromptInspectorTab({
     }
   };
 
-  const blockLabel = (key: string) =>
+  const blockLabel = (key: string): string =>
     (BLOCK_KEYS as readonly string[]).includes(key)
-      ? t(`inspector.blocks.${key}`)
+      ? tx(`inspector.blocks.${key}`, { defaultValue: key })
       : key;
 
-  const sceneLabel = (value: Scene) => t(`inspector.scenes.${value}`);
+  const sceneLabel = (value: Scene): string =>
+    tx(`inspector.scenes.${value}`, { defaultValue: value });
 
   const budgetTag = useMemo(() => {
     if (!response) return null;
@@ -291,7 +293,9 @@ export default function PromptInspectorTab({
     if (response.budget_source === 'cached_window') {
       return (
         <Tag color="green">
-          {t('inspector.budget.cachedWindow', { tokens: response.window_tokens })}
+          {tx('inspector.budget.cachedWindow', {
+            tokens: response.window_tokens ?? 0,
+          })}
         </Tag>
       );
     }
@@ -558,7 +562,9 @@ export default function PromptInspectorTab({
                           showIcon
                           message={
                             (ANOMALY_CODES as readonly string[]).includes(anomaly.code)
-                              ? t(`inspector.anomalies.${anomaly.code}`)
+                              ? tx(`inspector.anomalies.${anomaly.code}`, {
+                                  defaultValue: anomaly.code,
+                                })
                               : anomaly.code
                           }
                           description={
