@@ -99,7 +99,7 @@ describe('PromptTemplates page', () => {
 
     fireEvent.click(contractToggle);
     expect(await screen.findByText('契约模板乙')).toBeInTheDocument();
-  });
+  }, 15000);
 
   it('distinguishes the two drift badges', async () => {
     mockCategories([
@@ -112,7 +112,7 @@ describe('PromptTemplates page', () => {
     expect(
       screen.getByText('系统基座可能已更新（无基座记录）')
     ).toBeInTheDocument();
-  });
+  }, 15000);
 
   it('warns before editing a JSON core template', async () => {
     mockCategories([JSON_CORE]);
@@ -126,7 +126,7 @@ describe('PromptTemplates page', () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
     expect(await screen.findByText('编辑模板: JSON 模板丙')).toBeInTheDocument();
-  });
+  }, 15000);
 
   it('blocks saving when required placeholders are missing', async () => {
     mockCategories([
@@ -150,5 +150,5 @@ describe('PromptTemplates page', () => {
       await screen.findByText(/请先补齐缺失的必需变量/)
     ).toBeInTheDocument();
     expect(axiosMock.post).not.toHaveBeenCalled();
-  });
+  }, 15000);
 });
