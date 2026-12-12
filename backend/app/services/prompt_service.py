@@ -2593,7 +2593,8 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
             if not content:
                 continue
             title = (getattr(item, "title", "") or "").strip()
-            entries.append(f"- {title}：{content}" if title else f"- {content}")
+            body = content.replace("\n", "\n  ")
+            entries.append(f"- {title}：{body}" if title else f"- {body}")
         if not entries:
             return ""
         lines = ["<project_overlays priority=\"P1\">", "【项目级补充规则】", *entries]

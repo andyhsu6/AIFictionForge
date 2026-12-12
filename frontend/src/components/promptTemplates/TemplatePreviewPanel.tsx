@@ -26,12 +26,11 @@ function parseParameterNames(raw?: string | null): string[] {
 
 function extractPlaceholders(content: string): string[] {
   const found = new Set<string>();
-  const matcher = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+  const matcher = /\{([A-Za-z_][A-Za-z0-9_]*)(?=[.!:[}])/g;
   let match: RegExpExecArray | null;
   while ((match = matcher.exec(content)) !== null) {
     // 跳过 JSON 示例里的 {{...}} 转义
     if (match.index > 0 && content[match.index - 1] === '{') continue;
-    if (content[match.index + match[0].length] === '}') continue;
     found.add(match[1]);
   }
   return Array.from(found);
@@ -63,7 +62,7 @@ export default function TemplatePreviewPanel({
     setValues((prev) => {
       const next: Record<string, string> = {};
       for (const name of names) {
-        next[name] = prev[name] ?? `示例${name}`;
+        next[name] = prev[name] ?? t('preview.sampleValue', { name });
       }
       return next;
     });
@@ -71,7 +70,7 @@ export default function TemplatePreviewPanel({
     setError(null);
     // names 由 namesKey 稳定标识
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [namesKey, templateKey]);
+  }, [namesKey, templateKey, t]);
 
   const handleRender = async () => {
     try {

@@ -90,14 +90,14 @@ const CATEGORY_KEYS: Record<string, string> = {
   '自动组织引入': 'autoOrganization',
 };
 
-// 与后端同为“非转义单花括号”口径：跳过 JSON 示例里的 {{...}}
+// 与后端同为“非转义单花括号”口径：跳过 JSON 示例里的 {{...}}；
+// 支持 {x} / {x.attr} / {x[0]} / {x!r} / {x:>3}，统一取基名 x
 function extractPlaceholders(content: string): Set<string> {
   const found = new Set<string>();
-  const matcher = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+  const matcher = /\{([A-Za-z_][A-Za-z0-9_]*)(?=[.!:[}])/g;
   let match: RegExpExecArray | null;
   while ((match = matcher.exec(content)) !== null) {
     if (match.index > 0 && content[match.index - 1] === '{') continue;
-    if (content[match.index + match[0].length] === '}') continue;
     found.add(match[1]);
   }
   return found;

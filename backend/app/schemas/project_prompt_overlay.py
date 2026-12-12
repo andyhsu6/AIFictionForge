@@ -20,6 +20,16 @@ class _ContentValidated(BaseModel):
             raise ValueError("content 不能超过 800 字")
         return text
 
+    @field_validator("title", check_fields=False)
+    @classmethod
+    def _validate_title(cls, value: str) -> str:
+        text = (value or "").strip()
+        if not text:
+            raise ValueError("title 不能为空")
+        if len(text) > 200:
+            raise ValueError("title 不能超过 200 字")
+        return text
+
 
 class ProjectPromptOverlayCreate(_ContentValidated):
     """创建项目级增量规则块。"""
@@ -32,9 +42,11 @@ class ProjectPromptOverlayCreate(_ContentValidated):
 
 
 class ProjectPromptOverlayUpdate(_ContentValidated):
-    """更新项目级增量规则块（部分字段）。"""
+    """更新项目级增量规则块（部分字段）。
 
-    scope: Optional[OverlayScope] = None
+    `scope` 不在可变字段内：跨作用域迁移需要同时归一化排序，当前产品不提供。
+    """
+
     title: Optional[str] = Field(None, min_length=1, max_length=200)
     content: Optional[str] = Field(None, min_length=1)
     is_active: Optional[bool] = None

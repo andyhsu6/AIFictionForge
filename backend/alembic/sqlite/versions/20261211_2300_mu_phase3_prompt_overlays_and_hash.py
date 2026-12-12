@@ -25,15 +25,20 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    with op.batch_alter_table("prompt_templates", schema=None) as batch_op:
-        batch_op.add_column(
-            sa.Column(
-                "base_content_hash",
-                sa.String(length=32),
-                nullable=True,
-                comment="用户覆写时所基于的系统默认内容哈希",
+    inspector = sa.inspect(op.get_bind())
+    existing_columns = {
+        column["name"] for column in inspector.get_columns("prompt_templates")
+    }
+    if "base_content_hash" not in existing_columns:
+        with op.batch_alter_table("prompt_templates", schema=None) as batch_op:
+            batch_op.add_column(
+                sa.Column(
+                    "base_content_hash",
+                    sa.String(length=32),
+                    nullable=True,
+                    comment="用户覆写时所基于的系统默认内容哈希",
+                )
             )
-        )
 
     op.create_table(
         "project_prompt_overlays",
@@ -77,5 +82,10 @@ def downgrade() -> None:
     op.drop_index("idx_overlay_project_scope", table_name="project_prompt_overlays")
     op.drop_table("project_prompt_overlays")
 
-    with op.batch_alter_table("prompt_templates", schema=None) as batch_op:
-        batch_op.drop_column("base_content_hash")
+    inspector = sa.inspect(op.get_bind())
+    existing_columns = {
+        column["name"] for column in inspector.get_columns("prompt_templates")
+    }
+    if "base_content_hash" in existing_columns:
+        with op.batch_alter_table("prompt_templates", schema=None) as batch_op:
+            batch_op.drop_column("base_content_hash")

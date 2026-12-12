@@ -134,7 +134,8 @@
     "failed": "Render failed",
     "fillHint": "Fill sample values and render (required but unregistered placeholders are included automatically).",
     "noParams": "This template has no placeholders to fill",
-    "render": "Render"
+    "render": "Render",
+    "sampleValue": "Sample {{name}}"
   },
   "resetConfirm": {
     "cancel": "Cancel",

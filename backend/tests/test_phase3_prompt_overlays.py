@@ -260,6 +260,12 @@ async def test_overlay_crud_reorder_and_validation(overlay_api):
         )
         assert blank.status_code == 422
 
+        blank_title = await client.post(
+            f"/api/projects/{PROJECT_ID}/prompt-overlays",
+            json={"scope": "outline", "title": "   ", "content": "占位内容"},
+        )
+        assert blank_title.status_code == 422
+
         too_long = await client.post(
             f"/api/projects/{PROJECT_ID}/prompt-overlays",
             json={"scope": "outline", "title": "长", "content": "字" * 801},

@@ -3386,7 +3386,8 @@ export default interface Resources {
       "failed": "渲染失败",
       "fillHint": "按参数填写样例值后渲染（自动补齐正文必需但未注册的占位符）。",
       "noParams": "该模板没有可填充的占位符",
-      "render": "渲染"
+      "render": "渲染",
+      "sampleValue": "示例{{name}}"
     },
     "resetConfirm": {
       "cancel": "取消",
