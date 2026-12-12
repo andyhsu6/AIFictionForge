@@ -141,6 +141,7 @@ async def analyze_chapter(
             genre=genre,
             script_mode=script_mode,
             static_scanner=static_scanner,
+            project_id=getattr(project, "id", None),
         )
         
         if not analysis_result:

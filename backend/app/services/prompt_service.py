@@ -2585,7 +2585,43 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
         return cls.format_prompt(template, content_language=content_language, **kwargs)
 
     @staticmethod
-    def format_prompt(template: str, content_language: Optional[GenerationLanguage] = None, **kwargs) -> str:
+    def format_project_overlays_block(overlays) -> str:
+        """把活跃规则块渲染为 `<project_overlays>` 段；无有效内容返回空串。"""
+        entries = []
+        for item in overlays:
+            content = (getattr(item, "content", "") or "").strip()
+            if not content:
+                continue
+            title = (getattr(item, "title", "") or "").strip()
+            entries.append(f"- {title}：{content}" if title else f"- {content}")
+        if not entries:
+            return ""
+        lines = ["<project_overlays priority=\"P1\">", "【项目级补充规则】", *entries]
+        lines.append("</project_overlays>")
+        return "\n".join(lines)
+
+    @staticmethod
+    def inject_project_overlays(
+        prompt: str, block: str, before_marker: Optional[str] = None
+    ) -> str:
+        """把规则块插入 prompt：优先插在首个 marker 前，否则追加到末尾。"""
+        text = (block or "").strip()
+        if not text:
+            return prompt
+        if before_marker:
+            index = prompt.find(before_marker)
+            if index != -1:
+                return f"{prompt[:index]}{text}\n\n{prompt[index:]}"
+        return f"{prompt}\n{text}" if prompt else text
+
+    @staticmethod
+    def format_prompt(
+        template: str,
+        content_language: Optional[GenerationLanguage] = None,
+        project_overlays_block: str = "",
+        overlays_before_marker: Optional[str] = None,
+        **kwargs,
+    ) -> str:
         """
         格式化提示词模板
 
@@ -2636,6 +2672,9 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
             rendered = template.format(**kwargs)
         except KeyError as e:
             raise ValueError(f"缺少必需的参数: {e}")
+        rendered = PromptService.inject_project_overlays(
+            rendered, project_overlays_block, overlays_before_marker
+        )
         if content_language in ("zh", "en"):
             rendered = append_language_instruction(rendered, content_language)
         return rendered
@@ -2645,7 +2684,8 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                                         modification_instructions: str, project_context: Dict[str, Any],
                                         style_content: str, target_word_count: int,
                                         user_id: str = None, db = None,
-                                        content_language: Optional[GenerationLanguage] = None) -> str:
+                                        content_language: Optional[GenerationLanguage] = None,
+                                        project_overlays_block: str = "") -> str:
         """
         获取章节重写提示词（支持用户自定义）
 
@@ -2781,6 +2821,10 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 """)
 
         joined_prompt = "\n".join(prompt_parts)
+
+        joined_prompt = cls.inject_project_overlays(
+            joined_prompt, project_overlays_block
+        )
 
         # i18n plan todo 17：语言指令作为独立尾部段追加（模板之外，不要求模板含变量）
         if content_language in ("zh", "en"):

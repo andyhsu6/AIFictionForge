@@ -226,6 +226,7 @@ ERROR_REGISTRY: Dict[str, Tuple[str, int]] = {
     "not_found.project": ("项目不存在", 404),
     "not_found.project_chapters": ("没有找到章节", 404),
     "not_found.project_or_forbidden": ("项目不存在或无权访问", 404),
+    "not_found.prompt_overlay": ("增量规则不存在", 404),
     "not_found.prompt_template": ("模板 {{template_key}} 不存在", 404),
     "not_found.relationship": ("关系不存在", 404),
     "not_found.relationship_character": ("角色A（ID: {{character_id}}）不存在", 404),

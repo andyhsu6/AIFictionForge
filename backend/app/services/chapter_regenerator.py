@@ -3,6 +3,7 @@ from typing import Dict, Any, AsyncGenerator, Optional, List
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.ai_service import AIService
 from app.services.prompt_service import prompt_service, PromptService
+from app.services.prompt_overlay_service import load_project_overlays_block
 from app.services.language_resolver import resolve_user_generation_language
 from app.models.chapter import Chapter
 from app.models.memory import PlotAnalysis
@@ -250,6 +251,9 @@ class ChapterRegenerator:
         """构建完整的重新生成提示词"""
         # 解析最终生成语言：用户偏好 > UI 语言 > zh（重新生成请求无 per-gen 参数，todo 17）
         generation_language = await resolve_user_generation_language(db, user_id)
+        overlays_block = await load_project_overlays_block(
+            db, chapter.project_id, "chapter_rewrite"
+        )
 
         # 使用PromptService的get_chapter_regeneration_prompt方法
         # 该方法会处理自定义模板加载和完整提示词构建
@@ -264,7 +268,8 @@ class ChapterRegenerator:
             target_word_count=regenerate_request.target_word_count,
             user_id=user_id,
             db=db,
-            content_language=generation_language
+            content_language=generation_language,
+            project_overlays_block=overlays_block,
         )
     
     def calculate_content_diff(

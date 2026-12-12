@@ -113,3 +113,283 @@ async def test_delete_project_children_respects_overwrite_import(tmp_path):
             )
         ).scalar_one()
         assert left == 0
+
+
+# ============================ Task 3：CRUD + 注入 ============================
+
+from types import SimpleNamespace
+
+from fastapi import FastAPI, Request
+from httpx import ASGITransport, AsyncClient
+
+import app.models  # noqa: E402,F401
+from app.api import project_prompt_overlays as overlays_api
+from app.api.chapters import _append_generation_tail_blocks
+from app.core.errors import register_exception_handlers
+from app.database import get_db
+from app.services.language_resolver import LANGUAGE_INSTRUCTIONS
+from app.services.partial_rewrite_helpers import build_partial_rewrite_prompt
+from app.services.prompt_overlay_service import load_project_overlays_block
+from app.services.prompt_service import PromptService
+
+EN_INSTRUCTION = LANGUAGE_INSTRUCTIONS["en"]
+
+
+class ApiHarness:
+    def __init__(self, app, session_factory):
+        self.app = app
+        self.session_factory = session_factory
+
+    def client(self):
+        return AsyncClient(
+            transport=ASGITransport(app=self.app), base_url="http://test"
+        )
+
+
+@pytest.fixture
+async def overlay_api(tmp_path):
+    db_path = tmp_path / "phase3_overlay_api.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    async def override_get_db():
+        async with session_factory() as session:
+            yield session
+
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(overlays_api.router, prefix="/api")
+    app.dependency_overrides[get_db] = override_get_db
+
+    @app.middleware("http")
+    async def fake_auth(request: Request, call_next):
+        request.state.user_id = request.headers.get("x-test-user", USER_ID)
+        return await call_next(request)
+
+    try:
+        yield ApiHarness(app, session_factory)
+    finally:
+        app.dependency_overrides.clear()
+        await engine.dispose()
+
+
+async def _seed(session_factory, project_id: str, user_id: str = USER_ID):
+    async with session_factory() as db:
+        db.add(Project(id=project_id, user_id=user_id, title="占位项目"))
+        await db.commit()
+
+
+@pytest.mark.anyio
+async def test_overlay_crud_reorder_and_validation(overlay_api):
+    await _seed(overlay_api.session_factory, PROJECT_ID)
+    await _seed(overlay_api.session_factory, "proj-phase3-2")
+    await _seed(overlay_api.session_factory, "proj-phase3-other", "other-user")
+
+    async with overlay_api.client() as client:
+        first = await client.post(
+            f"/api/projects/{PROJECT_ID}/prompt-overlays",
+            json={
+                "scope": "chapter_generation",
+                "title": "视角纪律",
+                "content": "保持第三人称限知视角",
+                "is_active": True,
+            },
+        )
+        assert first.status_code == 200, first.text
+        first_body = first.json()
+        assert first_body["sort_order"] == 0
+
+        second = await client.post(
+            f"/api/projects/{PROJECT_ID}/prompt-overlays",
+            json={
+                "scope": "chapter_generation",
+                "title": "节奏",
+                "content": "每章至少两个场景转换",
+            },
+        )
+        assert second.status_code == 200, second.text
+        second_body = second.json()
+        assert second_body["sort_order"] == 1
+
+        other_scope = await client.post(
+            f"/api/projects/{PROJECT_ID}/prompt-overlays",
+            json={
+                "scope": "plot_analysis",
+                "title": "审校",
+                "content": "检查伏笔回收",
+            },
+        )
+        assert other_scope.status_code == 200
+
+        listing = (await client.get(f"/api/projects/{PROJECT_ID}/prompt-overlays")).json()
+        assert len(listing) == 3
+        filtered = (
+            await client.get(
+                f"/api/projects/{PROJECT_ID}/prompt-overlays",
+                params={"scope": "plot_analysis"},
+            )
+        ).json()
+        assert len(filtered) == 1
+
+        updated = await client.put(
+            f"/api/projects/{PROJECT_ID}/prompt-overlays/{first_body['id']}",
+            json={"content": "保持第一人称限知视角", "is_active": False},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["is_active"] is False
+
+        reorder = await client.put(
+            f"/api/projects/{PROJECT_ID}/prompt-overlays/reorder",
+            json={
+                "scope": "chapter_generation",
+                "overlay_ids": [second_body["id"], first_body["id"]],
+            },
+        )
+        assert reorder.status_code == 200, reorder.text
+        assert [row["sort_order"] for row in reorder.json()] == [0, 1]
+        assert [row["id"] for row in reorder.json()] == [
+            second_body["id"],
+            first_body["id"],
+        ]
+
+        blank = await client.post(
+            f"/api/projects/{PROJECT_ID}/prompt-overlays",
+            json={"scope": "outline", "title": "空", "content": "   "},
+        )
+        assert blank.status_code == 422
+
+        too_long = await client.post(
+            f"/api/projects/{PROJECT_ID}/prompt-overlays",
+            json={"scope": "outline", "title": "长", "content": "字" * 801},
+        )
+        assert too_long.status_code == 422
+
+        forbidden = await client.get(
+            "/api/projects/proj-phase3-other/prompt-overlays"
+        )
+        assert forbidden.status_code == 404
+        assert forbidden.json()["code"] == "not_found.project_or_forbidden"
+
+        cross_project = await client.put(
+            f"/api/projects/proj-phase3-2/prompt-overlays/{first_body['id']}",
+            json={"content": "越权"},
+        )
+        assert cross_project.status_code == 404
+        assert cross_project.json()["code"] == "not_found.prompt_overlay"
+
+        deleted = await client.delete(
+            f"/api/projects/{PROJECT_ID}/prompt-overlays/{first_body['id']}"
+        )
+        assert deleted.status_code == 200
+        assert deleted.json()["success"] is True
+
+
+def _overlay_block() -> str:
+    return PromptService.format_project_overlays_block(
+        [SimpleNamespace(title="视角纪律", content="保持第三人称限知视角")]
+    )
+
+
+def test_chapter_generation_tail_places_overlays_after_context_and_before_hard_limits():
+    block = _overlay_block()
+    result = _append_generation_tail_blocks(
+        "HEAD\n<world_context>W</world_context>",
+        established_names="ESTABLISHED",
+        world_rules="【硬红线】\n严禁越界",
+        project_overlays_block=block,
+    )
+    assert (
+        result.index("<world_context")
+        < result.index("ESTABLISHED")
+        < result.index("<project_overlays")
+        < result.index("<hard_limits")
+    )
+
+
+def test_partial_rewrite_prompt_injects_overlays_before_language():
+    block = _overlay_block()
+    result = build_partial_rewrite_prompt(
+        template=PromptService.PARTIAL_REGENERATE,
+        context_before="前文",
+        selected_text="原文",
+        context_after="后文",
+        user_instructions="改写",
+        length_requirement="相近",
+        world_rules="【硬红线】\n严禁越界",
+        content_language="en",
+        project_overlays_block=block,
+    )
+    assert result.index("<project_overlays") < result.index(EN_INSTRUCTION)
+    assert result.index("<project_overlays") < result.index("<hard_limits")
+
+
+@pytest.mark.anyio
+async def test_chapter_regeneration_prompt_injects_overlays_before_language():
+    block = _overlay_block()
+    result = await PromptService.get_chapter_regeneration_prompt(
+        chapter_number=1,
+        title="占位标题",
+        word_count=10,
+        content="占位正文",
+        modification_instructions="改写",
+        project_context={},
+        style_content="",
+        target_word_count=100,
+        content_language="en",
+        project_overlays_block=block,
+    )
+    assert result.index("<project_overlays") < result.index(EN_INSTRUCTION)
+
+
+def test_structured_templates_inject_overlays_before_output_block():
+    block = _overlay_block()
+    for key in ("OUTLINE_CREATE", "OUTLINE_EXPAND_SINGLE", "PLOT_ANALYSIS"):
+        info = PromptService.get_system_template_info(key)
+        kwargs = {name: "占位" for name in info["parameters"]}
+        rendered = PromptService.format_prompt(
+            info["content"],
+            content_language="en",
+            project_overlays_block=block,
+            overlays_before_marker="<output",
+            **kwargs,
+        )
+        assert rendered.index("<project_overlays") < rendered.index("<output"), key
+        assert rendered.index("<output") < rendered.index(EN_INSTRUCTION), key
+
+
+def test_empty_overlays_do_not_change_prompt_and_marker_falls_back_to_tail():
+    info = PromptService.get_system_template_info("CHAPTER_GENERATION")
+    kwargs = {name: "占位" for name in info["parameters"]}
+    baseline = PromptService.format_prompt(info["content"], **kwargs)
+    with_empty = PromptService.format_prompt(
+        info["content"], project_overlays_block="", **kwargs
+    )
+    assert baseline == with_empty
+    assert "<project_overlays" not in baseline
+
+    block = _overlay_block()
+    fallback = PromptService.inject_project_overlays(
+        "plain prompt", block, before_marker="<not-present"
+    )
+    assert fallback.endswith("</project_overlays>")
+
+
+@pytest.mark.anyio
+async def test_inactive_overlays_do_not_pollute_prompt(overlay_api):
+    await _seed(overlay_api.session_factory, PROJECT_ID)
+    async with overlay_api.session_factory() as db:
+        db.add(
+            ProjectPromptOverlay(
+                project_id=PROJECT_ID,
+                user_id=USER_ID,
+                scope="chapter_generation",
+                title="停用规则",
+                content="不应出现",
+                is_active=False,
+                sort_order=0,
+            )
+        )
+        await db.commit()
+        assert await load_project_overlays_block(db, PROJECT_ID, "chapter_generation") == ""

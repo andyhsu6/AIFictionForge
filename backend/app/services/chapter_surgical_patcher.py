@@ -23,6 +23,7 @@ from app.services.partial_rewrite_helpers import (
     strip_anchor_block,
 )
 from app.services.prompt_service import PromptService
+from app.services.prompt_overlay_service import load_project_overlays_block
 from app.services.repetition_detector import split_paragraphs_with_offsets
 
 __all__ = [
@@ -333,6 +334,9 @@ async def run_surgical_self_heal(
         if total_timeout_seconds is not None and total_timeout_seconds > 0
         else None
     )
+    overlays_block = await load_project_overlays_block(
+        db, project.id, "chapter_rewrite"
+    )
     for block in blocks:
         instructions = _build_block_instructions(block.targets)
         orig_len = len(block.selected_text)
@@ -346,6 +350,7 @@ async def run_surgical_self_heal(
             style_content=sanitized_style,
             world_rules=world_rules,
             content_language=content_language,
+            project_overlays_block=overlays_block,
         )
         # 统一交由 AIService 窗口分档预算管理，不再按模型名或字数硬算 max_tokens（issue #278）
         max_tokens: Optional[int] = None

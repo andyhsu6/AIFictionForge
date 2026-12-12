@@ -21,6 +21,7 @@ from app.services.ai_service import AIService
 from app.services.book_import_service import BookImportService
 from app.services.json_helper import loads_json
 from app.services.prompt_service import prompt_service, PromptService
+from app.services.prompt_overlay_service import load_project_overlays_block
 from app.services.auto_entity_policy import auto_create_missing_entities_enabled
 from app.services.plot_expansion_service import PlotExpansionService
 from app.services.language_resolver import resolve_user_generation_language
@@ -981,7 +982,11 @@ async def outline_generator(
             rules=project.world_rules or "未设定",
             characters_info=characters_info or "暂无角色信息",
             requirements=outline_requirements,
-            content_language=generation_language
+            content_language=generation_language,
+            project_overlays_block=await load_project_overlays_block(
+                db, project.id, "outline"
+            ),
+            overlays_before_marker="<output",
         )
         
         # 流式生成大纲
