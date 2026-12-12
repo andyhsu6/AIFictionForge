@@ -1,12 +1,14 @@
 """角色关系多类型与项目级关系类型的共享 helper。"""
 from __future__ import annotations
 
-from typing import Any, Iterable, Optional
+import re
+from typing import Any, Iterable, Optional, Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ApiError
+from app.models.character import Character
 from app.models.relationship import (
     CharacterRelationship,
     RelationshipType,
@@ -297,6 +299,198 @@ async def relationship_display_names(
         if rt:
             return [rt.name]
     return []
+
+
+async def relationship_display_names_batch(
+    db: AsyncSession,
+    relationships: Sequence[CharacterRelationship],
+) -> dict[str, list[str]]:
+    """批量取关系类型名（最多 2 次 SQL），替代逐条 relationship_display_names 的 N+1。
+
+    返回 {relationship_id: [类型名, ...]}；未命中类型的关系不出现在结果里。
+    """
+    rel_ids = [r.id for r in relationships if r.id]
+    if not rel_ids:
+        return {}
+
+    names: dict[str, list[str]] = {}
+    rows = (
+        await db.execute(
+            select(RelationshipTypeLink.relationship_id, RelationshipType.name)
+            .join(RelationshipType, RelationshipType.id == RelationshipTypeLink.relationship_type_id)
+            .where(RelationshipTypeLink.relationship_id.in_(rel_ids))
+            .order_by(RelationshipTypeLink.relationship_id, RelationshipType.id)
+        )
+    ).all()
+    for rel_id, name in rows:
+        names.setdefault(rel_id, []).append(name)
+
+    # legacy 兜底：仅有旧缓存列 relationship_type_id 的关系，一次性查回
+    legacy_ids = {
+        r.relationship_type_id
+        for r in relationships
+        if r.id not in names and r.relationship_type_id is not None
+    }
+    if legacy_ids:
+        id_to_name = dict(
+            (
+                await db.execute(
+                    select(RelationshipType.id, RelationshipType.name).where(
+                        RelationshipType.id.in_(legacy_ids)
+                    )
+                )
+            ).all()
+        )
+        for r in relationships:
+            if r.id not in names and r.relationship_type_id in id_to_name:
+                names[r.id] = [id_to_name[r.relationship_type_id]]
+    return names
+
+
+_CHAPTER_NOTE_RE = re.compile(r"^\[第\s*(\d+)\s*章\]\s*")
+
+
+def extract_latest_relationship_note(
+    description: Optional[str],
+    *,
+    target_chapter: Optional[int] = None,
+    max_chars: int = 60,
+) -> str:
+    """从关系 description 里取「最新且不晚于目标章」的一行动态摘要。
+
+    `character_state_update_service` 按章号顺序把 `[第N章] ...` 追加到 description 末尾，
+    因此这里不能取首行；同时必须过滤 `N >= target_chapter` 的未来章记录，避免剧透。
+    """
+    lines = [line.strip() for line in (description or "").splitlines() if line.strip()]
+    if not lines:
+        return ""
+
+    candidates: list[tuple[int, int, str]] = []
+    for idx, line in enumerate(lines):
+        match = _CHAPTER_NOTE_RE.match(line)
+        if match:
+            chapter = int(match.group(1))
+            if target_chapter is not None and chapter >= target_chapter:
+                continue
+            candidates.append((chapter, idx, line))
+        else:
+            candidates.append((-1, idx, line))
+
+    if not candidates:
+        return ""
+    _, _, note = max(candidates, key=lambda item: (item[0], item[1]))
+    if max_chars and len(note) > max_chars:
+        note = note[:max_chars]
+    return note
+
+
+async def load_and_format_character_relationships(
+    db: AsyncSession,
+    *,
+    project_id: str,
+    character_ids: Sequence[str],
+    char_name_map: Optional[dict[str, str]] = None,
+    target_chapter: Optional[int] = None,
+    max_per_character: int = 5,
+    max_description_chars: int = 60,
+) -> dict[str, list[str]]:
+    """批量装配「角色 id → 关系行文本」，供章节生成/正文分析/大纲续写共用。
+
+    规则：
+    1. 只取 status='active'（past/broken 已结束的关系不再污染提示词）；
+    2. 角色对按无向去重，同一对关系只出现一次；
+    3. 排序：本章同场角色对优先 → 有近期动态优先 → 更新时间倒序，再按上限截断；
+    4. 文本优先呈现最新有效动态（受 target_chapter 截止），relationship_name 与
+       类型名都为空时直接呈现动态，绝不输出「未知关系」空壳；
+    5. 绝不输出 intimacy_level 之类数值化设定。
+    """
+    ids = [cid for cid in dict.fromkeys(character_ids or ()) if cid]
+    if not ids:
+        return {}
+
+    rows = (
+        await db.execute(
+            select(CharacterRelationship).where(
+                CharacterRelationship.project_id == project_id,
+                CharacterRelationship.status == "active",
+                or_(
+                    CharacterRelationship.character_from_id.in_(ids),
+                    CharacterRelationship.character_to_id.in_(ids),
+                ),
+            )
+        )
+    ).scalars().all()
+    if not rows:
+        return {}
+
+    name_map: dict[str, str] = dict(char_name_map or {})
+    missing_ids = {
+        cid
+        for r in rows
+        for cid in (r.character_from_id, r.character_to_id)
+        if cid and cid not in name_map
+    }
+    if missing_ids:
+        for cid, name in (
+            await db.execute(select(Character.id, Character.name).where(Character.id.in_(missing_ids)))
+        ).all():
+            name_map[cid] = name
+
+    type_names = await relationship_display_names_batch(db, rows)
+    same_chapter_ids = set(ids)
+
+    notes: dict[str, str] = {}
+    for r in rows:
+        notes[r.id] = extract_latest_relationship_note(
+            r.description, target_chapter=target_chapter, max_chars=max_description_chars
+        )
+
+    grouped: dict[str, list[tuple]] = {cid: [] for cid in ids}
+    for r in rows:
+        for own_id, other_id in (
+            (r.character_from_id, r.character_to_id),
+            (r.character_to_id, r.character_from_id),
+        ):
+            if own_id not in grouped:
+                continue
+            note = notes.get(r.id, "")
+            label = (r.relationship_name or "").strip() or "、".join(type_names.get(r.id, []))
+            if not label and not note:
+                continue
+            updated = r.updated_at or r.created_at
+            grouped[own_id].append(
+                (
+                    0 if other_id in same_chapter_ids else 1,
+                    0 if note else 1,
+                    -updated.timestamp() if updated else 0.0,
+                    other_id,
+                    label,
+                    note,
+                )
+            )
+
+    result: dict[str, list[str]] = {}
+    for char_id, entries in grouped.items():
+        if not entries:
+            continue
+        # 同一对关系可能双向各一条，按对端去重后取排序最靠前的一条
+        entries.sort(key=lambda item: item[:4])
+        seen_other: set[str] = set()
+        lines: list[str] = []
+        for _same, _has_note, _ts, other_id, label, note in entries:
+            if other_id in seen_other:
+                continue
+            seen_other.add(other_id)
+            other_name = name_map.get(other_id) or "未命名角色"
+            if label and note:
+                lines.append(f"与{other_name}：{label}（{note}）")
+            else:
+                lines.append(f"与{other_name}：{label or note}")
+            if len(lines) >= max_per_character:
+                break
+        if lines:
+            result[char_id] = lines
+    return result
 
 
 async def relationship_display_name(

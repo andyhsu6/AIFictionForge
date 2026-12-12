@@ -35,11 +35,12 @@ from app.schemas.outline import (
 from app.services.ai_service import AIService
 from app.services.json_helper import loads_json
 from app.services.prompt_service import prompt_service, PromptService
+from app.services.auto_entity_policy import auto_create_missing_entities_enabled
 from app.services.language_resolver import resolve_user_generation_language
 from app.services.memory_service import memory_service
 from app.services.plot_expansion_service import PlotExpansionService
 from app.services.foreshadow_service import foreshadow_service
-from app.services.relationship_service import relationship_display_name
+from app.services.relationship_service import load_and_format_character_relationships
 from app.services.memory_service import memory_service
 from app.services.cascade_cleanup import delete_chapter_children
 from app.services.outline_metadata_service import normalize_characters
@@ -604,6 +605,12 @@ async def _build_outline_continue_context(
         if characters:
             char_texts = []
             char_texts.append("【角色信息】")
+            # 关系网络一次性批量装配（active 过滤 + 近期动态，避免逐人 N+1）
+            char_rel_lines = await load_and_format_character_relationships(
+                db,
+                project_id=project.id,
+                character_ids=[c.id for c in characters],
+            )
             
             for char in characters:
                 char_text = f"\n{char.name}（{'组织' if char.is_organization else '角色'}，{char.role_type}）"
@@ -620,39 +627,10 @@ async def _build_outline_continue_context(
                 if char.traits:
                     char_text += f"\n  特征标签：{char.traits}"
                 
-                # 从 character_relationships 表查询关系
-                from sqlalchemy import or_
-                rels_result = await db.execute(
-                    select(CharacterRelationship).where(
-                        CharacterRelationship.project_id == project.id,
-                        or_(
-                            CharacterRelationship.character_from_id == char.id,
-                            CharacterRelationship.character_to_id == char.id
-                        )
-                    )
-                )
-                rels = rels_result.scalars().all()
-                if rels:
-                    # 收集相关角色名称
-                    related_ids = set()
-                    for r in rels:
-                        related_ids.add(r.character_from_id)
-                        related_ids.add(r.character_to_id)
-                    related_ids.discard(char.id)
-                    if related_ids:
-                        names_result = await db.execute(
-                            select(Character.id, Character.name).where(Character.id.in_(related_ids))
-                        )
-                        name_map = {row.id: row.name for row in names_result}
-                        rel_parts = []
-                        for r in rels:
-                            if r.character_from_id == char.id:
-                                target_name = name_map.get(r.character_to_id, "未知")
-                            else:
-                                target_name = name_map.get(r.character_from_id, "未知")
-                            rel_name = await relationship_display_name(db, r)
-                            rel_parts.append(f"与{target_name}：{rel_name}")
-                        char_text += f"\n  关系网络：{'；'.join(rel_parts)}"
+                # 关系网络（循环前已批量装配）
+                rel_lines = char_rel_lines.get(char.id)
+                if rel_lines:
+                    char_text += f"\n  关系网络：{'；'.join(rel_lines)}"
                 
                 # 组织特有字段
                 if char.is_organization:
@@ -718,7 +696,8 @@ async def _check_and_create_missing_characters_from_outlines(
     db: AsyncSession,
     user_ai_service: AIService,
     user_id: str = None,
-    tracker = None
+    tracker = None,
+    auto_create: bool = False,
 ) -> dict:
     """
     大纲生成/续写后，校验structure中的characters是否存在对应角色，
@@ -739,6 +718,24 @@ async def _check_and_create_missing_characters_from_outlines(
         from app.services.auto_character_service import get_auto_character_service
         
         auto_char_service = get_auto_character_service(user_ai_service)
+
+        if not auto_create:
+            # 默认路径：只读检测候选名，绝不写库
+            missing_names = await auto_char_service.detect_missing_characters(
+                project_id=project_id,
+                outline_data_list=outline_data,
+                db=db,
+            )
+            if missing_names:
+                logger.info(
+                    f"【角色校验】未建档（仅提示，未自动创建）: {', '.join(missing_names)}"
+                )
+            return {
+                "created_count": 0,
+                "created_characters": [],
+                "created_organizations": [],
+                "missing_names": missing_names,
+            }
         
         # 定义进度回调
         async def progress_cb(message: str):
@@ -773,7 +770,8 @@ async def _check_and_create_missing_organizations_from_outlines(
     db: AsyncSession,
     user_ai_service: AIService,
     user_id: str = None,
-    tracker = None
+    tracker = None,
+    auto_create: bool = False,
 ) -> dict:
     """
     大纲生成/续写后，校验structure中的characters（type=organization）是否存在对应组织，
@@ -794,6 +792,24 @@ async def _check_and_create_missing_organizations_from_outlines(
         from app.services.auto_organization_service import get_auto_organization_service
         
         auto_org_service = get_auto_organization_service(user_ai_service)
+
+        if not auto_create:
+            # 默认路径：只读检测候选名，绝不写库
+            missing_names = await auto_org_service.detect_missing_organizations(
+                project_id=project_id,
+                outline_data_list=outline_data,
+                db=db,
+            )
+            if missing_names:
+                logger.info(
+                    f"【组织校验】未建档（仅提示，未自动创建）: {', '.join(missing_names)}"
+                )
+            return {
+                "created_count": 0,
+                "created_characters": [],
+                "created_organizations": [],
+                "missing_names": missing_names,
+            }
         
         # 定义进度回调
         async def progress_cb(message: str):
@@ -1098,7 +1114,6 @@ async def new_outline_generator(
             requirements=_merge_volume_requirements(
                 data.get("requirements") or "", volume_context
             ),
-            mcp_references="",
             content_language=generation_language
         )
         logger.debug(f"大纲生成提示词完成: prompt_length={len(prompt)}")
@@ -1298,13 +1313,19 @@ async def new_outline_generator(
                 db=db,
                 user_ai_service=user_ai_service,
                 user_id=data.get("user_id"),
-                tracker=tracker
+                tracker=tracker,
+                auto_create=auto_create_missing_entities_enabled(data),
             )
             if char_check_result["created_count"] > 0:
                 created_names = [c.name for c in char_check_result["created_characters"]]
                 yield await tracker.saving(
                     f"🎭 自动创建了 {char_check_result['created_count']} 个角色: {', '.join(created_names)}",
                     0.8
+                )
+            elif char_check_result.get("missing_names"):
+                yield await tracker.saving(
+                    f"🎭 大纲包含未建档角色（未自动创建）: {', '.join(char_check_result['missing_names'])}",
+                    0.78
                 )
         except Exception as e:
             logger.error(f"⚠️ 角色校验失败（不影响主流程）: {e}")
@@ -1318,13 +1339,19 @@ async def new_outline_generator(
                 db=db,
                 user_ai_service=user_ai_service,
                 user_id=data.get("user_id"),
-                tracker=tracker
+                tracker=tracker,
+                auto_create=auto_create_missing_entities_enabled(data),
             )
             if org_check_result["created_count"] > 0:
                 created_names = [c.name for c in org_check_result["created_organizations"]]
                 yield await tracker.saving(
                     f"🏛️ 自动创建了 {org_check_result['created_count']} 个组织: {', '.join(created_names)}",
                     0.85
+                )
+            elif org_check_result.get("missing_names"):
+                yield await tracker.saving(
+                    f"🏛️ 大纲包含未建档组织（未自动创建）: {', '.join(org_check_result['missing_names'])}",
+                    0.83
                 )
         except Exception as e:
             logger.error(f"⚠️ 组织校验失败（不影响主流程）: {e}")
@@ -1567,7 +1594,6 @@ async def continue_outline_generator(
                 requirements=_merge_volume_requirements(
                     data.get("requirements", ""), context.get("volume_context")
                 ),
-                mcp_references="",
                 content_language=generation_language
             )
             logger.debug(f"续写提示词完成: batch={batch_num + 1}, prompt_length={len(prompt)}")
@@ -1681,7 +1707,8 @@ async def continue_outline_generator(
                     db=db,
                     user_ai_service=user_ai_service,
                     user_id=user_id,
-                    tracker=tracker
+                    tracker=tracker,
+                    auto_create=auto_create_missing_entities_enabled(data),
                 )
                 if char_check_result["created_count"] > 0:
                     created_names = [c.name for c in char_check_result["created_characters"]]
@@ -1692,6 +1719,11 @@ async def continue_outline_generator(
                     # 更新角色列表（供后续批次使用）
                     characters.extend(char_check_result["created_characters"])
                     characters_info = _build_characters_info(characters)
+                elif char_check_result.get("missing_names"):
+                    yield await tracker.saving(
+                        f"🎭 第{str(batch_num + 1)}批：大纲含未建档角色（未自动创建）: {', '.join(char_check_result['missing_names'])}",
+                        (batch_num + 1) / total_batches * 0.48
+                    )
             except Exception as e:
                 logger.error(f"⚠️ 第{batch_num + 1}批角色校验失败（不影响主流程）: {e}")
             
@@ -1703,7 +1735,8 @@ async def continue_outline_generator(
                     db=db,
                     user_ai_service=user_ai_service,
                     user_id=user_id,
-                    tracker=tracker
+                    tracker=tracker,
+                    auto_create=auto_create_missing_entities_enabled(data),
                 )
                 if org_check_result["created_count"] > 0:
                     created_names = [c.name for c in org_check_result["created_organizations"]]
@@ -1714,6 +1747,11 @@ async def continue_outline_generator(
                     # 更新角色列表（组织也是Character，供后续批次使用）
                     characters.extend(org_check_result["created_organizations"])
                     characters_info = _build_characters_info(characters)
+                elif org_check_result.get("missing_names"):
+                    yield await tracker.saving(
+                        f"🏛️ 第{str(batch_num + 1)}批：大纲含未建档组织（未自动创建）: {', '.join(org_check_result['missing_names'])}",
+                        (batch_num + 1) / total_batches * 0.53
+                    )
             except Exception as e:
                 logger.error(f"⚠️ 第{batch_num + 1}批组织校验失败（不影响主流程）: {e}")
             
@@ -1858,6 +1896,11 @@ async def generate_outline_task(
     
     支持模式：
     - auto/new/continue（同 generate-stream）
+
+    请求体（dict）可选开关：
+    - auto_create_missing_entities: bool = false
+      大纲中出现未建档角色/组织时是否自动创建；默认关闭，仅提示候选名，
+      显式传 true 才恢复自动创建。
     """
     from app.services.background_task_service import background_task_service, TaskProgressTracker
     from app.database import get_engine
@@ -2108,7 +2151,6 @@ async def _run_new_outline_bg(
         requirements=_merge_volume_requirements(
             data.get("requirements") or "", volume_context
         ),
-        mcp_references="",
         content_language=generation_language
     )
 
@@ -2209,7 +2251,8 @@ async def _run_new_outline_bg(
         await _check_and_create_missing_characters_from_outlines(
             outline_data=outline_data, project_id=project_id, db=db,
             user_ai_service=user_ai_service, user_id=data.get("user_id"),
-            tracker=tracker
+            tracker=tracker,
+            auto_create=auto_create_missing_entities_enabled(data),
         )
     except Exception:
         pass
@@ -2219,7 +2262,8 @@ async def _run_new_outline_bg(
         await _check_and_create_missing_organizations_from_outlines(
             outline_data=outline_data, project_id=project_id, db=db,
             user_ai_service=user_ai_service, user_id=data.get("user_id"),
-            tracker=tracker
+            tracker=tracker,
+            auto_create=auto_create_missing_entities_enabled(data),
         )
     except Exception:
         pass
@@ -2358,7 +2402,6 @@ async def _run_continue_outline_bg(
             requirements=_merge_volume_requirements(
                 data.get("requirements", ""), context.get("volume_context")
             ),
-            mcp_references="",
             content_language=generation_language
         )
 
@@ -2423,12 +2466,14 @@ async def _run_continue_outline_bg(
             char_check_result = await _check_and_create_missing_characters_from_outlines(
                 outline_data=outline_data, project_id=project_id, db=db,
                 user_ai_service=user_ai_service, user_id=user_id,
-                tracker=tracker
+                tracker=tracker,
+                auto_create=auto_create_missing_entities_enabled(data),
             )
             org_check_result = await _check_and_create_missing_organizations_from_outlines(
                 outline_data=outline_data, project_id=project_id, db=db,
                 user_ai_service=user_ai_service, user_id=user_id,
-                tracker=tracker
+                tracker=tracker,
+                auto_create=auto_create_missing_entities_enabled(data),
             )
             if char_check_result.get("created_count", 0) or org_check_result.get("created_count", 0):
                 characters_result = await db.execute(select(Character).where(Character.project_id == project_id))
@@ -2483,7 +2528,8 @@ async def generate_outline_stream(
         "narrative_perspective": "第三人称",
         "requirements": "其他要求",
         "provider": "openai",  // 可选
-        "model": "gpt-4"  // 可选
+        "model": "gpt-4",  // 可选
+        "auto_create_missing_entities": false  // 可选：大纲含未建档角色/组织时是否自动创建，默认 false 仅提示
     }
     """
     # 验证用户权限

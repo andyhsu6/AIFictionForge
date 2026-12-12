@@ -13,7 +13,8 @@ from app.models.character import Character
 from app.models.memory import StoryMemory, PlotAnalysis
 from app.models.foreshadow import Foreshadow
 from app.models.relationship import CharacterRelationship, Organization, OrganizationMember
-from app.services.relationship_service import relationship_display_name
+from app.services.relationship_service import load_and_format_character_relationships
+from app.services.context_pack_types import ProjectContextPack
 from app.services.outline_plan_adapter import (
     from_expansion_plan,
     is_summary_from_draft_content as is_summary_from_content,
@@ -180,6 +181,7 @@ class OneToManyContext:
     # === P2-参考信息 ===
     relevant_memories: Optional[str] = None  # 始终启用（相关度>0.6）
     foreshadow_reminders: Optional[str] = None
+    reference_knowledge: Optional[str] = None  # 外部参考知识卡片（okf-grid 预留槽位）
     
     # === 元信息 ===
     context_stats: Dict[str, Any] = field(default_factory=dict)
@@ -189,12 +191,27 @@ class OneToManyContext:
         total = 0
         for field_name in ['chapter_outline', 'recent_chapters_context', 'continuation_point',
                           'full_book_context', 'world_context', 'volume_context', 'chapter_characters',
-                          'relevant_memories', 'foreshadow_reminders',
+                          'relevant_memories', 'foreshadow_reminders', 'reference_knowledge',
                           'previous_chapter_summary']:
             value = getattr(self, field_name, None)
             if value:
                 total += len(value)
         return total
+
+    def to_context_pack(self) -> ProjectContextPack:
+        """导出为统一项目上下文包（Phase 4 Prompt Inspector 的分块数据来源）。"""
+        previous_parts = [
+            part for part in (self.previous_chapter_summary, self.continuation_point) if part
+        ]
+        return ProjectContextPack(
+            world_summary=self.world_context or "",
+            characters_summary=self.chapter_characters or "",
+            outline_context=self.chapter_outline or "",
+            previous_context="\n\n".join(previous_parts),
+            memories=self.relevant_memories or "",
+            foreshadows=self.foreshadow_reminders or "",
+            reference_knowledge=self.reference_knowledge or "",
+        )
 
 
 @dataclass
@@ -236,6 +253,7 @@ class OneToOneContext:
     # === P2-参考信息 ===
     foreshadow_reminders: Optional[str] = None
     relevant_memories: Optional[str] = None  # 相关度>0.6
+    reference_knowledge: Optional[str] = None  # 外部参考知识卡片（okf-grid 预留槽位）
     
     # === 元信息 ===
     context_stats: Dict[str, Any] = field(default_factory=dict)
@@ -245,11 +263,26 @@ class OneToOneContext:
         total = 0
         for field_name in ['chapter_outline', 'recent_chapters_context', 'continuation_point', 'previous_chapter_summary',
                           'full_book_context', 'world_context', 'volume_context', 'chapter_characters', 'foreshadow_reminders',
-                          'relevant_memories']:
+                          'relevant_memories', 'reference_knowledge']:
             value = getattr(self, field_name, None)
             if value:
                 total += len(value)
         return total
+
+    def to_context_pack(self) -> ProjectContextPack:
+        """导出为统一项目上下文包（Phase 4 Prompt Inspector 的分块数据来源）。"""
+        previous_parts = [
+            part for part in (self.previous_chapter_summary, self.continuation_point) if part
+        ]
+        return ProjectContextPack(
+            world_summary=self.world_context or "",
+            characters_summary=self.chapter_characters or "",
+            outline_context=self.chapter_outline or "",
+            previous_context="\n\n".join(previous_parts),
+            memories=self.relevant_memories or "",
+            foreshadows=self.foreshadow_reminders or "",
+            reference_knowledge=self.reference_knowledge or "",
+        )
 
 
 # ==================== 全书上下文共享函数（1-N / 1-1 双模式共用） ====================
@@ -924,25 +957,14 @@ class OneToManyContextBuilder:
         characters = characters[:10]
         character_ids = [c.id for c in characters]
         
-        # === 批量查询关系数据 ===
-        rels_result = await db.execute(
-            select(CharacterRelationship).where(
-                CharacterRelationship.project_id == project.id,
-                or_(
-                    CharacterRelationship.character_from_id.in_(character_ids),
-                    CharacterRelationship.character_to_id.in_(character_ids)
-                )
-            )
+        # === 批量查询关系数据（active 过滤 / 同场优先 / 动态摘要 / 无 N+1）===
+        char_rel_lines = await load_and_format_character_relationships(
+            db,
+            project_id=project.id,
+            character_ids=character_ids,
+            char_name_map=all_char_map,
+            target_chapter=getattr(chapter, "chapter_number", None),
         )
-        all_rels = rels_result.scalars().all()
-        
-        # 按角色ID分组关系
-        char_rels_map: Dict[str, List] = {cid: [] for cid in character_ids}
-        for r in all_rels:
-            if r.character_from_id in char_rels_map:
-                char_rels_map[r.character_from_id].append(r)
-            if r.character_to_id in char_rels_map:
-                char_rels_map[r.character_to_id].append(r)
         
         # === 批量查询组织成员数据 ===
         non_org_ids = [c.id for c in characters if not c.is_organization]
@@ -1021,19 +1043,10 @@ class OneToManyContextBuilder:
                 info_lines, c, target_chapter=getattr(chapter, "chapter_number", None)
             )
             
-            # 角色关系
-            if not c.is_organization and c.id in char_rels_map:
-                rels = char_rels_map[c.id]
-                if rels:
-                    rel_parts = []
-                    for r in rels:
-                        if r.character_from_id == c.id:
-                            target_name = all_char_map.get(r.character_to_id, "未知")
-                        else:
-                            target_name = all_char_map.get(r.character_from_id, "未知")
-                        rel_name = await relationship_display_name(db, r)
-                        rel_parts.append(f"与{target_name}：{rel_name}")
-                    info_lines.append(f"  关系网络: {'；'.join(rel_parts)}")
+            # 角色关系（循环前已批量装配，含 active 过滤与近期动态）
+            rel_lines = char_rel_lines.get(c.id)
+            if not c.is_organization and rel_lines:
+                info_lines.append(f"  关系网络: {'；'.join(rel_lines)}")
             
             # 组织归属
             if not c.is_organization and c.id in org_memberships_map:
@@ -1973,6 +1986,14 @@ class OneToOneContextBuilder:
             select(Character).where(Character.id.in_(character_ids))
         )
         full_characters = {c.id: c for c in full_characters_result.scalars().all()}
+
+        # 关系信息一次性批量装配（active 过滤 + 同场优先 + 近期动态，无逐人 N+1）
+        char_rel_lines = await load_and_format_character_relationships(
+            db,
+            project_id=project_id,
+            character_ids=character_ids[:10],
+            target_chapter=target_chapter,
+        )
         
         # 构建角色信息字符串
         characters_info_parts = []
@@ -2014,39 +2035,10 @@ class OneToOneContextBuilder:
                 info_lines, c, target_chapter=target_chapter
             )
             
-            # === 角色关系信息 ===
-            if not c.is_organization:
-                from sqlalchemy import or_
-                rels_result = await db.execute(
-                    select(CharacterRelationship).where(
-                        CharacterRelationship.project_id == project_id,
-                        or_(
-                            CharacterRelationship.character_from_id == c.id,
-                            CharacterRelationship.character_to_id == c.id
-                        )
-                    )
-                )
-                rels = rels_result.scalars().all()
-                if rels:
-                    related_ids = set()
-                    for r in rels:
-                        related_ids.add(r.character_from_id)
-                        related_ids.add(r.character_to_id)
-                    related_ids.discard(c.id)
-                    if related_ids:
-                        names_result = await db.execute(
-                            select(Character.id, Character.name).where(Character.id.in_(related_ids))
-                        )
-                        name_map = {row.id: row.name for row in names_result}
-                        rel_parts = []
-                        for r in rels:
-                            if r.character_from_id == c.id:
-                                target_name = name_map.get(r.character_to_id, "未知")
-                            else:
-                                target_name = name_map.get(r.character_from_id, "未知")
-                            rel_name = await relationship_display_name(db, r)
-                            rel_parts.append(f"与{target_name}：{rel_name}")
-                        info_lines.append(f"  关系网络: {'；'.join(rel_parts)}")
+            # === 角色关系信息（循环前已批量装配）===
+            rel_lines = char_rel_lines.get(c.id)
+            if not c.is_organization and rel_lines:
+                info_lines.append(f"  关系网络: {'；'.join(rel_lines)}")
             
             # === 组织特有信息 ===
             if c.is_organization:

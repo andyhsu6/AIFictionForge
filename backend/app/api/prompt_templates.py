@@ -87,14 +87,17 @@ async def get_templates_by_category(
     # 1. 获取所有有效系统默认模板
     system_templates = PromptService.get_all_system_templates()
     valid_system_keys = {t["template_key"] for t in system_templates}
-    
+    # Phase 2：已从系统目录下架、但运行时仍按只读回退生效的旧章节模板，
+    # 其用户自定义行必须继续可见，否则会出现"界面看不到、却仍在影响生成"的幽灵模板。
+    visible_keys = valid_system_keys | set(PromptService.LEGACY_CHAPTER_GENERATION_KEYS)
+
     # 2. 查询用户自定义模板（静默过滤已下架模板幽灵行）
     result = await db.execute(
         select(PromptTemplate)
         .where(PromptTemplate.user_id == user_id)
         .order_by(PromptTemplate.category, PromptTemplate.template_key)
     )
-    user_templates = [t for t in result.scalars().all() if t.template_key in valid_system_keys]
+    user_templates = [t for t in result.scalars().all() if t.template_key in visible_keys]
     
     # 3. 构建用户自定义模板的键集合
     user_template_keys = {t.template_key for t in user_templates}
@@ -340,7 +343,8 @@ async def reset_to_default(
     
     # 验证系统默认模板是否存在
     system_template = PromptService.get_system_template_info(template_key)
-    if not system_template:
+    legacy_chapter_keys = set(PromptService.LEGACY_CHAPTER_GENERATION_KEYS)
+    if not system_template and template_key not in legacy_chapter_keys:
         raise ApiError(
             code="not_found.prompt_template",
             detail=f"系统默认模板 {template_key} 不存在",
@@ -385,12 +389,14 @@ async def export_templates(
     # 1. 获取所有有效系统默认模板
     system_templates = PromptService.get_all_system_templates()
     valid_system_keys = {t["template_key"] for t in system_templates}
-    
+    # 已下架但运行时仍生效的旧章节模板也要导出，否则用户无法备份真正在用的自定义内容
+    visible_keys = valid_system_keys | set(PromptService.LEGACY_CHAPTER_GENERATION_KEYS)
+
     # 2. 查询用户自定义模板（静默过滤已下架模板幽灵行）
     result = await db.execute(
         select(PromptTemplate).where(PromptTemplate.user_id == user_id)
     )
-    user_templates = [t for t in result.scalars().all() if t.template_key in valid_system_keys]
+    user_templates = [t for t in result.scalars().all() if t.template_key in visible_keys]
     
     # 3. 构建用户自定义模板的键集合
     user_template_keys = {t.template_key for t in user_templates}

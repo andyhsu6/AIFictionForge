@@ -5,6 +5,14 @@ from app.services.language_resolver import (
     GenerationLanguage,
     append_language_instruction,
 )
+from app.services.prompt_guardrails import (
+    CONTINUITY_GUARDRAILS,
+    PLANNING_GUARDRAILS,
+    PROSE_OUTPUT_HYGIENE_GUARDRAILS,
+    PROSE_STYLE_AND_RULE_GUARDRAILS,
+    REWRITE_NATURALIZATION_GUARDRAILS,
+    compose_guardrails,
+)
 
 
 class WritingStyleManager:
@@ -661,9 +669,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 {characters_info}
 </characters>
 
-<mcp_context priority="P2">
-{mcp_references}
-</mcp_context>
 
 <requirements priority="P1">
 【其他要求】
@@ -743,7 +748,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 在描述中使用特殊符号
 ❌ 试图在开篇完结故事
 ❌ 节奏过快，信息过载
-</constraints>"""
+</constraints>""" + "\n\n" + PLANNING_GUARDRAILS
     
     # 大纲续写提示词 V2（RTCO框架 - 简化版）
     OUTLINE_CONTINUE = """<system>
@@ -794,9 +799,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 其他要求：{requirements}
 </user_input>
 
-<mcp_context priority="P2">
-{mcp_references}
-</mcp_context>
 
 <output priority="P0">
 【输出格式】
@@ -869,14 +871,14 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 与前文矛盾或脱节
 ❌ 忽略已有角色发展
 ❌ 忽略最近大纲中的情节线索
-</constraints>"""
+</constraints>""" + "\n\n" + PLANNING_GUARDRAILS
     
-    # 章节生成 - 1-N模式（第1章）
-    CHAPTER_GENERATION_ONE_TO_MANY = """<system>
+    # 章节生成主模板：1-1 / 1-N × 首章 / 后续章 由条件区块渲染，不再维护 4 份拷贝
+    CHAPTER_GENERATION = """<system>
 你是《{project_title}》的作者，一位专注于{genre}类型的小说作者。
 </system>
 
-<task>
+<task priority="P0">
 【创作任务】
 撰写第{chapter_number}章《{chapter_title}》的完整正文。
 
@@ -890,7 +892,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 {chapter_outline}
 </outline>
 
-<characters priority="P1">
+{previous_context_block}<characters priority="P1">
 【本章角色 - 请严格遵循角色设定】
 {characters_info}
 
@@ -899,7 +901,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 - 涉及组织的情节须体现角色在组织中的身份和职位
 </characters>
 
-<foreshadow_reminders priority="P2">
+{reference_knowledge_block}<foreshadow_reminders priority="P2">
 【🎯 伏笔提醒】
 {foreshadow_reminders}
 </foreshadow_reminders>
@@ -917,16 +919,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ✅ 组织相关情节须体现成员身份和职位层级
 ✅ 篇幅按情节推进自然收束（目标约 {target_word_count} 字，±15% 内自然浮动，不强行凑字或硬性截断）
 ✅ 如有伏笔提醒，请在本章中适当埋入或回收相应伏笔
-✅ 角色对话语气、称谓须贴合其年龄、阅历、社会地位与师门/血缘/官职辈分；世界规则与战力边界须内化为动作、体感与环境细节
-
-【禁止事项】
-❌ 输出章节标题、序号等元信息
-❌ 使用"总之"、"综上所述"等AI常见总结语
-❌ 在结尾处使用开放式反问
-❌ 添加作者注释或创作说明
-❌ 原句照抄世界规则/设定参数或非剧情必需反复报年龄、成数、比例、境界
-❌ 使用震惊体/透视眼报修为、高频机械对话标签（如连续“淡淡道”“冷冷道”）或无依据降智/脸谱化抹黑配角
-❌ 为凑足字数而注水，或在情节未完时生硬截断
 </constraints>
 
 <output>
@@ -935,244 +927,17 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 无需任何前言、后记或解释性文字。
 
 现在开始创作：
-</output>"""
+</output>""" + "\n\n" + compose_guardrails(
+        PROSE_STYLE_AND_RULE_GUARDRAILS, PROSE_OUTPUT_HYGIENE_GUARDRAILS
+    )
 
-    # 章节生成 - 1-1模式（第1章）
-    CHAPTER_GENERATION_ONE_TO_ONE = """<system>
-你是《{project_title}》的作者，一位专注于{genre}类型的小说作者。
-</system>
-
-<task priority="P0">
-【创作任务】
-撰写第{chapter_number}章《{chapter_title}》的完整正文。
-
-【基本要求】
-- 建议字数：约 {target_word_count} 字（允许 ±15% 的自然浮动，以情节自然推进与完整收束为准）
-- 叙事视角：{narrative_perspective}
-</task>
-
-<outline priority="P0">
-【本章大纲】
-{chapter_outline}
-</outline>
-
-<characters priority="P1">
-【本章角色】
-{characters_info}
-</characters>
-
-<foreshadow_reminders priority="P2">
-【🎯 伏笔提醒】
-{foreshadow_reminders}
-</foreshadow_reminders>
-
-<memory priority="P2">
-【相关记忆】
-{relevant_memories}
-</memory>
-
-<constraints>
-【必须遵守】
-✅ 严格按照大纲推进情节
-✅ 保持角色性格、说话方式一致
-✅ 篇幅按情节推进自然收束（目标约 {target_word_count} 字，±15% 内自然浮动，不强行凑字或硬性截断）
-✅ 如有伏笔提醒，请在本章中适当埋入或回收相应伏笔
-✅ 角色对话语气、称谓须贴合其年龄、阅历、社会地位与师门/血缘/官职辈分；世界规则与战力边界须内化为动作、体感与环境细节
-
-【禁止事项】
-❌ 输出章节标题、序号等元信息
-❌ 使用"总之"、"综上所述"等AI常见总结语
-❌ 添加作者注释或创作说明
-❌ 原句照抄世界规则/设定参数或非剧情必需反复报年龄、成数、比例、境界
-❌ 使用震惊体/透视眼报修为、高频机械对话标签（如连续“淡淡道”“冷冷道”）或无依据降智/脸谱化抹黑配角
-❌ 为凑足字数而注水，或在情节未完时生硬截断
-</constraints>
-
-<output>
-【输出规范】
-直接输出小说正文内容，从故事场景或动作开始。
-无需任何前言、后记或解释性文字。
-
-现在开始创作：
-</output>"""
-
-    # 章节生成 - 1-1模式（第2章及以后）
-    CHAPTER_GENERATION_ONE_TO_ONE_NEXT = """<system>
-你是《{project_title}》的作者，一位专注于{genre}类型的小说作者。
-</system>
-
-<task priority="P0">
-【创作任务】
-撰写第{chapter_number}章《{chapter_title}》的完整正文。
-
-【基本要求】
-- 建议字数：约 {target_word_count} 字（允许 ±15% 的自然浮动，以情节自然推进与完整收束为准）
-- 叙事视角：{narrative_perspective}
-</task>
-
-<outline priority="P0">
-【本章大纲】
-{chapter_outline}
-</outline>
-
-<previous_chapter_summary priority="P1">
-【上一章剧情概要】
-{previous_chapter_summary}
-</previous_chapter_summary>
-
-<recent_context priority="P1">
-【最近章节摘要 - 故事脉络参考】
-{recent_chapters_context}
-</recent_context>
-
-<previous_chapter priority="P1">
-【上一章完整正文】
-{previous_chapter_content}
-</previous_chapter>
-
-<characters priority="P1">
-【本章角色】
-{characters_info}
-</characters>
-
-<foreshadow_reminders priority="P2">
-【🎯 伏笔提醒】
-{foreshadow_reminders}
-</foreshadow_reminders>
-
-<memory priority="P2">
-【相关记忆】
-{relevant_memories}
-</memory>
-
-<constraints>
-【必须遵守】
-✅ 严格按照大纲推进情节
-✅ 自然承接上一章末尾内容，保持连贯性
-✅ 保持角色性格、说话方式一致
-✅ 篇幅按情节推进自然收束（目标约 {target_word_count} 字，±15% 内自然浮动，不强行凑字或硬性截断）
-✅ 如有伏笔提醒，请在本章中适当埋入或回收相应伏笔
-✅ 角色对话语气、称谓须贴合其年龄、阅历、社会地位与师门/血缘/官职辈分；世界规则与战力边界须内化为动作、体感与环境细节
-
-【🔴 衔接与边界硬规则】
-✅ 本章第一段必须紧接上一章结尾的时间、地点、人物状态与动作继续推进
-✅ 检查本章开篇是否与"衔接锚点"内容重复
-✅ 确保本章推进到了大纲中规划的新事件
-
-【禁止事项】
-❌ 输出章节标题、序号等元信息
-❌ 使用"总之"、"综上所述"等AI常见总结语
-❌ 在结尾处使用开放式反问
-❌ 添加作者注释或创作说明
-❌ 重复上一章已发生的事件（含环境描写与心理活动）
-❌ 时间倒流、场景倒带，或重演上一章已经完成的仪式、已结束的对话
-❌ 提前抢写下一章大纲中的情节
-❌ 原句照抄世界规则/设定参数或非剧情必需反复报年龄、成数、比例、境界
-❌ 使用震惊体/透视眼报修为、高频机械对话标签（如连续“淡淡道”“冷冷道”）或无依据降智/脸谱化抹黑配角
-❌ 为凑足字数而注水，或在情节未完时生硬截断
-</constraints>
-
-<output>
-【输出规范】
-直接输出小说正文内容，从故事场景或动作开始。
-无需任何前言、后记或解释性文字。
-
-现在开始创作：
-</output>"""
-
-    # 章节生成 - 1-N模式（第2章及以后）
-    CHAPTER_GENERATION_ONE_TO_MANY_NEXT = """<system>
-你是《{project_title}》的作者，一位专注于{genre}类型的小说作者。
-</system>
-
-<task>
-【创作任务】
-撰写第{chapter_number}章《{chapter_title}》的完整正文。
-
-【基本要求】
-- 建议字数：约 {target_word_count} 字（允许 ±15% 的自然浮动，以情节自然推进与完整收束为准）
-- 叙事视角：{narrative_perspective}
-</task>
-
-<outline priority="P0">
-【本章大纲 - 必须遵循】
-{chapter_outline}
-</outline>
-
-<recent_context priority="P1">
-【最近章节规划 - 故事脉络参考】
-{recent_chapters_context}
-</recent_context>
-
-<continuation priority="P0">
-【衔接锚点 - 必须承接】
-上一章完整正文：
-「{continuation_point}」
-
-【🔴 上一章已完成剧情（禁止重复！）】
-{previous_chapter_summary}
-
-⚠️ 严重警告：
-1. 上述"已完成剧情"和"衔接锚点"是**已经写过的**内容
-2. 本章必须推进到**新的情节点**，绝对不能重新叙述已经发生的事件
-3. 本章应承接上一章最后的情境继续推进，不要复述上一章完整正文
-4. 如果上一章以对话或场景结束，请从结束后的动作、反应或场景转换开始
-</continuation>
-
-<characters priority="P1">
-【本章角色 - 请严格遵循角色设定】
-{characters_info}
-
-⚠️ 角色互动须知：
-- 角色之间的对话和行为必须符合其关系设定（如师徒、敌对等）
-- 涉及组织的情节须体现角色在组织中的身份和职位
-</characters>
-
-<foreshadow_reminders priority="P1">
-【🎯 伏笔提醒 - 需关注】
-{foreshadow_reminders}
-</foreshadow_reminders>
-
-<memory priority="P2">
-【相关记忆 - 参考】
-{relevant_memories}
-</memory>
-
-<constraints>
-【必须遵守】
-✅ 严格按照大纲推进情节
-✅ 自然承接上一章结尾，不重复已发生事件
-✅ 保持角色性格、说话方式一致
-✅ 角色互动须符合关系设定（师徒、朋友、敌对等）
-✅ 组织相关情节须体现成员身份和职位层级
-✅ 篇幅按情节推进自然收束（目标约 {target_word_count} 字，±15% 内自然浮动，不强行凑字或硬性截断）
-✅ 如有伏笔提醒，请在本章中适当埋入或回收相应伏笔
-✅ 角色对话语气、称谓须贴合其年龄、阅历、社会地位与师门/血缘/官职辈分；世界规则与战力边界须内化为动作、体感与环境细节
-
-【🔴 反重复特别指令】
-✅ 检查本章开篇是否与"衔接锚点"内容重复
-✅ 检查本章情节是否与"上一章已完成剧情"重复
-✅ 确保本章推进到了大纲中规划的新事件
-
-【禁止事项】
-❌ 输出章节标题、序号等元信息
-❌ 使用"总之"、"综上所述"等AI常见总结语
-❌ 在结尾处使用开放式反问
-❌ 添加作者注释或创作说明
-❌ 重复叙述上一章已发生的事件（包括环境描写、心理活动）
-❌ 在开篇使用"接上回"、"书接上文"等套话
-❌ 原句照抄世界规则/设定参数或非剧情必需反复报年龄、成数、比例、境界
-❌ 使用震惊体/透视眼报修为、高频机械对话标签（如连续“淡淡道”“冷冷道”）或无依据降智/脸谱化抹黑配角
-❌ 为凑足字数而注水，或在情节未完时生硬截断
-</constraints>
-
-<output>
-【输出规范】
-直接输出小说正文内容，从故事场景或动作开始。
-无需任何前言、后记或解释性文字。
-
-现在开始创作：
-</output>"""
+    # 已从系统目录下架、但旧库可能仍有用户自定义记录的章节模板键（运行时只读回退用）
+    LEGACY_CHAPTER_GENERATION_KEYS = (
+        "CHAPTER_GENERATION_ONE_TO_MANY",
+        "CHAPTER_GENERATION_ONE_TO_MANY_NEXT",
+        "CHAPTER_GENERATION_ONE_TO_ONE",
+        "CHAPTER_GENERATION_ONE_TO_ONE_NEXT",
+    )
 
     # 单个角色生成提示词 V2（RTCO框架）
     SINGLE_CHARACTER_GENERATION = """<system>
@@ -1738,6 +1503,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 时间背景：{project_world_time_period}
 地理位置：{project_world_location}
 氛围基调：{project_world_atmosphere}
+世界规则：{project_world_rules}
 </project>
 
 <characters priority="P1">
@@ -1815,7 +1581,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 剧情越界到后续大纲
 ❌ 相邻章节内容重复
 ❌ 关键事件雷同
-</constraints>"""
+</constraints>""" + "\n\n" + PLANNING_GUARDRAILS
 
     # 大纲分批展开提示词 V2（RTCO框架）
     OUTLINE_EXPAND_MULTI = """<system>
@@ -1847,6 +1613,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 时间背景：{project_world_time_period}
 地理位置：{project_world_location}
 氛围基调：{project_world_atmosphere}
+世界规则：{project_world_rules}
 </project>
 
 <characters priority="P1">
@@ -1926,7 +1693,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 剧情越界到后续大纲
 ❌ 相邻章节内容重复
 ❌ 与前序章节key_events雷同
-</constraints>"""
+</constraints>""" + "\n\n" + PLANNING_GUARDRAILS
 
     # 章节重写系统提示词 V2（RTCO框架）
     CHAPTER_REGENERATION_SYSTEM = """<system>
@@ -1959,8 +1726,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 - 如果修改指令提到"冲突"问题，重点强化矛盾和戏剧张力
 
 【硬审与自然化要求】
-- 确保角色语气/称谓贴合年龄、阅历与身份地位，去除网文震惊体、高频机械对话标签与照抄设定词的说明书感
-- **自然文学化改写**：修复问题时须转化为自然克制的文学描写与动作细节，严禁为规避问题而粗暴删光正常场景、环境或人物细节
+- 具体约束见末尾 guardrails / naturalize 段（语气称谓贴合、反照抄、反震惊体；改造时转自然文学化描写，不粗暴删光）
 </guidelines>
 
 <output>
@@ -1970,118 +1736,10 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 - 不要输出任何解释、注释或创作说明
 - 从故事内容直接开始，保持叙事的连贯性
 </output>
-"""
+""" + "\n\n" + compose_guardrails(
+        PROSE_STYLE_AND_RULE_GUARDRAILS, REWRITE_NATURALIZATION_GUARDRAILS
+    )
 
-    # 自动角色引入 - 预测性分析提示词 V2（RTCO框架）
-    AUTO_CHARACTER_ANALYSIS = """<system>
-你是专业的小说角色设计顾问，擅长预测剧情发展对角色的需求。
-</system>
-
-<task>
-【分析任务】
-预测在接下来的{chapter_count}章续写中，根据剧情发展方向和阶段，是否需要引入新角色。
-
-【重要说明】
-这是预测性分析，而非基于已生成内容的事后分析。
-</task>
-
-<project priority="P1">
-【项目信息】
-书名：{title}
-类型：{genre}
-主题：{theme}
-
-【世界观】
-时间背景：{time_period}
-地理位置：{location}
-氛围基调：{atmosphere}
-</project>
-
-<context priority="P0">
-【已有角色】
-{existing_characters}
-
-【已有章节概览】
-{all_chapters_brief}
-
-【续写计划】
-- 起始章节：第{start_chapter}章
-- 续写数量：{chapter_count}章
-- 剧情阶段：{plot_stage}
-- 发展方向：{story_direction}
-</context>
-
-<analysis_framework priority="P0">
-【预测分析维度】
-
-**1. 剧情需求预测**
-根据发展方向，哪些场景、冲突需要新角色参与？
-
-**2. 角色充分性**
-现有角色是否足以支撑即将发生的剧情？
-
-**3. 引入时机**
-新角色应该在哪个章节登场最合适？
-
-**4. 重要性判断**
-新角色对后续剧情的影响程度如何？
-
-【预测依据】
-- 剧情阶段的典型角色需求（如：高潮阶段可能需要强力对手）
-- 故事发展方向的逻辑需要（如：进入新地点需要当地角色）
-- 冲突升级的角色需求（如：更强的反派、意外的盟友）
-- 世界观扩展的需要（如：新组织、新势力的代表）
-</analysis_framework>
-
-<output priority="P0">
-【输出格式】
-返回纯JSON对象（两种情况之一）：
-
-**情况A：需要新角色**
-{{
-  "needs_new_characters": true,
-  "reason": "预测分析原因（150-200字），说明为什么即将的剧情需要新角色",
-  "character_count": 2,
-  "character_specifications": [
-    {{
-      "name": "建议的角色名字（可选）",
-      "role_description": "角色在剧情中的定位和作用（100-150字）",
-      "suggested_role_type": "supporting/antagonist/protagonist",
-      "importance": "high/medium/low",
-      "appearance_chapter": {start_chapter},
-      "key_abilities": ["能力1", "能力2"],
-      "plot_function": "在剧情中的具体功能",
-      "relationship_suggestions": [
-        {{
-          "target_character": "现有角色名",
-          "relationship_type": "建议的关系类型",
-          "reason": "为什么建立这种关系"
-        }}
-      ]
-    }}
-  ]
-}}
-
-**情况B：不需要新角色**
-{{
-  "needs_new_characters": false,
-  "reason": "现有角色足以支撑即将的剧情发展，说明理由"
-}}
-</output>
-
-<constraints>
-【必须遵守】
-✅ 这是预测性分析，面向未来剧情
-✅ 考虑剧情的自然发展和节奏
-✅ 确保引入必要性，不为引入而引入
-✅ 优先考虑角色的长期作用
-
-【禁止事项】
-❌ 输出markdown标记
-❌ 基于已生成内容做事后分析
-❌ 为了引入角色而强行引入
-❌ 设计一次性功能角色
-</constraints>"""
 
     # 自动角色引入 - 生成提示词 V2（RTCO框架）
     AUTO_CHARACTER_GENERATION = """<system>
@@ -2117,10 +1775,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 {character_specification}
 </context>
 
-<mcp_context priority="P2">
-【MCP工具参考】
-{mcp_references}
-</mcp_context>
 
 <requirements priority="P0">
 【核心要求】
@@ -2195,134 +1849,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 引用不存在的角色或组织
 </constraints>"""
 
-    # 自动组织引入 - 预测性分析提示词（RTCO框架）
-    AUTO_ORGANIZATION_ANALYSIS = """<system>
-你是专业的小说世界构建顾问，擅长预测剧情发展对组织/势力的需求。
-</system>
-
-<task>
-【分析任务】
-预测在接下来的{chapter_count}章续写中，根据剧情发展方向和阶段，是否需要引入新的组织或势力。
-
-【重要说明】
-这是预测性分析，而非基于已生成内容的事后分析。
-组织包括：帮派、门派、公司、政府机构、神秘组织、家族等。
-</task>
-
-<project priority="P1">
-【项目信息】
-书名：{title}
-类型：{genre}
-主题：{theme}
-
-【世界观】
-时间背景：{time_period}
-地理位置：{location}
-氛围基调：{atmosphere}
-</project>
-
-<context priority="P0">
-【已有组织】
-{existing_organizations}
-
-【已有角色】
-{existing_characters}
-
-【已有章节概览】
-{all_chapters_brief}
-
-【续写计划】
-- 起始章节：第{start_chapter}章
-- 续写数量：{chapter_count}章
-- 剧情阶段：{plot_stage}
-- 发展方向：{story_direction}
-</context>
-
-<analysis_framework priority="P0">
-【预测分析维度】
-
-**1. 世界观扩展需求**
-根据发展方向，是否需要新的势力或组织来丰富世界观？
-
-**2. 冲突升级需求**
-剧情是否需要新的对立势力、竞争组织或神秘集团？
-
-**3. 角色归属需求**
-现有角色是否需要加入或对抗某个新组织？
-
-**4. 剧情推动需求**
-新组织能否成为推动剧情的关键力量？
-
-**5. 引入时机**
-新组织应该在哪个章节出现最合适？
-
-【预测依据】
-- 剧情阶段的典型组织需求（如：高潮阶段可能需要强大的敌对势力）
-- 故事发展方向的逻辑需要（如：进入新地点需要当地势力）
-- 世界观完整性需要（如：权力格局需要多方势力）
-- 角色成长需要（如：主角需要加入或创建组织）
-</analysis_framework>
-
-<output priority="P0">
-【输出格式】
-返回纯JSON对象（两种情况之一）：
-
-**情况A：需要新组织**
-{{
-"needs_new_organizations": true,
-"reason": "预测分析原因（150-200字），说明为什么即将的剧情需要新组织",
-"organization_count": 1,
-"organization_specifications": [
-{{
-  "name": "建议的组织名字（可选）",
-  "organization_description": "组织在剧情中的定位和作用（100-150字）",
-  "organization_type": "帮派/门派/公司/政府/家族/神秘组织等",
-  "importance": "high/medium/low",
-  "appearance_chapter": {start_chapter},
-  "power_level": 70,
-  "plot_function": "在剧情中的具体功能",
-  "location": "组织所在地或活动区域",
-  "motto": "组织口号或宗旨（可选）",
-  "initial_members": [
-    {{
-      "character_name": "现有角色名（如需加入）",
-      "position": "职位",
-      "reason": "为什么加入"
-    }}
-  ],
-  "relationship_suggestions": [
-    {{
-      "target_organization": "已有组织名",
-      "relationship_type": "建议的关系类型（盟友/敌对/竞争/合作等）",
-      "reason": "为什么建立这种关系"
-    }}
-  ]
-}}
-]
-}}
-
-**情况B：不需要新组织**
-{{
-"needs_new_organizations": false,
-"reason": "现有组织足以支撑即将的剧情发展，说明理由"
-}}
-</output>
-
-<constraints>
-【必须遵守】
-✅ 这是预测性分析，面向未来剧情
-✅ 考虑世界观的丰富性和完整性
-✅ 确保引入必要性，不为引入而引入
-✅ 优先考虑组织的长期作用
-✅ 组织应该是推动剧情的关键力量
-
-【禁止事项】
-❌ 输出markdown标记
-❌ 基于已生成内容做事后分析
-❌ 为了引入组织而强行引入
-❌ 设计一次性功能组织
-❌ 创建与现有组织功能重复的组织
-</constraints>"""
 
     # 自动组织引入 - 生成提示词（RTCO框架）
     AUTO_ORGANIZATION_GENERATION = """<system>
@@ -2361,10 +1887,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 {organization_specification}
 </context>
 
-<mcp_context priority="P2">
-【MCP工具参考】
-{mcp_references}
-</mcp_context>
 
 <requirements priority="P0">
 【核心要求】
@@ -2493,8 +2015,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ✅ 风格一致：保持与原文相同的叙事风格、语气和人称
 ✅ 要求优先：严格执行用户的修改要求
 ✅ 字数控制：遵循字数要求
-✅ 角色语气/称谓贴合年龄、阅历与身份地位，去除网文震惊体、高频机械对话标签与照抄设定词的说明书感
-✅ 自然文学化改写：修复问题时转化为自然克制的文学描写与动作细节，严禁为规避问题而粗暴删光正常场景、环境或人物细节
 
 【禁止事项】
 ❌ 重复前文内容
@@ -2502,7 +2022,9 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 添加任何元信息或说明
 ❌ 改变叙事人称或视角
 ❌ 偏离用户的修改要求
-</constraints>"""
+</constraints>""" + "\n\n" + compose_guardrails(
+        PROSE_STYLE_AND_RULE_GUARDRAILS, REWRITE_NATURALIZATION_GUARDRAILS
+    )
 
     # 章节内续写提示词（RTCO框架）：输出为插入锚点之后的续写片段
     # content_language 与 PARTIAL_REGENERATE 相同，由 format_prompt 追加式注入，非模板占位符
@@ -2571,7 +2093,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 改变叙事视角、人称或时态
 ❌ 偏离用户的续写要求
 ❌ 为凑足字数注水，或为了接近目标字数而生硬截断
-</constraints>"""
+</constraints>""" + "\n\n" + PROSE_STYLE_AND_RULE_GUARDRAILS
 
     # 拆书导入-反向项目提炼提示词
     BOOK_IMPORT_REVERSE_PROJECT_SUGGESTION = """<system>
@@ -2770,52 +2292,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 </constraints>"""
 
     # 拆书导入专用：从分层抽样原文归纳"可量化的文笔画像"（只归纳不创作，禁止引文与专名）。
-    # 输出由 style_profile.validate_style_profile 校验、render_style_profile 确定性渲染。
-    BOOK_IMPORT_STYLE_PROFILE = """<system>
-你是资深的小说文笔分析师。你的任务是从样本原文中归纳可量化的文笔特征，只归纳、不创作。
-</system>
-
-<task>
-阅读下方样本，为这本书生成一份结构化文笔画像，供后续章节生成时模仿语感。
-</task>
-
-<rules>
-1. 只归纳样本中反复出现的特征：不评价好坏、不设计情节、不补全样本里没有出现过的写法。
-2. 严禁输出原文引文、角色名、书名、地名或任何专有名词；证据只允许写章号。
-3. do/dont **各必须 3-6 条（少于 3 条视为不合格）**，每条不超过 40 字，必须可观察可执行（含数字、比例或明确操作）；禁止只写「优美/生动/流畅/细腻/华丽」这类空泛形容词。
-4. rhetoric 0-8 条，每条 8 字以内，只写修辞手法的名称与用法。
-5. 比例字段用 0-1 的小数；句长与段落长度用字符数；不确定的数值按样本统计估计，不要填 0。
-6. 用 confidence（0-1）反映样本对全书的代表性。
-7. 整个 JSON 不超过 1500 字；不要输出 markdown、代码块或任何解释文字，只输出一个 JSON 对象。
-</rules>
-
-<input>
-【项目信息】
-书名：{title}
-类型：{genre}
-主题：{theme}
-叙事视角：{narrative_perspective}
-【样本范围】
-{sample_meta}
-【原文样本】
-{sampled_text}
-</input>
-
-<output>
-只输出下面的 JSON 对象，字段名与结构必须完全一致，不得增删字段：
-{{
-  "version": 1,
-  "confidence": 0.0,
-  "metrics": {{"avg_sentence_chars": 0, "median_sentence_chars": 0, "short_sentence_ratio": 0.0, "dialogue_ratio": 0.0, "paragraph_chars_p50": 0}},
-  "narrative": {{"pov": "视角与人称", "tense": "时态", "distance": "叙述距离（贴近人物/冷静旁观）"}},
-  "diction": {{"register": "语体（书面/口语/文白夹杂）", "concreteness": "具象程度", "idiom_density": "成语与套语密度"}},
-  "dialogue": {{"attribution": "说话人标注方式", "tag_density": "对话标签密度"}},
-  "rhetoric": ["修辞手法"],
-  "do": ["平均句长控制在 12-18 字", "对话占比约 30%", "每段不超过 150 字"],
-  "dont": ["避免连续 3 句以上超过 40 字", "避免全知视角插入评论", "避免成语堆砌"],
-  "evidence_chapters": [1]
-}}
-</output>"""
 
     # 拆书导入 v2 Map 阶段：多场景单批文笔观察（只归纳该批样本在不同场景下的写法，不输出全书总评）
     BOOK_IMPORT_STYLE_PROFILE_BATCH = """<system>
@@ -2912,6 +2388,201 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 }}
 </output>"""
 
+    # ========== 章节生成：条件区块渲染与旧自定义模板回退 ==========
+
+    @classmethod
+    def build_chapter_previous_context_block(
+        cls,
+        outline_mode: str,
+        continuation_point: Optional[str],
+        previous_chapter_summary: Optional[str],
+        recent_chapters_context: Optional[str],
+    ) -> str:
+        """构建"承接上一章"条件区块：无前文时整体为空串（不留空标签）。
+
+        首章（既无锚点也无摘要）返回 ""，由模板内联占位符直接落空；
+        后续章返回「衔接锚点 + 上一章概要 + 最近章节摘要 + 衔接硬规则」。
+        """
+        anchor = (continuation_point or "").strip()
+        summary = (previous_chapter_summary or "").strip()
+        recent = (recent_chapters_context or "").strip()
+        if not anchor and not summary:
+            return ""
+
+        body_parts = []
+        if anchor:
+            body_parts.append(
+                "【衔接锚点 - 必须承接】\n"
+                f"上一章尾段：\n「{anchor}」"
+            )
+        if summary:
+            body_parts.append(
+                '<previous_chapter_summary priority="P1">\n'
+                f"【上一章剧情概要】\n{summary}\n"
+                "</previous_chapter_summary>"
+            )
+        if recent:
+            body_parts.append(
+                '<recent_context priority="P1">\n'
+                f"【最近章节摘要 - 故事脉络参考】\n{recent}\n"
+                "</recent_context>"
+            )
+        body_parts.append(CONTINUITY_GUARDRAILS)
+        # 尾部换行：模板里占位符紧贴下一个区块，空值时正好只留下一个空行
+        return (
+            '<previous_context priority="P0">\n'
+            + "\n\n".join(body_parts)
+            + "\n</previous_context>\n"
+        )
+
+    @classmethod
+    def build_reference_knowledge_block(cls, reference_knowledge: Optional[str]) -> str:
+        """构建外部参考知识区块（okf-grid 预留槽位）：空白时返回空串。"""
+        text = (reference_knowledge or "").strip()
+        if not text:
+            return ""
+        return (
+            '<reference_knowledge priority="P2">\n'
+            f"【外部参考资料 - 仅作背景，勿原句照抄】\n{text}\n"
+            "</reference_knowledge>\n"
+        )
+
+    @classmethod
+    async def get_chapter_generation_template(
+        cls,
+        outline_mode: str,
+        has_previous: bool,
+        user_id: Optional[str] = None,
+        db: Any = None,
+    ) -> tuple:
+        """解析章节生成模板：用户自定义 CHAPTER_GENERATION → 用户自定义旧 key → 系统默认。
+
+        Returns:
+            (template_content, resolved_key)
+        """
+        if not user_id or db is None:
+            return cls.CHAPTER_GENERATION, "CHAPTER_GENERATION"
+
+        if outline_mode == "one-to-one":
+            legacy_key = (
+                "CHAPTER_GENERATION_ONE_TO_ONE_NEXT"
+                if has_previous
+                else "CHAPTER_GENERATION_ONE_TO_ONE"
+            )
+        else:
+            legacy_key = (
+                "CHAPTER_GENERATION_ONE_TO_MANY_NEXT"
+                if has_previous
+                else "CHAPTER_GENERATION_ONE_TO_MANY"
+            )
+
+        from sqlalchemy import select
+
+        from app.models.prompt_template import PromptTemplate
+        from app.logger import get_logger
+
+        logger = get_logger(__name__)
+
+        # 单次查询取全部候选，避免串行 get_template 的多次往返与 INFO 噪音
+        result = await db.execute(
+            select(PromptTemplate).where(
+                PromptTemplate.user_id == user_id,
+                PromptTemplate.template_key.in_(["CHAPTER_GENERATION", legacy_key]),
+                PromptTemplate.is_active == True,  # noqa: E712
+            )
+        )
+        rows = {row.template_key: row for row in result.scalars().all()}
+
+        unified = rows.get("CHAPTER_GENERATION")
+        if unified is not None:
+            return unified.template_content, "CHAPTER_GENERATION"
+
+        legacy = rows.get(legacy_key)
+        if legacy is not None:
+            logger.warning(
+                f"⚠️ 检测到已下架的章节模板自定义记录，按只读回退继续生效: "
+                f"user_id={user_id}, template_key={legacy_key} → 建议迁移到 CHAPTER_GENERATION"
+            )
+            return legacy.template_content, legacy_key
+
+        return cls.CHAPTER_GENERATION, "CHAPTER_GENERATION"
+
+    @classmethod
+    async def render_chapter_generation_prompt(
+        cls,
+        *,
+        outline_mode: str,
+        project_title: str,
+        genre: str,
+        chapter_number: int,
+        chapter_title: str,
+        chapter_outline: str,
+        target_word_count: int,
+        narrative_perspective: str,
+        characters_info: str,
+        foreshadow_reminders: str = "",
+        relevant_memories: str = "",
+        continuation_point: Optional[str] = None,
+        previous_chapter_content: Optional[str] = None,
+        previous_chapter_summary: Optional[str] = None,
+        recent_chapters_context: Optional[str] = None,
+        reference_knowledge: Optional[str] = None,
+        user_id: Optional[str] = None,
+        db: Any = None,
+        content_language: Optional[GenerationLanguage] = None,
+    ) -> str:
+        """章节正文生成的唯一提示词入口（1-1 / 1-N × 首章 / 后续章）。
+
+        统一模板走条件区块渲染；命中旧自定义 key 时按旧占位符兼容渲染
+        （1-N NEXT 用 continuation_point，1-1 NEXT 用 previous_chapter_content，两者同源）。
+        """
+        anchor = (continuation_point or "").strip() or (previous_chapter_content or "").strip()
+        has_previous = bool(anchor or (previous_chapter_summary or "").strip())
+
+        template, resolved_key = await cls.get_chapter_generation_template(
+            outline_mode, has_previous, user_id, db
+        )
+
+        kwargs = dict(
+            project_title=project_title,
+            genre=genre,
+            chapter_number=chapter_number,
+            chapter_title=chapter_title,
+            chapter_outline=chapter_outline,
+            target_word_count=target_word_count,
+            narrative_perspective=narrative_perspective,
+            characters_info=characters_info,
+            foreshadow_reminders=foreshadow_reminders or "暂无需要关注的伏笔",
+            relevant_memories=relevant_memories or "暂无相关记忆",
+            continuation_point=anchor,
+            previous_chapter_content=anchor,
+            previous_chapter_summary=(previous_chapter_summary or "").strip()
+            or ("（无上一章摘要）" if has_previous else ""),
+            recent_chapters_context=(recent_chapters_context or "").strip(),
+        )
+
+        if resolved_key == "CHAPTER_GENERATION":
+            kwargs["previous_context_block"] = cls.build_chapter_previous_context_block(
+                outline_mode=outline_mode,
+                continuation_point=anchor,
+                previous_chapter_summary=previous_chapter_summary,
+                recent_chapters_context=recent_chapters_context,
+            )
+            kwargs["reference_knowledge_block"] = cls.build_reference_knowledge_block(
+                reference_knowledge
+            )
+            if has_previous and not kwargs["previous_context_block"].strip():
+                # 生成路径漏建区块会导致"后续章拿到首章式提示词"且无任何信号，必须留痕
+                from app.logger import get_logger
+
+                get_logger(__name__).error(
+                    "章节生成条件区块为空但检测到前文: "
+                    f"chapter={chapter_number}, outline_mode={outline_mode}"
+                )
+            return cls.format_prompt(template, content_language=content_language, **kwargs)
+
+        return cls.format_prompt(template, content_language=content_language, **kwargs)
+
     @staticmethod
     def format_prompt(template: str, content_language: Optional[GenerationLanguage] = None, **kwargs) -> str:
         """
@@ -2941,6 +2612,25 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
         # Phase 1b：职业体系已退役，旧自定义模板若残留 {chapter_careers} 占位符补空串，避免 KeyError
         if "{chapter_careers}" in template and "chapter_careers" not in kwargs:
             kwargs["chapter_careers"] = ""
+        # Phase 2：MCP Client 已下架，旧自定义模板残留 {mcp_references} 时补空串
+        if "{mcp_references}" in template and "mcp_references" not in kwargs:
+            kwargs["mcp_references"] = ""
+        # Phase 2：章节生成条件区块与旧模板占位符兜底（预览只传部分参数时也不能渲染失败）
+        for optional_placeholder in (
+            "previous_context_block",
+            "reference_knowledge_block",
+            "continuity_guardrails_block",
+            "previous_chapter_content",
+            "previous_chapter_summary",
+            "recent_chapters_context",
+            "continuation_point",
+        ):
+            token = "{" + optional_placeholder + "}"
+            if token in template and optional_placeholder not in kwargs:
+                kwargs[optional_placeholder] = ""
+        # 旧自定义大纲展开模板没有世界规则占位符时，也不因新增占位符而失败
+        if "{project_world_rules}" in template and "project_world_rules" not in kwargs:
+            kwargs["project_world_rules"] = "未设定"
         try:
             rendered = template.format(**kwargs)
         except KeyError as e:
@@ -3220,15 +2910,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                     "start_chapter", "end_chapter", "expected_count", "chapters_text"
                 ]
             },
-            "BOOK_IMPORT_STYLE_PROFILE": {
-                "name": "拆书导入-文笔画像抽取（v1兼容）",
-                "category": "拆书导入",
-                "description": "从分层抽样的原文样本归纳可量化的文笔画像（只归纳不创作，禁止引文与专名）",
-                "parameters": [
-                    "title", "genre", "theme", "narrative_perspective",
-                    "sampled_text", "sample_meta"
-                ]
-            },
             "BOOK_IMPORT_STYLE_PROFILE_BATCH": {
                 "name": "拆书导入-多场景批次文笔观察",
                 "category": "拆书导入",
@@ -3270,7 +2951,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                 "category": "大纲生成",
                 "description": "根据项目信息生成完整的章节大纲",
                 "parameters": ["title", "theme", "genre", "chapter_count", "narrative_perspective", "target_words", 
-                             "time_period", "location", "atmosphere", "rules", "characters_info", "requirements", "mcp_references"]
+                             "time_period", "location", "atmosphere", "rules", "characters_info", "requirements"]
             },
             "OUTLINE_CONTINUE": {
                 "name": "大纲续写",
@@ -3278,38 +2959,16 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                 "description": "基于已有章节续写大纲",
                 "parameters": ["title", "theme", "genre", "narrative_perspective", "chapter_count", "time_period", 
                              "location", "atmosphere", "rules", "characters_info", "current_chapter_count", 
-                             "all_chapters_brief", "recent_plot", "memory_context", "mcp_references", 
+                             "all_chapters_brief", "recent_plot", "memory_context", 
                              "plot_stage_instruction", "start_chapter", "end_chapter", "story_direction", "requirements"]
             },
-            "CHAPTER_GENERATION_ONE_TO_MANY": {
-                "name": "章节创作-1-N模式（第1章）",
+            "CHAPTER_GENERATION": {
+                "name": "章节创作",
                 "category": "章节创作",
-                "description": "1-N模式：根据大纲创作章节内容（用于第1章，无前置章节）",
+                "description": "按大纲创作章节正文（首章/后续章、1-1/1-N 由条件区块自动渲染）",
                 "parameters": ["project_title", "genre", "chapter_number", "chapter_title", "chapter_outline",
-                             "target_word_count", "narrative_perspective", "characters_info"]
-            },
-            "CHAPTER_GENERATION_ONE_TO_MANY_NEXT": {
-                "name": "章节创作-1-N模式（第2章及以后）",
-                "category": "章节创作",
-                "description": "1-N模式：基于前置章节内容创作新章节（用于第2章及以后）",
-                "parameters": ["project_title", "genre", "chapter_number", "chapter_title", "chapter_outline",
-                             "target_word_count", "narrative_perspective", "characters_info", "continuation_point",
-                             "foreshadow_reminders", "relevant_memories", "story_skeleton", "previous_chapter_summary"]
-            },
-            "CHAPTER_GENERATION_ONE_TO_ONE": {
-                "name": "章节创作-1-1模式（第1章）",
-                "category": "章节创作",
-                "description": "1-1模式：章节创作（用于第1章，无前置章节）",
-                "parameters": ["project_title", "genre", "chapter_number", "chapter_title", "chapter_outline",
-                             "target_word_count", "narrative_perspective", "characters_info"]
-            },
-            "CHAPTER_GENERATION_ONE_TO_ONE_NEXT": {
-                "name": "章节创作-1-1模式（第2章及以后）",
-                "category": "章节创作",
-                "description": "1-1模式：基于上一章内容创作新章节（用于第2章及以后）",
-                "parameters": ["project_title", "genre", "chapter_number", "chapter_title", "chapter_outline",
-                             "target_word_count", "narrative_perspective", "previous_chapter_content",
-                             "characters_info", "foreshadow_reminders", "relevant_memories"]
+                               "target_word_count", "narrative_perspective", "characters_info",
+                               "foreshadow_reminders", "relevant_memories"]
             },
             "CHAPTER_REGENERATION_SYSTEM": {
                 "name": "章节重写系统提示",
@@ -3358,33 +3017,19 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                              "context_info", "previous_context", "strategy_instruction", "start_index", 
                              "end_index", "target_chapter_count", "scene_instruction", "scene_field"]
             },
-            "AUTO_CHARACTER_ANALYSIS": {
-                "name": "自动角色分析",
-                "category": "自动角色引入",
-                "description": "分析新生成的大纲，判断是否需要引入新角色",
-                "parameters": ["title", "genre", "theme", "time_period", "location", "atmosphere",
-                             "existing_characters", "new_outlines", "start_chapter", "end_chapter"]
-            },
             "AUTO_CHARACTER_GENERATION": {
                 "name": "自动角色生成",
                 "category": "自动角色引入",
                 "description": "根据剧情需求自动生成新角色的完整设定",
                 "parameters": ["title", "genre", "theme", "time_period", "location", "atmosphere", "rules",
-                             "existing_characters", "plot_context", "character_specification", "mcp_references"]
-            },
-            "AUTO_ORGANIZATION_ANALYSIS": {
-                "name": "自动组织分析",
-                "category": "自动组织引入",
-                "description": "分析新生成的大纲，判断是否需要引入新组织",
-                "parameters": ["title", "genre", "theme", "time_period", "location", "atmosphere",
-                             "existing_organizations", "existing_characters", "all_chapters_brief", "start_chapter", "chapter_count", "plot_stage", "story_direction"]
+                             "existing_characters", "plot_context", "character_specification"]
             },
             "AUTO_ORGANIZATION_GENERATION": {
                 "name": "自动组织生成",
                 "category": "自动组织引入",
                 "description": "根据剧情需求自动生成新组织的完整设定",
                 "parameters": ["title", "genre", "theme", "time_period", "location", "atmosphere", "rules",
-                             "existing_organizations", "existing_characters", "plot_context", "organization_specification", "mcp_references"]
+                             "existing_organizations", "existing_characters", "plot_context", "organization_specification"]
             }
         }
         

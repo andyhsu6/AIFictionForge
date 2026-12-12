@@ -21,6 +21,7 @@ from app.services.ai_service import AIService
 from app.services.book_import_service import BookImportService
 from app.services.json_helper import loads_json
 from app.services.prompt_service import prompt_service, PromptService
+from app.services.auto_entity_policy import auto_create_missing_entities_enabled
 from app.services.plot_expansion_service import PlotExpansionService
 from app.services.language_resolver import resolve_user_generation_language
 from app.logger import get_logger, safe_preview
@@ -979,7 +980,6 @@ async def outline_generator(
             atmosphere=project.world_atmosphere or "未设定",
             rules=project.world_rules or "未设定",
             characters_info=characters_info or "暂无角色信息",
-            mcp_references="",
             requirements=outline_requirements,
             content_language=generation_language
         )
@@ -1051,23 +1051,36 @@ async def outline_generator(
         yield await tracker.saving("🎭 校验角色信息...", 0.5, code="progress.wizard.checkingCharacters")
         try:
             from app.services.auto_character_service import get_auto_character_service
-            
+
             auto_char_service = get_auto_character_service(user_ai_service)
-            char_check_result = await auto_char_service.check_and_create_missing_characters(
-                project_id=project_id,
-                outline_data_list=outline_data[:outline_count],
-                db=db,
-                user_id=user_id,
-            )
-            if char_check_result["created_count"] > 0:
-                created_names = [c.name for c in char_check_result["created_characters"]]
-                logger.info(f"🎭 向导大纲：自动创建了 {char_check_result['created_count']} 个角色: {', '.join(created_names)}")
-                yield await tracker.saving(
-                    f"🎭 自动创建了 {char_check_result['created_count']} 个角色: {', '.join(created_names)}",
-                    0.6,
-                    code="progress.wizard.autoCreatedCharacters",
-                    params={"created": char_check_result["created_count"], "names": ", ".join(created_names)},
+            if auto_create_missing_entities_enabled(data):
+                char_check_result = await auto_char_service.check_and_create_missing_characters(
+                    project_id=project_id,
+                    outline_data_list=outline_data[:outline_count],
+                    db=db,
+                    user_id=user_id,
                 )
+                if char_check_result["created_count"] > 0:
+                    created_names = [c.name for c in char_check_result["created_characters"]]
+                    logger.info(f"🎭 向导大纲：自动创建了 {char_check_result['created_count']} 个角色: {', '.join(created_names)}")
+                    yield await tracker.saving(
+                        f"🎭 自动创建了 {char_check_result['created_count']} 个角色: {', '.join(created_names)}",
+                        0.6,
+                        code="progress.wizard.autoCreatedCharacters",
+                        params={"created": char_check_result["created_count"], "names": ", ".join(created_names)},
+                    )
+            else:
+                missing = await auto_char_service.detect_missing_characters(
+                    project_id=project_id,
+                    outline_data_list=outline_data[:outline_count],
+                    db=db,
+                )
+                if missing:
+                    logger.info(f"🎭 向导大纲：未建档角色（仅提示，未自动创建）: {', '.join(missing)}")
+                    yield await tracker.saving(
+                        f"🎭 大纲包含未建档角色（未自动创建）: {', '.join(missing)}",
+                        0.6,
+                    )
         except Exception as e:
             logger.error(f"⚠️ 向导大纲角色校验失败（不影响主流程）: {e}")
         
@@ -1075,23 +1088,36 @@ async def outline_generator(
         yield await tracker.saving("🏛️ 校验组织信息...", 0.55, code="progress.wizard.checkingOrganizations")
         try:
             from app.services.auto_organization_service import get_auto_organization_service
-            
+
             auto_org_service = get_auto_organization_service(user_ai_service)
-            org_check_result = await auto_org_service.check_and_create_missing_organizations(
-                project_id=project_id,
-                outline_data_list=outline_data[:outline_count],
-                db=db,
-                user_id=user_id,
-            )
-            if org_check_result["created_count"] > 0:
-                created_names = [c.name for c in org_check_result["created_organizations"]]
-                logger.info(f"🏛️ 向导大纲：自动创建了 {org_check_result['created_count']} 个组织: {', '.join(created_names)}")
-                yield await tracker.saving(
-                    f"🏛️ 自动创建了 {org_check_result['created_count']} 个组织: {', '.join(created_names)}",
-                    0.65,
-                    code="progress.wizard.autoCreatedOrganizations",
-                    params={"created": org_check_result["created_count"], "names": ", ".join(created_names)},
+            if auto_create_missing_entities_enabled(data):
+                org_check_result = await auto_org_service.check_and_create_missing_organizations(
+                    project_id=project_id,
+                    outline_data_list=outline_data[:outline_count],
+                    db=db,
+                    user_id=user_id,
                 )
+                if org_check_result["created_count"] > 0:
+                    created_names = [c.name for c in org_check_result["created_organizations"]]
+                    logger.info(f"🏛️ 向导大纲：自动创建了 {org_check_result['created_count']} 个组织: {', '.join(created_names)}")
+                    yield await tracker.saving(
+                        f"🏛️ 自动创建了 {org_check_result['created_count']} 个组织: {', '.join(created_names)}",
+                        0.65,
+                        code="progress.wizard.autoCreatedOrganizations",
+                        params={"created": org_check_result["created_count"], "names": ", ".join(created_names)},
+                    )
+            else:
+                missing = await auto_org_service.detect_missing_organizations(
+                    project_id=project_id,
+                    outline_data_list=outline_data[:outline_count],
+                    db=db,
+                )
+                if missing:
+                    logger.info(f"🏛️ 向导大纲：未建档组织（仅提示，未自动创建）: {', '.join(missing)}")
+                    yield await tracker.saving(
+                        f"🏛️ 大纲包含未建档组织（未自动创建）: {', '.join(missing)}",
+                        0.65,
+                    )
         except Exception as e:
             logger.error(f"⚠️ 向导大纲组织校验失败（不影响主流程）: {e}")
         

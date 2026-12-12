@@ -77,12 +77,7 @@ def test_prompt_templates_exclude_career_system_and_sections():
     assert "CAREER_SYSTEM_GENERATION" not in keys
     assert not hasattr(PromptService, "CAREER_SYSTEM_GENERATION")
     assert not hasattr(PromptService, "strip_empty_career_section")
-    for key in (
-        "CHAPTER_GENERATION_ONE_TO_MANY",
-        "CHAPTER_GENERATION_ONE_TO_MANY_NEXT",
-        "CHAPTER_GENERATION_ONE_TO_ONE",
-        "CHAPTER_GENERATION_ONE_TO_ONE_NEXT",
-    ):
+    for key in ("CHAPTER_GENERATION",):
         tpl = getattr(PromptService, key)
         assert "{chapter_careers}" not in tpl
         assert "<careers" not in tpl

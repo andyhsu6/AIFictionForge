@@ -84,4 +84,8 @@ jobs:
             backend/tests/test_chapter_output_budget.py \
             backend/tests/test_constraint_checker.py \
             backend/tests/test_chapter_quality_audit_upgrade.py \
+            backend/tests/test_phase2_prompt_consolidation.py \
+            backend/tests/test_phase2_relationship_injection.py \
+            backend/tests/test_phase2_context_pack.py \
+            backend/tests/test_phase2_legacy_governance.py \
             -q

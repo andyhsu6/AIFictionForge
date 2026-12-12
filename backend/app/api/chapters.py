@@ -41,7 +41,7 @@ from app.services.chapter_context_service import (
     build_previous_chapters_summary,
     extract_world_hard_limits,
     is_summary_from_content,
-    relationship_display_name,
+    load_and_format_character_relationships,
 )
 from app.models.chapter import Chapter
 from app.models.project import Project
@@ -1503,26 +1503,14 @@ async def build_characters_info(
     )
     all_char_name_map = {row.id: row.name for row in all_chars_result.all()}
 
-    # 获取所有角色的关系（一次性查询）
-    from sqlalchemy import or_
-    rels_result = await db.execute(
-        select(CharacterRelationship).where(
-            CharacterRelationship.project_id == project_id,
-            or_(
-                CharacterRelationship.character_from_id.in_(character_ids),
-                CharacterRelationship.character_to_id.in_(character_ids)
-            )
-        )
+    # 批量装配关系行（active 过滤 / 同场优先 / 近期动态 / 无 N+1）
+    char_rel_lines = await load_and_format_character_relationships(
+        db,
+        project_id=project_id,
+        character_ids=character_ids,
+        char_name_map=all_char_name_map,
+        target_chapter=target_chapter,
     )
-    all_relationships = rels_result.scalars().all()
-    
-    # 按角色ID分组关系
-    char_rels_map: dict[str, list] = {cid: [] for cid in character_ids}
-    for r in all_relationships:
-        if r.character_from_id in char_rels_map:
-            char_rels_map[r.character_from_id].append(r)
-        if r.character_to_id in char_rels_map:
-            char_rels_map[r.character_to_id].append(r)
     
     # 获取所有组织及其成员关系（一次性查询）
     orgs_result = await db.execute(
@@ -1641,31 +1629,11 @@ async def build_characters_info(
             if org_parts:
                 org_str = f" | 所属组织: {', '.join(org_parts)}"
         
-        # 关系信息
+        # 关系信息（循环前已批量装配：active 过滤 + 同场优先 + 近期动态，不含亲密度数值）
         rel_str = ""
-        if c.id in char_rels_map and char_rels_map[c.id]:
-            rel_parts = []
-            seen_pairs = set()  # 避免重复显示同一对关系
-            for r in char_rels_map[c.id][:5]:  # 最多显示5个关系
-                # 确定对方角色名
-                if r.character_from_id == c.id:
-                    other_name = all_char_name_map.get(r.character_to_id, '未知')
-                else:
-                    other_name = all_char_name_map.get(r.character_from_id, '未知')
-                
-                pair_key = tuple(sorted([c.id, r.character_from_id if r.character_from_id != c.id else r.character_to_id]))
-                if pair_key in seen_pairs:
-                    continue
-                seen_pairs.add(pair_key)
-                
-                rel_name = await relationship_display_name(db, r)
-                rel_desc = f"{other_name}({rel_name})"
-                if r.intimacy_level is not None and r.intimacy_level != 50:
-                    rel_desc += f"[亲密度:{r.intimacy_level}]"
-                rel_parts.append(rel_desc)
-            
-            if rel_parts:
-                rel_str = f" | 关系: {', '.join(rel_parts)}"
+        rel_lines = char_rel_lines.get(c.id)
+        if rel_lines:
+            rel_str = f" | 关系: {'；'.join(rel_lines)}"
         
         # 性格描述
         personality_str = ""
@@ -2663,97 +2631,31 @@ async def generate_chapter_content_stream(
                 )
 
                 # 🚀 根据大纲模式选择提示词模板和参数
-                if outline_mode == 'one-to-one':
-                    # 1-1模式
-                    if chapter_context.continuation_point:
-                        # 有上一章内容
-                        template = await PromptService.get_template("CHAPTER_GENERATION_ONE_TO_ONE_NEXT", current_user_id, db_session)
-                        base_prompt = PromptService.format_prompt(
-                            template,
-                            project_title=project.title,
-                            chapter_number=current_chapter.chapter_number,
-                            chapter_title=current_chapter.title,
-                            chapter_outline=chapter_context.chapter_outline,
-                            target_word_count=target_word_count,
-                            genre=project.genre or '未设定',
-                            narrative_perspective=chapter_perspective,
-                            previous_chapter_content=chapter_context.continuation_point,
-                            previous_chapter_summary=chapter_context.previous_chapter_summary or '（无上一章摘要）',
-                            recent_chapters_context=chapter_context.recent_chapters_context or '暂无最近章节摘要',
-                            characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                            foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
-                            relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
-                            content_language=generation_language
-                        )
-                        logger.debug(f"创建第{current_chapter.chapter_number}章提示词完成: prompt_length={len(base_prompt)}")
-                    else:
-                        # 第一章
-                        template = await PromptService.get_template("CHAPTER_GENERATION_ONE_TO_ONE", current_user_id, db_session)
-                        base_prompt = PromptService.format_prompt(
-                            template,
-                            project_title=project.title,
-                            chapter_number=current_chapter.chapter_number,
-                            chapter_title=current_chapter.title,
-                            chapter_outline=chapter_context.chapter_outline,
-                            target_word_count=target_word_count,
-                            genre=project.genre or '未设定',
-                            narrative_perspective=chapter_perspective,
-                            characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                            foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
-                            relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
-                            content_language=generation_language
-                        )
-                        logger.debug(f"创建第一章提示词完成: prompt_length={len(base_prompt)}")
-                else:
-                    # ========== 1-n模式：使用完整模板 ==========
-                    if chapter_context.continuation_point:
-                        # 有前置内容，使用 WITH_CONTEXT 模板
-                        logger.info(f"📝 [1-n模式] 使用带上下文的模板（第{current_chapter.chapter_number}章）")
-                        
-                        # 提取上一章摘要
-                        previous_summary = "（无上一章摘要，请根据锚点续写）"
-                        if chapter_context.previous_chapter_summary:
-                            previous_summary = chapter_context.previous_chapter_summary
-                        
-                        template = await PromptService.get_template("CHAPTER_GENERATION_ONE_TO_MANY_NEXT", current_user_id, db_session)
-                        base_prompt = PromptService.format_prompt(
-                            template,
-                            project_title=project.title,
-                            chapter_number=current_chapter.chapter_number,
-                            chapter_title=current_chapter.title,
-                            chapter_outline=chapter_context.chapter_outline,
-                            target_word_count=target_word_count,
-                            continuation_point=chapter_context.continuation_point,
-                            genre=project.genre or '未设定',
-                            narrative_perspective=chapter_perspective,
-                            characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                            foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
-                            previous_chapter_summary=previous_summary,
-                            recent_chapters_context=chapter_context.recent_chapters_context or '',
-                            relevant_memories=chapter_context.relevant_memories or '',
-                            content_language=generation_language
-                        )
-                        logger.debug(f"创建第{current_chapter.chapter_number}章提示词完成: prompt_length={len(base_prompt)}")
-                    else:
-                        # 第1章，使用无前置内容模板
-                        logger.info(f"📝 [1-n模式] 使用第一章模板")
-                        template = await PromptService.get_template("CHAPTER_GENERATION_ONE_TO_MANY", current_user_id, db_session)
-                        base_prompt = PromptService.format_prompt(
-                            template,
-                            project_title=project.title,
-                            chapter_number=current_chapter.chapter_number,
-                            chapter_title=current_chapter.title,
-                            chapter_outline=chapter_context.chapter_outline,
-                            target_word_count=target_word_count,
-                            genre=project.genre or '未设定',
-                            narrative_perspective=chapter_perspective,
-                            characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                            foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
-                            relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
-                            content_language=generation_language
-                        )
-                        logger.debug(f"创建第一章提示词完成: prompt_length={len(base_prompt)}")
-                
+                # 🚀 首章/后续章 × 1-1/1-N 统一由渲染器处理（条件区块）
+                base_prompt = await PromptService.render_chapter_generation_prompt(
+                    outline_mode=outline_mode,
+                    project_title=project.title,
+                    genre=project.genre or '未设定',
+                    chapter_number=current_chapter.chapter_number,
+                    chapter_title=current_chapter.title,
+                    chapter_outline=chapter_context.chapter_outline,
+                    target_word_count=target_word_count,
+                    narrative_perspective=chapter_perspective,
+                    characters_info=chapter_context.chapter_characters or '暂无角色信息',
+                    foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
+                    relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
+                    continuation_point=chapter_context.continuation_point,
+                    previous_chapter_summary=chapter_context.previous_chapter_summary,
+                    recent_chapters_context=chapter_context.recent_chapters_context,
+                    reference_knowledge=getattr(chapter_context, "reference_knowledge", None),
+                    user_id=current_user_id,
+                    db=db_session,
+                    content_language=generation_language,
+                )
+                logger.debug(
+                    f"创建第{current_chapter.chapter_number}章提示词完成: "
+                    f"prompt_length={len(base_prompt)}"
+                )
                 # 应用写作风格
                 if style_content:
                     prompt = WritingStyleManager.apply_style_to_prompt(base_prompt, style_content)
@@ -4033,80 +3935,27 @@ async def _run_chapter_generation_bg(
     )
 
     # === 准备提示词 ===
-    if outline_mode == 'one-to-one':
-        if chapter_context.continuation_point:
-            template = await PromptService.get_template("CHAPTER_GENERATION_ONE_TO_ONE_NEXT", user_id, db)
-            base_prompt = PromptService.format_prompt(
-                template,
-                project_title=project.title,
-                chapter_number=current_chapter.chapter_number,
-                chapter_title=current_chapter.title,
-                chapter_outline=chapter_context.chapter_outline,
-                target_word_count=target_word_count,
-                genre=project.genre or '未设定',
-                narrative_perspective=chapter_perspective,
-                previous_chapter_content=chapter_context.continuation_point,
-                previous_chapter_summary=chapter_context.previous_chapter_summary or '（无上一章摘要）',
-                recent_chapters_context=chapter_context.recent_chapters_context or '暂无最近章节摘要',
-                characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
-                relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
-                content_language=generation_language
-            )
-        else:
-            template = await PromptService.get_template("CHAPTER_GENERATION_ONE_TO_ONE", user_id, db)
-            base_prompt = PromptService.format_prompt(
-                template,
-                project_title=project.title,
-                chapter_number=current_chapter.chapter_number,
-                chapter_title=current_chapter.title,
-                chapter_outline=chapter_context.chapter_outline,
-                target_word_count=target_word_count,
-                genre=project.genre or '未设定',
-                narrative_perspective=chapter_perspective,
-                characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
-                relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
-                content_language=generation_language
-            )
-    else:
-        if chapter_context.continuation_point:
-            previous_summary = chapter_context.previous_chapter_summary or "（无上一章摘要，请根据锚点续写）"
-            template = await PromptService.get_template("CHAPTER_GENERATION_ONE_TO_MANY_NEXT", user_id, db)
-            base_prompt = PromptService.format_prompt(
-                template,
-                project_title=project.title,
-                chapter_number=current_chapter.chapter_number,
-                chapter_title=current_chapter.title,
-                chapter_outline=chapter_context.chapter_outline,
-                target_word_count=target_word_count,
-                continuation_point=chapter_context.continuation_point,
-                genre=project.genre or '未设定',
-                narrative_perspective=chapter_perspective,
-                characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
-                previous_chapter_summary=previous_summary,
-                recent_chapters_context=chapter_context.recent_chapters_context or '',
-                relevant_memories=chapter_context.relevant_memories or '',
-                content_language=generation_language
-            )
-        else:
-            template = await PromptService.get_template("CHAPTER_GENERATION_ONE_TO_MANY", user_id, db)
-            base_prompt = PromptService.format_prompt(
-                template,
-                project_title=project.title,
-                chapter_number=current_chapter.chapter_number,
-                chapter_title=current_chapter.title,
-                chapter_outline=chapter_context.chapter_outline,
-                target_word_count=target_word_count,
-                genre=project.genre or '未设定',
-                narrative_perspective=chapter_perspective,
-                characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
-                relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
-                content_language=generation_language
-            )
-
+    # 首章/后续章 × 1-1/1-N 统一由渲染器处理（条件区块）
+    base_prompt = await PromptService.render_chapter_generation_prompt(
+        outline_mode=outline_mode,
+        project_title=project.title,
+        genre=project.genre or '未设定',
+        chapter_number=current_chapter.chapter_number,
+        chapter_title=current_chapter.title,
+        chapter_outline=chapter_context.chapter_outline,
+        target_word_count=target_word_count,
+        narrative_perspective=chapter_perspective,
+        characters_info=chapter_context.chapter_characters or '暂无角色信息',
+        foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
+        relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
+        continuation_point=chapter_context.continuation_point,
+        previous_chapter_summary=chapter_context.previous_chapter_summary,
+        recent_chapters_context=chapter_context.recent_chapters_context,
+        reference_knowledge=getattr(chapter_context, "reference_knowledge", None),
+        user_id=user_id,
+        db=db,
+        content_language=generation_language,
+    )
     # 应用写作风格
     if style_content:
         prompt = WritingStyleManager.apply_style_to_prompt(base_prompt, style_content)
@@ -6226,93 +6075,31 @@ async def generate_single_chapter_for_batch(
     generation_language = await resolve_user_generation_language(
         db_session, user_id, content_language
     )
-    if outline_mode == 'one-to-one':
-        # 1-1模式
-        if chapter_context.continuation_point:
-            # 有上一章内容
-            template = await PromptService.get_template("CHAPTER_GENERATION_ONE_TO_ONE_NEXT", user_id, db_session)
-            base_prompt = PromptService.format_prompt(
-                template,
-                project_title=project.title,
-                chapter_number=chapter.chapter_number,
-                chapter_title=chapter.title,
-                chapter_outline=chapter_context.chapter_outline,
-                target_word_count=target_word_count,
-                genre=project.genre or '未设定',
-                narrative_perspective=temp_narrative_perspective or project.narrative_perspective or '第三人称',
-                previous_chapter_content=chapter_context.continuation_point,
-                characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
-                relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
-                previous_chapter_summary=chapter_context.previous_chapter_summary or '',
-                recent_chapters_context=chapter_context.recent_chapters_context or '暂无最近章节摘要',
-                content_language=generation_language
-            )
-        else:
-            # 第一章
-            template = await PromptService.get_template("CHAPTER_GENERATION_ONE_TO_ONE", user_id, db_session)
-            base_prompt = PromptService.format_prompt(
-                template,
-                project_title=project.title,
-                chapter_number=chapter.chapter_number,
-                chapter_title=chapter.title,
-                chapter_outline=chapter_context.chapter_outline,
-                target_word_count=target_word_count,
-                genre=project.genre or '未设定',
-                narrative_perspective=temp_narrative_perspective or project.narrative_perspective or '第三人称',
-                characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
-                relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
-                content_language=generation_language
-            )
-    else:
-        # 1-n模式：使用 context_builder 构建的结果，与单章生成保持一致
-        if chapter_context.continuation_point:
-            # 有前置内容，使用 WITH_CONTEXT 模板
-            # 优先使用 context_builder 的摘要，其次使用传入的 previous_summary_context
-            final_prev_summary = "（无上一章摘要，请根据锚点续写）"
-            
-            if chapter_context.previous_chapter_summary:
-                final_prev_summary = chapter_context.previous_chapter_summary
-            elif previous_summary_context:
-                final_prev_summary = previous_summary_context
-                    
-            template = await PromptService.get_template("CHAPTER_GENERATION_ONE_TO_MANY_NEXT", user_id, db_session)
-            base_prompt = PromptService.format_prompt(
-                template,
-                project_title=project.title,
-                chapter_number=chapter.chapter_number,
-                chapter_title=chapter.title,
-                chapter_outline=chapter_context.chapter_outline,
-                target_word_count=target_word_count,
-                continuation_point=chapter_context.continuation_point,
-                genre=project.genre or '未设定',
-                narrative_perspective=temp_narrative_perspective or project.narrative_perspective or '第三人称',
-                characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
-                previous_chapter_summary=final_prev_summary,
-                recent_chapters_context=chapter_context.recent_chapters_context or '',
-                relevant_memories=chapter_context.relevant_memories or '',
-                content_language=generation_language
-            )
-        else:
-            # 第一章，使用无前置内容模板
-            template = await PromptService.get_template("CHAPTER_GENERATION_ONE_TO_MANY", user_id, db_session)
-            base_prompt = PromptService.format_prompt(
-                template,
-                project_title=project.title,
-                chapter_number=chapter.chapter_number,
-                chapter_title=chapter.title,
-                chapter_outline=chapter_context.chapter_outline,
-                target_word_count=target_word_count,
-                genre=project.genre or '未设定',
-                narrative_perspective=temp_narrative_perspective or project.narrative_perspective or '第三人称',
-                characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
-                relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
-                content_language=generation_language
-            )
-    
+    # 首章/后续章 × 1-1/1-N 统一由渲染器处理（条件区块）
+    # 摘要优先级：context_builder 结果 > 入参 previous_summary_context > 渲染器兜底
+    final_prev_summary = chapter_context.previous_chapter_summary
+    if not final_prev_summary and previous_summary_context:
+        final_prev_summary = previous_summary_context
+    base_prompt = await PromptService.render_chapter_generation_prompt(
+        outline_mode=outline_mode,
+        project_title=project.title,
+        genre=project.genre or '未设定',
+        chapter_number=chapter.chapter_number,
+        chapter_title=chapter.title,
+        chapter_outline=chapter_context.chapter_outline,
+        target_word_count=target_word_count,
+        narrative_perspective=temp_narrative_perspective or project.narrative_perspective or '第三人称',
+        characters_info=chapter_context.chapter_characters or '暂无角色信息',
+        foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
+        relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
+        continuation_point=chapter_context.continuation_point,
+        previous_chapter_summary=final_prev_summary,
+        recent_chapters_context=chapter_context.recent_chapters_context,
+        reference_knowledge=getattr(chapter_context, "reference_knowledge", None),
+        user_id=user_id,
+        db=db_session,
+        content_language=generation_language,
+    )
     # 应用写作风格
     if style_content:
         prompt = WritingStyleManager.apply_style_to_prompt(base_prompt, style_content)

@@ -25,6 +25,7 @@ from app.schemas.relationship import (
 )
 from app.schemas.character import CharacterResponse
 from app.services.ai_service import AIService
+from app.services.project_context_pack import ProjectContextPackBuilder
 from app.services.json_helper import loads_json
 from app.services.prompt_service import prompt_service, PromptService
 from app.services.language_resolver import resolve_user_generation_language
@@ -491,18 +492,10 @@ async def generate_organization_stream(
                 if organization_list:
                     existing_info += "\n\n已有组织：\n" + "\n".join(organization_list)
             
-            # 构建项目上下文
-            project_context = f"""
-项目信息：
-- 书名：{project.title}
-- 主题：{project.theme or '未设定'}
-- 类型：{project.genre or '未设定'}
-- 时间背景：{project.world_time_period or '未设定'}
-- 地理位置：{project.world_location or '未设定'}
-- 氛围基调：{project.world_atmosphere or '未设定'}
-- 世界规则：{project.world_rules or '未设定'}
-{existing_info}
-"""
+            # 构建项目上下文（统一口径，与单角色生成共用组装器）
+            project_context = ProjectContextPackBuilder.build_project_overview_text(
+                project, existing_info
+            )
             
             user_input = f"""
 用户要求：
