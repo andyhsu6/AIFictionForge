@@ -387,7 +387,6 @@ export default function ChapterAnalysis({ chapterId, visible, onClose }: Chapter
     const { analysis: analysis_data, memories, entity_changes } = analysis;
     const hasEntityChanges = Boolean(
       entity_changes && (
-        (entity_changes.careers?.changes?.length || 0) > 0 ||
         (entity_changes.character_states?.changes?.length || 0) > 0 ||
         (entity_changes.organization_states?.changes?.length || 0) > 0
       )
@@ -472,13 +471,7 @@ export default function ChapterAnalysis({ chapterId, visible, onClose }: Chapter
                 {hasEntityChanges && entity_changes && (
                   <Card title={t('analysis.entityUpdates')} style={{ marginBottom: 16 }} size={isMobile ? 'small' : 'default'}>
                     <Row gutter={isMobile ? 8 : 16} style={{ marginBottom: 16 }}>
-                      <Col span={isMobile ? 24 : 8}>
-                        <Statistic
-                          title={t('analysis.careerUpdate')}
-                          value={entity_changes.careers?.updated_count || 0}
-                        />
-                      </Col>
-                      <Col span={isMobile ? 24 : 8}>
+                      <Col span={isMobile ? 24 : 12}>
                         <Statistic
                           title={t('analysis.characterStateUpdate')}
                           value={
@@ -489,26 +482,13 @@ export default function ChapterAnalysis({ chapterId, visible, onClose }: Chapter
                           }
                         />
                       </Col>
-                      <Col span={isMobile ? 24 : 8}>
+                      <Col span={isMobile ? 24 : 12}>
                         <Statistic
                           title={t('analysis.organizationStateUpdate')}
                           value={entity_changes.organization_states?.updated_count || 0}
                         />
                       </Col>
                     </Row>
-
-                    {entity_changes.careers?.changes?.length ? (
-                      <div style={{ marginBottom: 12 }}>
-                        <strong>{t('section.careerChange')}</strong>
-                        <div style={{ marginTop: 8 }}>
-                          {entity_changes.careers.changes.map((change, index) => (
-                            <Tag key={`career-${index}`} color="blue" style={{ marginBottom: 8 }}>
-                              {change}
-                            </Tag>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
 
                     {entity_changes.character_states?.changes?.length ? (
                       <div style={{ marginBottom: 12 }}>

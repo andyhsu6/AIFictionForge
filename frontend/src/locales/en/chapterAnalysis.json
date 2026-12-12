@@ -7,7 +7,6 @@
     "error": "Error"
   },
   "analysis": {
-    "careerUpdate": "Career Updates",
     "characterStateUpdate": "Character State / Relationship Updates",
     "coherence": "Coherence",
     "engagement": "Engagement",
@@ -92,7 +91,6 @@
     "title": "Plot Analysis"
   },
   "section": {
-    "careerChange": "Career Changes:",
     "characterRelationChange": "Character / Relationship Changes:",
     "organizationStateChange": "Organization State Changes:"
   },

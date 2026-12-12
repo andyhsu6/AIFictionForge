@@ -33,7 +33,6 @@ type GenerationStep = 'pending' | 'processing' | 'completed' | 'error';
 
 interface GenerationSteps {
   worldBuilding: GenerationStep;
-  careers: GenerationStep;
   characters: GenerationStep;
   outline: GenerationStep;
 }
@@ -77,7 +76,6 @@ export const AIProjectGenerator: React.FC<AIProjectGeneratorProps> = ({
   const [errorDetails, setErrorDetails] = useState<string>('');
   const [generationSteps, setGenerationSteps] = useState<GenerationSteps>({
     worldBuilding: 'pending',
-    careers: 'pending',
     characters: 'pending',
     outline: 'pending'
   });
@@ -191,7 +189,7 @@ export const AIProjectGenerator: React.FC<AIProjectGeneratorProps> = ({
       const wizardStep = project.wizard_step || 0;
 
       // 根据wizard_step判断从哪里继续
-      // wizard_step: 0=未开始, 1=世界观已完成, 2=职业体系已完成, 3=角色已完成, 4=大纲已完成
+      // wizard_step: 0=未开始, 1=世界观已完成, 2=角色已开始/历史职业体系步骤已完成, 3=角色已完成, 4=大纲已完成
       // 获取世界观数据（用于后续步骤）
       const worldResult = {
         project_id: projectIdParam,
@@ -204,26 +202,19 @@ export const AIProjectGenerator: React.FC<AIProjectGeneratorProps> = ({
       if (wizardStep === 0) {
         // 从世界观开始
         message.info(t('resumeFromWorld'));
-        setGenerationSteps({ worldBuilding: 'processing', careers: 'pending', characters: 'pending', outline: 'pending' });
+        setGenerationSteps({ worldBuilding: 'processing', characters: 'pending', outline: 'pending' });
         await resumeFromWorldBuilding(data, signal);
-      } else if (wizardStep === 1) {
-        // 世界观已完成，从职业体系开始
-        message.info(t('resumeFromCareers'));
-        setGenerationSteps({ worldBuilding: 'completed', careers: 'processing', characters: 'pending', outline: 'pending' });
-        setWorldBuildingResult(worldResult);
-        setProgress(20);
-        await resumeFromCareers(data, worldResult, signal);
-      } else if (wizardStep === 2) {
-        // 职业体系已完成，从角色开始
+      } else if (wizardStep === 1 || wizardStep === 2) {
+        // 世界观已完成（或旧版职业体系步骤已完成/角色已开始），统一从角色步骤继续
         message.info(t('resumeFromCharacters'));
-        setGenerationSteps({ worldBuilding: 'completed', careers: 'completed', characters: 'processing', outline: 'pending' });
+        setGenerationSteps({ worldBuilding: 'completed', characters: 'processing', outline: 'pending' });
         setWorldBuildingResult(worldResult);
         setProgress(40);
         await resumeFromCharacters(data, worldResult, signal);
       } else if (wizardStep === 3) {
         // 角色已完成，从大纲开始
         message.info(t('resumeFromOutline'));
-        setGenerationSteps({ worldBuilding: 'completed', careers: 'completed', characters: 'completed', outline: 'processing' });
+        setGenerationSteps({ worldBuilding: 'completed', characters: 'completed', outline: 'processing' });
         setProgress(70);
         await resumeFromOutline(data, projectIdParam, signal);
       } else {
@@ -283,47 +274,6 @@ export const AIProjectGenerator: React.FC<AIProjectGeneratorProps> = ({
         },
         onComplete: () => {
           console.log('世界观生成完成');
-        }
-      }
-    );
-
-    await resumeFromCareers(data, worldResult, signal);
-  };
-
-  // 恢复:从职业体系步骤继续
-  const resumeFromCareers = async (
-    data: GenerationConfig,
-    worldResult: WorldBuildingResult,
-    signal?: AbortSignal,
-  ) => {
-    const pid = projectId || worldResult.project_id;
-
-    setGenerationSteps(prev => ({ ...prev, careers: 'processing' }));
-    setProgressMessage(t('generatingCareers'));
-
-    await wizardStreamApi.generateCareerSystemStream(
-      {
-        project_id: pid,
-      },
-      {
-        signal,
-        onProgress: (msg, prog) => {
-          setProgress(prog);
-          setProgressMessage(msg);
-        },
-        onResult: (result) => {
-          console.log(`成功生成职业体系：主职业${result.main_careers_count}个，副职业${result.sub_careers_count}个`);
-          setGenerationSteps(prev => ({ ...prev, careers: 'completed' }));
-        },
-        onError: (error) => {
-          console.error('职业体系生成失败:', error);
-          setErrorDetails(t('careersError', { error }));
-          setGenerationSteps(prev => ({ ...prev, careers: 'error' }));
-          setLoading(false);
-          throw new Error(error);
-        },
-        onComplete: () => {
-          console.log('职业体系生成完成');
         }
       }
     );
@@ -498,38 +448,7 @@ export const AIProjectGenerator: React.FC<AIProjectGeneratorProps> = ({
       setWorldBuildingResult(worldResult);
       saveProgress(createdProjectId, data, 'generating');
 
-      // 步骤2: 生成职业体系
-      setGenerationSteps(prev => ({ ...prev, careers: 'processing' }));
-      setProgressMessage(t('generatingCareers'));
-
-      await wizardStreamApi.generateCareerSystemStream(
-        {
-          project_id: createdProjectId,
-        },
-        {
-          signal,
-          onProgress: (msg, prog) => {
-            setProgress(prog);
-            setProgressMessage(msg);
-          },
-          onResult: (result) => {
-            console.log(`成功生成职业体系：主职业${result.main_careers_count}个，副职业${result.sub_careers_count}个`);
-            setGenerationSteps(prev => ({ ...prev, careers: 'completed' }));
-          },
-          onError: (error) => {
-            console.error('职业体系生成失败:', error);
-            setErrorDetails(t('careersError', { error }));
-            setGenerationSteps(prev => ({ ...prev, careers: 'error' }));
-            setLoading(false);
-            throw new Error(error);
-          },
-          onComplete: () => {
-            console.log('职业体系生成完成');
-          }
-        }
-      );
-
-      // 步骤3: 生成角色
+      // 步骤2: 生成角色
       setGenerationSteps(prev => ({ ...prev, characters: 'processing' }));
       setProgressMessage(t('generatingCharacters'));
 
@@ -645,9 +564,6 @@ export const AIProjectGenerator: React.FC<AIProjectGeneratorProps> = ({
       if (generationSteps.worldBuilding === 'error') {
         message.info(t('retryFromWorldInfo'));
         await retryFromWorldBuilding();
-      } else if (generationSteps.careers === 'error') {
-        message.info(t('retryFromCareersInfo'));
-        await retryFromCareers();
       } else if (generationSteps.characters === 'error') {
         message.info(t('retryFromCharactersInfo'));
         await retryFromCharacters();
@@ -712,54 +628,7 @@ export const AIProjectGenerator: React.FC<AIProjectGeneratorProps> = ({
       throw new Error(t('projectIdMissing'));
     }
 
-    await continueFromCareers(worldResult);
-  };
-
-  // 从职业体系步骤继续
-  const retryFromCareers = async () => {
-    if (!worldBuildingResult) {
-      message.warning(t('missingDataCareers'));
-      setLoading(false);
-      return;
-    }
-
-    const pid = worldBuildingResult.project_id || projectId;
-    if (!pid) {
-      message.warning(t('missingProjectId'));
-      setLoading(false);
-      return;
-    }
-
-    setGenerationSteps(prev => ({ ...prev, careers: 'processing' }));
-    setProgressMessage(t('regeneratingCareers'));
-
-    await wizardStreamApi.generateCareerSystemStream(
-      {
-        project_id: pid,
-      },
-      {
-        onProgress: (msg, prog) => {
-          setProgress(prog);
-          setProgressMessage(msg);
-        },
-        onResult: (result) => {
-          console.log(`成功生成职业体系：主职业${result.main_careers_count}个，副职业${result.sub_careers_count}个`);
-          setGenerationSteps(prev => ({ ...prev, careers: 'completed' }));
-        },
-        onError: (error) => {
-          console.error('职业体系生成失败:', error);
-          setErrorDetails(t('careersError', { error }));
-          setGenerationSteps(prev => ({ ...prev, careers: 'error' }));
-          setLoading(false);
-          throw new Error(error);
-        },
-        onComplete: () => {
-          console.log('职业体系重新生成完成');
-        }
-      }
-    );
-
-    await continueFromCharacters(worldBuildingResult);
+    await continueFromCharacters(worldResult);
   };
 
   // 从角色步骤继续
@@ -885,44 +754,6 @@ export const AIProjectGenerator: React.FC<AIProjectGeneratorProps> = ({
         navigate(`/project/${pid}`);
       }, 1000);
     }
-  };
-
-  // 从职业体系步骤开始的完整流程
-  const continueFromCareers = async (worldResult: WorldBuildingResult) => {
-    if (!generationData || !worldResult?.project_id) return;
-
-    const pid = worldResult.project_id;
-
-    setGenerationSteps(prev => ({ ...prev, careers: 'processing' }));
-    setProgressMessage(t('generatingCareers'));
-
-    await wizardStreamApi.generateCareerSystemStream(
-      {
-        project_id: pid,
-      },
-      {
-        onProgress: (msg, prog) => {
-          setProgress(prog);
-          setProgressMessage(msg);
-        },
-        onResult: (result) => {
-          console.log(`成功生成职业体系：主职业${result.main_careers_count}个，副职业${result.sub_careers_count}个`);
-          setGenerationSteps(prev => ({ ...prev, careers: 'completed' }));
-        },
-        onError: (error) => {
-          console.error('职业体系生成失败:', error);
-          setErrorDetails(t('careersError', { error }));
-          setGenerationSteps(prev => ({ ...prev, careers: 'error' }));
-          setLoading(false);
-          throw new Error(error);
-        },
-        onComplete: () => {
-          console.log('职业体系生成完成');
-        }
-      }
-    );
-
-    await continueFromCharacters(worldResult);
   };
 
   // 从角色步骤开始的完整流程
@@ -1070,7 +901,6 @@ export const AIProjectGenerator: React.FC<AIProjectGeneratorProps> = ({
   };
 
   const hasError = generationSteps.worldBuilding === 'error' ||
-    generationSteps.careers === 'error' ||
     generationSteps.characters === 'error' ||
     generationSteps.outline === 'error';
 
@@ -1082,7 +912,6 @@ export const AIProjectGenerator: React.FC<AIProjectGeneratorProps> = ({
 
   const stepItems = [
     { key: 'worldBuilding', label: t('stepWorld'), step: generationSteps.worldBuilding },
-    { key: 'careers', label: t('stepCareers'), step: generationSteps.careers },
     { key: 'characters', label: t('stepCharacters'), step: generationSteps.characters },
     { key: 'outline', label: t('stepOutline'), step: generationSteps.outline },
   ];

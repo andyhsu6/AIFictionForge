@@ -385,8 +385,7 @@ export type AgentTaskType =
   | 'chapter_regenerate'
   | 'chapter_partial_regenerate'
   | 'character_generate'
-  | 'organization_generate'
-  | 'career_generate';
+  | 'organization_generate';
 
 export interface AgentExecutionStep {
   id: string;
@@ -496,13 +495,6 @@ export interface Character {
   status_override_through_chapter?: number | null;
   current_state?: string;
   state_updated_chapter?: number | null;
-  // 职业相关字段
-  main_career_id?: string;
-  main_career_stage?: number;
-  sub_careers?: Array<{
-    career_id: string;
-    stage: number;
-  }>;
   created_at: string;
   updated_at: string;
 }
@@ -1138,7 +1130,6 @@ export interface ChapterAnalysisResponse {
   memories: StoryMemory[];
   created_at: string;
   entity_changes?: {
-    careers: EntityChangesSummaryItem;
     character_states: EntityChangesSummaryItem;
     organization_states: EntityChangesSummaryItem;
   };
@@ -1358,8 +1349,6 @@ export interface BookImportPreview {
   warnings: BookImportWarning[];
 }
 
-export type BookImportCareerSystemMode = 'auto' | 'skip' | 'force';
-
 export interface BookImportApplyPayload {
   project_suggestion: BookImportProjectSuggestion;
   chapters: BookImportChapter[];
@@ -1367,8 +1356,6 @@ export interface BookImportApplyPayload {
   import_mode?: 'append' | 'overwrite';
   /** 仅覆盖模式下生效：显式覆盖用户已编辑的文笔画像（默认保护） */
   overwrite_style_profile?: boolean;
-  /** 职业体系生成模式：auto（按题材/原文自动判断）| skip（跳过）| force（强制生成） */
-  career_system_mode?: BookImportCareerSystemMode;
 }
 
 export interface BookImportCreateTaskPayload {
@@ -1383,7 +1370,6 @@ export interface BookImportResult {
   statistics: {
     chapters: number;
     outlines: number;
-    generated_careers?: number;
     generated_entities?: number;
     generated_world_building?: number;
   };
@@ -1402,7 +1388,7 @@ export interface BookImportSkippedChapter {
 }
 
 export interface BookImportStepFailure {
-  step_name: string;       // world_building / career_system / characters / relationship_extraction
+  step_name: string;       // world_building / characters / relationship_extraction
   step_label: string;      // 后端中文名（未知 step_name 的兜底）
   error: string;           // 错误详情
   retry_count?: number;    // 已重试次数

@@ -21,7 +21,6 @@ i18n
       'authCallback',
       'bookshelf',
       'login',
-      'careers',
       'chapterAnalysis',
       'chapterReader',
       'organizations',

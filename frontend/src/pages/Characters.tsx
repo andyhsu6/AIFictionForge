@@ -10,25 +10,11 @@ import { SSELoadingOverlay } from '../components/SSELoadingOverlay';
 import type { Character, ApiError } from '../types';
 import { characterApi } from '../services/api';
 import { SSEPostClient } from '../utils/sseClient';
-import api from '../services/api';
 import { useTranslation } from 'react-i18next';
 import RefreshEstimateModal from '../components/RefreshEstimateModal';
 
 const { Title } = Typography;
 const { TextArea } = Input;
-
-interface Career {
-  id: string;
-  name: string;
-  type: 'main' | 'sub';
-  max_stage: number;
-}
-
-// 副职业数据类型
-interface SubCareerData {
-  career_id: string;
-  stage: number;
-}
 
 // 角色创建表单值类型
 interface CharacterFormValues {
@@ -40,9 +26,6 @@ interface CharacterFormValues {
   appearance?: string;
   preferences?: string;
   background?: string;
-  main_career_id?: string;
-  main_career_stage?: number;
-  sub_career_data?: SubCareerData[];
   // 组织字段
   organization_type?: string;
   organization_purpose?: string;
@@ -65,9 +48,6 @@ interface CharacterCreateData {
   appearance?: string;
   preferences?: string;
   background?: string;
-  main_career_id?: string;
-  main_career_stage?: number;
-  sub_careers?: string;
   organization_type?: string;
   organization_purpose?: string;
   organization_members?: string;
@@ -87,9 +67,6 @@ interface CharacterUpdateData {
   appearance?: string;
   preferences?: string;
   background?: string;
-  main_career_id?: string;
-  main_career_stage?: number;
-  sub_careers?: string;
   organization_type?: string;
   organization_purpose?: string;
   organization_members?: string;
@@ -121,8 +98,6 @@ export default function Characters() {
   const [overrideTarget, setOverrideTarget] = useState<Character | null>(null);
   const [isOverrideModalOpen, setIsOverrideModalOpen] = useState(false);
   const [isSubmittingOverride, setIsSubmittingOverride] = useState(false);
-  const [mainCareers, setMainCareers] = useState<Career[]>([]);
-  const [subCareers, setSubCareers] = useState<Career[]>([]);
   const [selectedCharacters, setSelectedCharacters] = useState<string[]>([]);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isRefreshEstimateOpen, setIsRefreshEstimateOpen] = useState(false);
@@ -142,24 +117,10 @@ export default function Characters() {
   useEffect(() => {
     if (currentProject?.id) {
       refreshCharacters();
-      fetchCareers();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentProject?.id]);
   const [modal, contextHolder] = Modal.useModal();
-
-  const fetchCareers = async () => {
-    if (!currentProject?.id) return;
-    try {
-      const response = await api.get<unknown, { main_careers: Career[]; sub_careers: Career[] }>('/careers', {
-        params: { project_id: currentProject.id }
-      });
-      setMainCareers(response.main_careers || []);
-      setSubCareers(response.sub_careers || []);
-    } catch (error) {
-      console.error('fetch careers failed:', error);
-    }
-  };
 
   if (!currentProject) return null;
 
@@ -291,17 +252,6 @@ export default function Characters() {
         createData.appearance = values.appearance;
         createData.preferences = values.preferences;
         createData.background = values.background;
-        
-        // 职业字段
-        if (values.main_career_id) {
-          createData.main_career_id = values.main_career_id;
-          createData.main_career_stage = values.main_career_stage || 1;
-        }
-        
-        // 处理副职业数据
-        if (values.sub_career_data && Array.isArray(values.sub_career_data) && values.sub_career_data.length > 0) {
-          createData.sub_careers = JSON.stringify(values.sub_career_data);
-        }
       } else {
         // 组织字段
         createData.organization_type = values.organization_type;
@@ -327,15 +277,8 @@ export default function Characters() {
   const handleEditCharacter = (character: Character) => {
     setEditingCharacter(character);
 
-    // 提取副职业数据（包含职业ID和阶段）
-    const subCareerData: SubCareerData[] = character.sub_careers?.map((sc) => ({
-      career_id: sc.career_id,
-      stage: sc.stage || 1
-    })) || [];
-
     editForm.setFieldsValue({
       ...character,
-      sub_career_data: subCareerData
     });
     setIsEditModalOpen(true);
   };
@@ -344,18 +287,9 @@ export default function Characters() {
     if (!editingCharacter) return;
 
     try {
-      // 提取副职业数据，剩余的作为更新数据
-      const { sub_career_data: subCareerData, ...restValues } = values;
-      const updateData: CharacterUpdateData = { ...restValues };
+      const updateData: CharacterUpdateData = { ...values };
       if (editingCharacter.is_organization) {
         delete updateData.preferences;
-      }
-
-      // 转换为sub_careers格式
-      if (subCareerData && Array.isArray(subCareerData) && subCareerData.length > 0) {
-        updateData.sub_careers = JSON.stringify(subCareerData);
-      } else {
-        updateData.sub_careers = JSON.stringify([]);
       }
 
       await characterApi.updateCharacter(editingCharacter.id, updateData);
@@ -1247,114 +1181,6 @@ export default function Characters() {
               <Form.Item label={t('form.backgroundCharacter')} name="background" style={{ marginBottom: 12 }}>
                 <TextArea rows={2} placeholder={t('placeholder.backgroundCharacter')} />
               </Form.Item>
-
-              {/* 职业信息 */}
-              {(mainCareers.length > 0 || subCareers.length > 0) && (
-                <>
-                  <Divider style={{ margin: '8px 0' }}>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('form.careerInfo')}</Typography.Text>
-                  </Divider>
-                  {mainCareers.length > 0 && (
-                    <Row gutter={12}>
-                      <Col span={16}>
-                        <Form.Item label={t('form.mainCareer')} name="main_career_id" tooltip={t('form.mainCareerTooltip')} style={{ marginBottom: 12 }}>
-                          <Select placeholder={t('placeholder.selectMainCareer')} allowClear size="small">
-                            {mainCareers.map(career => (
-                              <Select.Option key={career.id} value={career.id}>
-                                {career.name}{t('form.careerMaxStage', { stage: career.max_stage })}
-                              </Select.Option>
-                            ))}
-                          </Select>
-                        </Form.Item>
-                      </Col>
-                      <Col span={8}>
-                        <Form.Item label={t('form.currentStage')} name="main_career_stage" tooltip={t('form.currentStageTooltip')} style={{ marginBottom: 12 }}>
-                          <InputNumber
-                            min={1}
-                            max={editForm.getFieldValue('main_career_id') ?
-                              mainCareers.find(c => c.id === editForm.getFieldValue('main_career_id'))?.max_stage || 10
-                              : 10}
-                            style={{ width: '100%' }}
-                            placeholder={t('placeholder.stage')}
-                            size="small"
-                          />
-                        </Form.Item>
-                      </Col>
-                    </Row>
-                  )}
-                  {subCareers.length > 0 && (
-                    <Form.List name="sub_career_data">
-                      {(fields, { add, remove }) => (
-                        <>
-                          <div style={{ marginBottom: 4 }}>
-                            <Typography.Text strong style={{ fontSize: 12 }}>{t('form.subCareers')}</Typography.Text>
-                          </div>
-                          <div style={{ maxHeight: '80px', overflowY: 'auto', overflowX: 'hidden', marginBottom: 8, paddingRight: 8 }}>
-                            {fields.map((field) => (
-                              <Row key={field.key} gutter={8} style={{ marginBottom: 4 }}>
-                                <Col span={16}>
-                                  <Form.Item
-                                    {...field}
-                                    name={[field.name, 'career_id']}
-                                    rules={[{ required: true, message: t('validation.subCareerRequired') }]}
-                                    style={{ marginBottom: 0 }}
-                                  >
-                                    <Select placeholder={t('placeholder.selectSubCareer')} size="small">
-                                      {subCareers.map(career => (
-                                        <Select.Option key={career.id} value={career.id}>
-                                          {career.name}{t('form.careerMaxStage', { stage: career.max_stage })}
-                                        </Select.Option>
-                                      ))}
-                                    </Select>
-                                  </Form.Item>
-                                </Col>
-                                <Col span={5}>
-                                  <Form.Item
-                                    {...field}
-                                    name={[field.name, 'stage']}
-                                    rules={[{ required: true, message: t('validation.stageRequired') }]}
-                                    style={{ marginBottom: 0 }}
-                                  >
-                                    <InputNumber
-                                      min={1}
-                                      max={(() => {
-                                        const careerId = editForm.getFieldValue(['sub_career_data', field.name, 'career_id']);
-                                        const career = subCareers.find(c => c.id === careerId);
-                                        return career?.max_stage || 10;
-                                      })()}
-                                      placeholder={t('placeholder.stage')}
-                                      style={{ width: '100%' }}
-                                      size="small"
-                                    />
-                                  </Form.Item>
-                                </Col>
-                                <Col span={3}>
-                                  <Button
-                                    type="text"
-                                    danger
-                                    size="small"
-                                    onClick={() => remove(field.name)}
-                                  >
-                                    {t('buttons.delete')}
-                                  </Button>
-                                </Col>
-                              </Row>
-                            ))}
-                          </div>
-                          <Button
-                            type="dashed"
-                            onClick={() => add({ career_id: undefined, stage: 1 })}
-                            block
-                            size="small"
-                          >
-                            {t('buttons.addSubCareer')}
-                          </Button>
-                        </>
-                      )}
-                    </Form.List>
-                  )}
-                </>
-              )}
             </>
           ) : (
             <>
@@ -1531,114 +1357,6 @@ export default function Characters() {
               <Form.Item label={t('form.backgroundCharacter')} name="background" style={{ marginBottom: 12 }}>
                 <TextArea rows={2} placeholder={t('placeholder.backgroundCharacter')} />
               </Form.Item>
-
-              {/* 职业信息 - 折叠区域 */}
-              {(mainCareers.length > 0 || subCareers.length > 0) && (
-                <>
-                  <Divider style={{ margin: '8px 0' }}>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('form.careerInfoOptional')}</Typography.Text>
-                  </Divider>
-                  {mainCareers.length > 0 && (
-                    <Row gutter={12}>
-                      <Col span={16}>
-                        <Form.Item label={t('form.mainCareer')} name="main_career_id" tooltip={t('form.mainCareerTooltip')} style={{ marginBottom: 12 }}>
-                          <Select placeholder={t('placeholder.selectMainCareer')} allowClear size="small">
-                            {mainCareers.map(career => (
-                              <Select.Option key={career.id} value={career.id}>
-                                {career.name}{t('form.careerMaxStage', { stage: career.max_stage })}
-                              </Select.Option>
-                            ))}
-                          </Select>
-                        </Form.Item>
-                      </Col>
-                      <Col span={8}>
-                        <Form.Item label={t('form.currentStage')} name="main_career_stage" tooltip={t('form.currentStageTooltip')} style={{ marginBottom: 12 }}>
-                          <InputNumber
-                            min={1}
-                            max={createForm.getFieldValue('main_career_id') ?
-                              mainCareers.find(c => c.id === createForm.getFieldValue('main_career_id'))?.max_stage || 10
-                              : 10}
-                            style={{ width: '100%' }}
-                            placeholder={t('placeholder.stage')}
-                            size="small"
-                          />
-                        </Form.Item>
-                      </Col>
-                    </Row>
-                  )}
-                  {subCareers.length > 0 && (
-                    <Form.List name="sub_career_data">
-                      {(fields, { add, remove }) => (
-                        <>
-                          <div style={{ marginBottom: 4 }}>
-                            <Typography.Text strong style={{ fontSize: 12 }}>{t('form.subCareers')}</Typography.Text>
-                          </div>
-                          <div style={{ maxHeight: '80px', overflowY: 'auto', overflowX: 'hidden', marginBottom: 8, paddingRight: 8 }}>
-                            {fields.map((field) => (
-                              <Row key={field.key} gutter={8} style={{ marginBottom: 4 }}>
-                                <Col span={16}>
-                                  <Form.Item
-                                    {...field}
-                                    name={[field.name, 'career_id']}
-                                    rules={[{ required: true, message: t('validation.subCareerRequired') }]}
-                                    style={{ marginBottom: 0 }}
-                                  >
-                                    <Select placeholder={t('placeholder.selectSubCareer')} size="small">
-                                      {subCareers.map(career => (
-                                        <Select.Option key={career.id} value={career.id}>
-                                          {career.name}{t('form.careerMaxStage', { stage: career.max_stage })}
-                                        </Select.Option>
-                                      ))}
-                                    </Select>
-                                  </Form.Item>
-                                </Col>
-                                <Col span={5}>
-                                  <Form.Item
-                                    {...field}
-                                    name={[field.name, 'stage']}
-                                    rules={[{ required: true, message: t('validation.stageRequired') }]}
-                                    style={{ marginBottom: 0 }}
-                                  >
-                                    <InputNumber
-                                      min={1}
-                                      max={(() => {
-                                        const careerId = createForm.getFieldValue(['sub_career_data', field.name, 'career_id']);
-                                        const career = subCareers.find(c => c.id === careerId);
-                                        return career?.max_stage || 10;
-                                      })()}
-                                      placeholder={t('placeholder.stage')}
-                                      style={{ width: '100%' }}
-                                      size="small"
-                                    />
-                                  </Form.Item>
-                                </Col>
-                                <Col span={3}>
-                                  <Button
-                                    type="text"
-                                    danger
-                                    size="small"
-                                    onClick={() => remove(field.name)}
-                                  >
-                                    {t('buttons.delete')}
-                                  </Button>
-                                </Col>
-                              </Row>
-                            ))}
-                          </div>
-                          <Button
-                            type="dashed"
-                            onClick={() => add({ career_id: undefined, stage: 1 })}
-                            block
-                            size="small"
-                          >
-                            {t('buttons.addSubCareer')}
-                          </Button>
-                        </>
-                      )}
-                    </Form.List>
-                  )}
-                </>
-              )}
             </>
           ) : (
             <>
@@ -1838,7 +1556,6 @@ export default function Characters() {
             <ul style={{ marginLeft: 20 }}>
               <li>{t('importModal.noteJsonFormat')}</li>
               <li>{t('importModal.noteSkipDuplicates')}</li>
-              <li>{t('importModal.noteIgnoreCareers')}</li>
             </ul>
           </div>
         </div>

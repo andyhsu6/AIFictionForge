@@ -44,7 +44,6 @@ const ROUTES: string[] = [
   '/chapters/chapter-1/reader',
   '/project/project-1',
   '/project/project-1/world-setting',
-  '/project/project-1/careers',
   '/project/project-1/outline',
   '/project/project-1/characters',
   '/project/project-1/relationships',
@@ -101,7 +100,6 @@ const CANNED: Array<[RegExp, unknown]> = [
   [/^\/organizations\/project\/project-1$/, []],
   [/^\/organizations\/[^/]+\/members$/, []],
   [/^\/characters$/, { items: [] }],
-  [/^\/careers/, { main_careers: [], sub_careers: [] }],
   [/^\/writing-styles/, { styles: [], total: 0 }],
   // Chapter reader (ChapterReader.tsx validates content on mount)
   [/^\/chapters\/chapter-1$/, { id: 'chapter-1', chapter_number: 1, title: 'Chapter One', content: 'A test chapter body.', word_count: 22 }],

@@ -1,6 +1,5 @@
 {
   "buttons": {
-    "addSubCareer": "+ Add Sub-Career",
     "aiGenerateCharacter": "AI Generate Character",
     "aiGenerateOrganization": "AI Generate Organization",
     "cancel": "Cancel",
@@ -42,16 +41,9 @@
     "backgroundCharacter": "Character Background",
     "backgroundOrganization": "Organization Background",
     "backgroundSetting": "Background",
-    "careerInfo": "Career Info",
-    "careerInfoOptional": "Career Info (Optional)",
-    "careerMaxStage": " (max stage {{stage}})",
     "color": "Signature Color",
-    "currentStage": "Current Stage",
-    "currentStageTooltip": "Current stage reached in the main career",
     "gender": "Gender",
     "location": "Location",
-    "mainCareer": "Main Career",
-    "mainCareerTooltip": "The character's primary cultivation career",
     "membersEmpty": "No members yet. Add them in Organization management.",
     "membersHint": "💡 Go to the \"Organizations\" page to add or manage members",
     "membersTooltip": "Member info is maintained by the Organization module; shown here read-only",
@@ -67,8 +59,7 @@
     "preferences": "Preferences & Habits",
     "relationshipsReadonly": "Relationships (managed in Relationships)",
     "requirements": "Other Requirements",
-    "roleType": "Role Type",
-    "subCareers": "Sub-Careers"
+    "roleType": "Role Type"
   },
   "gender": {
     "female": "Female",
@@ -97,7 +88,6 @@
   },
   "importModal": {
     "description": "Select a previously exported JSON file of characters/organizations to import",
-    "noteIgnoreCareers": "Career info will be ignored if it does not exist",
     "noteJsonFormat": "Only .json character/organization files are supported",
     "noteSkipDuplicates": "Entries with duplicate names will be skipped",
     "notesTitle": "Notes:",
@@ -136,10 +126,7 @@
     "personality": "Describe the character's personality...",
     "preferences": "Describe the character's habits, tastes, or daily preferences...",
     "requirements": "Other special requirements...",
-    "selectMainCareer": "Select main career",
-    "selectRoleType": "Select role type",
-    "selectSubCareer": "Select sub-career",
-    "stage": "Stage"
+    "selectRoleType": "Select role type"
   },
   "role": {
     "antagonist": "Antagonist",
@@ -202,8 +189,6 @@
     "organizationTypeRequired": "Please enter the organization type",
     "overrideReasonRequired": "Please provide a reason for the status override",
     "overrideStatusRequired": "Please select a target status",
-    "roleTypeRequired": "Please select a role type",
-    "stageRequired": "Stage",
-    "subCareerRequired": "Please select a sub-career"
+    "roleTypeRequired": "Please select a role type"
   }
 }

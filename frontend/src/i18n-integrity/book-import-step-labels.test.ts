@@ -20,7 +20,6 @@ function readSource(relative: string): string {
 /** 后端 book_import_service.py 的稳定 step_name 值域（字面量，两侧各存一份）。 */
 const EXPECTED_STEP_NAMES = [
   'world_building',
-  'career_system',
   'characters',
   'relationship_extraction',
 ] as const;
@@ -28,7 +27,6 @@ const EXPECTED_STEP_NAMES = [
 /** zh 文案必须与迁移前逐字节一致（原后端 step_label）。 */
 const EXPECTED_ZH_LABELS: Record<string, string> = {
   world_building: '世界观生成',
-  career_system: '职业体系生成',
   characters: '角色与组织生成',
   relationship_extraction: '原文关系抽取',
 };
@@ -62,7 +60,7 @@ describe('book-import step labels (issue #33 Category 1)', () => {
   });
 
   it('pins the stable step_name value domain literal-for-literal', () => {
-    expect(EXPECTED_STEP_NAMES.length).toBe(4);
+    expect(EXPECTED_STEP_NAMES.length).toBe(3);
     expect(new Set(EXPECTED_STEP_NAMES).size).toBe(EXPECTED_STEP_NAMES.length);
   });
 

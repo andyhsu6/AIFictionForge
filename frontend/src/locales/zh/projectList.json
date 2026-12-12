@@ -5,7 +5,6 @@
     "yesterday": "昨天"
   },
   "export": {
-    "includeCareers": "职业系统",
     "includeGenerationHistory": "生成历史",
     "includeGenerationHistoryTip": "包含生成历史记录，文件可能较大",
     "includeMemories": "故事记忆",
@@ -47,9 +46,7 @@
     "systemSettings": "系统设置"
   },
   "stat": {
-    "careers": "职业: {{n}}",
     "chapters": "章节: {{n}}",
-    "characterCareers": "职业关联: {{n}}",
     "characters": "角色: {{n}}",
     "error": "错误：",
     "generationHistory": "生成历史: {{n}}",

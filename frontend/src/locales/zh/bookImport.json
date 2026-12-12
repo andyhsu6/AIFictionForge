@@ -38,15 +38,10 @@
   "preview": {
     "addonTitle": "标题",
     "cardTitle": "预览修正",
-    "careerModeAuto": "自动识别（推荐：仅在原文存在明确修炼/等级/序列体系时生成）",
-    "careerModeForce": "强制生成（即使非升级流也尝试抽象职业体系）",
-    "careerModeSkip": "跳过生成（传统武侠/言情/悬疑/历史等无体系作品）",
-    "careerSystemModeHint": "仅在作品存在明确境界、品阶、异能等级或奇幻职业晋升路径时建议生成职业体系。",
     "chapterLabel": "第 {{number}} 章 · {{title}}",
     "chaptersTitle": "章节（{{count}}）",
     "confirmImport": "确认导入",
     "empty": "解析完成后将显示预览数据",
-    "labelCareerSystemMode": "职业体系生成策略",
     "labelDescription": "简介",
     "labelGenre": "类型",
     "labelPerspective": "叙事角度",
@@ -63,7 +58,7 @@
   },
   "progress": {
     "autoDone": "所有步骤已完成，即将自动跳转。",
-    "autoInfo": "导入过程中，AI会自动帮您补全：<br/>• 世界观设定（时间、地点、氛围、规则）<br/>• 职业体系（主职业与副职业）<br/>• 核心角色与相关组织",
+    "autoInfo": "导入过程中，AI会自动帮您补全：<br/>• 世界观设定（时间、地点、氛围、规则）<br/>• 核心角色与相关组织",
     "autoWait": "请耐心等待，完成后将自动跳转。",
     "cardTitle": "生成导入进度",
     "contentFilteredHint": "该步骤被上游内容审核拦截：模型返回了空正文，因此没有可解析的 JSON。这不是程序或解析错误，而是当前模型通道启用了内容审核。你可以更换模型通道后重试，或接受跳过被拦截的章节。",
@@ -81,7 +76,6 @@
       "relationships": "原文关系抽取"
     },
     "stepLabel": {
-      "career_system": "职业体系生成",
       "characters": "角色与组织生成",
       "relationship_extraction": "原文关系抽取",
       "style_profile": "文笔画像抽取",
@@ -115,7 +109,7 @@
     "createTaskFailed": "创建拆书任务失败",
     "importError": "导入失败: {{error}}",
     "importPartial": "导入完成，但有 {{count}} 个生成步骤失败，可点击重试",
-    "importSuccess": "导入成功：已生成职业{{careers}}个，角色/组织{{entities}}个",
+    "importSuccess": "导入成功：已生成角色/组织{{entities}}个",
     "previewFailed": "获取预览失败",
     "previewMissing": "拆书任务预览不存在（可能因服务重启），已清空缓存，请重新上传TXT",
     "restarted": "已重新开始，请重新上传 TXT 并解析",

@@ -6,7 +6,6 @@ import {
   ApartmentOutlined,
   UserOutlined,
   TeamOutlined,
-  TrophyOutlined,
 } from '@ant-design/icons';
 import axios from 'axios';
 import dagre from 'dagre';
@@ -81,37 +80,16 @@ interface CharacterDetail {
   location: string;
   motto: string;
   color: string;
-  main_career_id?: string;
-  main_career_stage?: number;
-  sub_careers?: Array<{ career_id: string; stage?: number }> | string | null;
-}
-
-interface CareerItem {
-  id: string;
-  name: string;
-  type: 'main' | 'sub';
-  max_stage: number;
-}
-
-interface CareerListResponse {
-  main_careers?: CareerItem[];
-  sub_careers?: CareerItem[];
 }
 
 interface CharacterListResponse {
   items?: CharacterDetail[];
 }
 
-const GROUP_MAIN_CAREER_NODE_ID = '__career_group_main__';
-const GROUP_SUB_CAREER_NODE_ID = '__career_group_sub__';
-
 type EdgeColorPreset = 'primary' | 'warning' | 'info' | 'textTertiary' | 'error' | 'success';
 
 const EDGE_CATEGORY_META: Record<string, { colorPreset: EdgeColorPreset; order: number }> = {
   organization: { colorPreset: 'primary', order: 1 },
-  career_main: { colorPreset: 'warning', order: 2 },
-  career_sub: { colorPreset: 'info', order: 3 },
-  career_group: { colorPreset: 'textTertiary', order: 4 },
   family: { colorPreset: 'warning', order: 5 },
   hostile: { colorPreset: 'error', order: 6 },
   professional: { colorPreset: 'info', order: 7 },
@@ -211,23 +189,15 @@ const getLayoutedElements = (nodes: Node[], edges: Edge[]) => {
   // 增大节点间距，使用更合理的排版
   dagreGraph.setGraph({ rankdir: 'TB', nodesep: 160, ranksep: 180, edgesep: 80, marginx: 40, marginy: 40 });
 
-  // 1. 拆分职业节点和其他节点
-  const careerNodeIds = new Set(
-    nodes.filter((n) => n.id.startsWith('career-') || n.id.startsWith('__career_group')).map((n) => n.id)
-  );
-
-  const layoutNodes = nodes.filter((n) => !careerNodeIds.has(n.id));
-  const careerNodes = nodes.filter((n) => careerNodeIds.has(n.id));
-
-  // 2. 配置主图谱 (组织 + 角色)
-  layoutNodes.forEach((node) => {
+  // 1. 配置主图谱 (组织 + 角色)
+  nodes.forEach((node) => {
     const { width, height } = getNodeSize(node);
     dagreGraph.setNode(node.id, { width, height });
   });
 
   // 使用虚拟根节点强制分层：第一排组织，第二排角色
   dagreGraph.setNode('__dummy_root', { width: 1, height: 1 });
-  layoutNodes.forEach((node) => {
+  nodes.forEach((node) => {
     if (node.data?.type === 'organization') {
       dagreGraph.setEdge('__dummy_root', node.id, { weight: 100, minlen: 1 });
     } else {
@@ -236,20 +206,18 @@ const getLayoutedElements = (nodes: Node[], edges: Edge[]) => {
     }
   });
 
-  // 添加常规连线（排除职业相关的连线参与 Dagre 布局，避免干扰主图谱结构）
+  // 添加常规连线参与 Dagre 布局
   edges.forEach((edge) => {
-    if (!careerNodeIds.has(edge.source) && !careerNodeIds.has(edge.target)) {
-      dagreGraph.setEdge(edge.source, edge.target, {
-        weight: edge.data?.layoutWeight ?? 1,
-        minlen: 1
-      });
-    }
+    dagreGraph.setEdge(edge.source, edge.target, {
+      weight: edge.data?.layoutWeight ?? 1,
+      minlen: 1
+    });
   });
 
   dagre.layout(dagreGraph);
 
-  // 3. 应用 Dagre 布局结果，并执行“首元素对齐 + 每排最多6个自动换行”
-  const layoutedNodes = layoutNodes.map((node) => {
+  // 2. 应用 Dagre 布局结果，并执行“首元素对齐 + 每排最多6个自动换行”
+  const layoutedNodes = nodes.map((node) => {
     const nodeWithPosition = dagreGraph.node(node.id);
     const { width, height } = getNodeSize(node);
 
@@ -320,44 +288,7 @@ const getLayoutedElements = (nodes: Node[], edges: Edge[]) => {
 
   const normalizedLayoutedNodes = layoutedNodes.map((node) => normalizedMap.get(node.id) || node);
 
-  const { minX, minY } = normalizedLayoutedNodes.reduce(
-    (acc, node) => ({
-      minX: Math.min(acc.minX, node.position.x),
-      minY: Math.min(acc.minY, node.position.y),
-    }),
-    { minX: Infinity, minY: Infinity },
-  );
-
-  const safeMinX = Number.isFinite(minX) ? minX : 0;
-  const safeMinY = Number.isFinite(minY) ? minY : 0;
-
-  // 4. 在左侧独立排版职业节点
-  const careerStartX = safeMinX - 460; // 在主图左侧留出足够空间
-  let currentY = safeMinY;
-
-  const placedCareerNodes: Node[] = [];
-  const placeNode = (nodeId: string, xOffset = 0) => {
-    const node = careerNodes.find((n) => n.id === nodeId);
-    if (node) {
-      placedCareerNodes.push({
-        ...node,
-        position: { x: careerStartX + xOffset, y: currentY },
-      });
-      const { height } = getNodeSize(node);
-      currentY += height + 30; // 节点垂直间距
-    }
-  };
-
-  // 依次排列：主职业分组 -> 主职业列表 -> 副职业分组 -> 副职业列表
-  placeNode(GROUP_MAIN_CAREER_NODE_ID, -180);
-  careerNodes.filter((n) => n.data?.type === 'career_main').forEach((n) => placeNode(n.id));
-  
-  currentY += 20; // 主副职业之间的额外间距
-  
-  placeNode(GROUP_SUB_CAREER_NODE_ID, -180);
-  careerNodes.filter((n) => n.data?.type === 'career_sub').forEach((n) => placeNode(n.id));
-
-  return { nodes: [...normalizedLayoutedNodes, ...placedCareerNodes], edges };
+  return { nodes: normalizedLayoutedNodes, edges };
 };
 
 const safeParseStringArray = (raw: unknown): string[] => {
@@ -384,27 +315,6 @@ const safeParseStringArray = (raw: unknown): string[] => {
   return [];
 };
 
-const safeParseSubCareers = (raw: CharacterDetail['sub_careers']) => {
-  if (!raw) return [] as Array<{ career_id: string; stage?: number }>;
-
-  if (Array.isArray(raw)) {
-    return raw.filter((item) => item?.career_id);
-  }
-
-  if (typeof raw === 'string') {
-    try {
-      const parsed = JSON.parse(raw) as Array<{ career_id: string; stage?: number }>;
-      if (Array.isArray(parsed)) {
-        return parsed.filter((item) => item?.career_id);
-      }
-    } catch {
-      return [];
-    }
-  }
-
-  return [];
-};
-
 const getCategoryColor = (
   relationshipName: string,
   isActive: boolean,
@@ -423,18 +333,6 @@ const getCategoryColor = (
 
   if (relationshipName.startsWith('组织成员·')) {
     return isActive ? token.colorPrimary : inactiveColor;
-  }
-
-  if (relationshipName.startsWith('主职业·')) {
-    return isActive ? token.colorWarning : inactiveColor;
-  }
-
-  if (relationshipName.startsWith('副职业·')) {
-    return isActive ? token.colorInfo : inactiveColor;
-  }
-
-  if (relationshipName.startsWith('职业分类·')) {
-    return isActive ? token.colorTextTertiary : inactiveColor;
   }
 
   const relType = relationshipTypes.find((rt) => rt.name === relationshipName);
@@ -490,44 +388,6 @@ const getOrganizationNodeStyle = (): CSSProperties => ({
   transition: 'all 0.3s ease',
 });
 
-const getCareerNodeStyle = (type: 'main' | 'sub'): CSSProperties => {
-  const color = type === 'main' ? 'var(--ant-color-warning)' : 'var(--ant-color-info)';
-
-  return {
-    width: 150,
-    height: 72,
-    border: `2px solid ${color}`,
-    borderRadius: 12,
-    background: `linear-gradient(135deg, var(--ant-color-bg-container), color-mix(in srgb, ${color} 12%, var(--ant-color-bg-container)))`,
-    boxShadow: `0 4px 12px color-mix(in srgb, ${color} 20%, transparent)`,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 0,
-    transition: 'all 0.3s ease',
-  };
-};
-
-const getCareerGroupStyle = (type: 'main' | 'sub'): CSSProperties => {
-  const color = type === 'main' ? 'var(--ant-color-warning)' : 'var(--ant-color-info)';
-
-  return {
-    width: 130,
-    height: 52,
-    border: `2px dashed ${color}`,
-    borderRadius: 26,
-    backgroundColor: 'var(--ant-color-bg-container)',
-    boxShadow: `0 2px 8px color-mix(in srgb, ${color} 15%, transparent)`,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontWeight: 600,
-    fontSize: 13,
-    color,
-    padding: 0,
-  };
-};
-
 const InfoField = ({
   label,
   value,
@@ -575,27 +435,14 @@ export default function RelationshipGraph() {
   const [, setDetailLoading] = useState(false);
   const [relationshipTypes, setRelationshipTypes] = useState<RelationshipType[]>([]);
   const [characterDetailMap, setCharacterDetailMap] = useState<Record<string, CharacterDetail>>({});
-  const [mainCareers, setMainCareers] = useState<CareerItem[]>([]);
-  const [subCareers, setSubCareers] = useState<CareerItem[]>([]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [edgeVisibilityMap, setEdgeVisibilityMap] = useState<Record<string, boolean>>({});
 
-  const careerNameMap = useMemo(() => {
-    const map: Record<string, CareerItem> = {};
-    [...mainCareers, ...subCareers].forEach((career) => {
-      map[career.id] = career;
-    });
-    return map;
-  }, [mainCareers, subCareers]);
-
   const edgeCategoryOptions = useMemo(() => {
     const categoryLabels: Record<string, string> = {
       organization: t('graph.edge.organization'),
-      career_main: t('graph.edge.careerMain'),
-      career_sub: t('graph.edge.careerSub'),
-      career_group: t('graph.edge.careerGroup'),
       family: t('graph.edge.family'),
       hostile: t('graph.edge.hostile'),
       professional: t('graph.edge.professional'),
@@ -690,9 +537,6 @@ export default function RelationshipGraph() {
         colorBorder: token.colorBorder,
       });
       const isOrgMemberLink = relationship.startsWith('组织成员·');
-      const isCareerMainLink = relationship.startsWith('主职业·');
-      const isCareerSubLink = relationship.startsWith('副职业·');
-      const isCareerClassLink = relationship.startsWith('职业分类·');
 
       return {
         id: edgeId,
@@ -703,14 +547,14 @@ export default function RelationshipGraph() {
         animated: opts?.animated,
         style: {
           stroke: edgeColor,
-          strokeWidth: isCareerClassLink ? 1.5 : 2,
-          strokeDasharray: opts?.dashed || isOrgMemberLink || isCareerSubLink ? '6 3' : undefined,
-          opacity: isCareerClassLink ? 0.5 : (isCareerMainLink || isCareerSubLink ? 0.6 : 1),
+          strokeWidth: 2,
+          strokeDasharray: opts?.dashed || isOrgMemberLink ? '6 3' : undefined,
+          opacity: 1,
         },
         labelStyle: {
           fill: token.colorTextSecondary,
           fontSize: 10,
-          fontWeight: isCareerMainLink || isCareerSubLink ? 600 : 500,
+          fontWeight: 500,
         },
         labelBgStyle: {
           fill: token.colorBgContainer,
@@ -726,13 +570,7 @@ export default function RelationshipGraph() {
           layoutWeight: opts?.layoutWeight ?? 1,
           category: isOrgMemberLink
             ? 'organization'
-            : isCareerMainLink
-              ? 'career_main'
-              : isCareerSubLink
-                ? 'career_sub'
-                : isCareerClassLink
-                  ? 'career_group'
-                  : relationshipTypes.find((rt) => rt.name === relationship)?.category || 'social',
+            : relationshipTypes.find((rt) => rt.name === relationship)?.category || 'social',
         },
       };
     },
@@ -755,18 +593,13 @@ export default function RelationshipGraph() {
 
     setLoading(true);
     try {
-      const [graphRes, charactersRes, careersRes] = await Promise.all([
+      const [graphRes, charactersRes] = await Promise.all([
         axios.get(`/api/relationships/graph/${projectId}`),
         axios.get('/api/characters', { params: { project_id: projectId } }),
-        axios.get('/api/careers', { params: { project_id: projectId } }),
       ]);
 
       const data = graphRes.data as GraphData;
       const characters = (charactersRes.data as CharacterListResponse)?.items || [];
-      const careersData = (careersRes.data as CareerListResponse) || {};
-
-      setMainCareers(careersData.main_careers || []);
-      setSubCareers(careersData.sub_careers || []);
 
       const detailMap: Record<string, CharacterDetail> = {};
       characters.forEach((item) => {
@@ -820,66 +653,6 @@ export default function RelationshipGraph() {
         };
       });
 
-      const mainCareerNodes: Node[] = (careersData.main_careers || []).map((career) => ({
-        id: `career-main-${career.id}`,
-        type: 'default',
-        position: { x: 0, y: 0 },
-        data: {
-          label: (
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-              <div style={{ fontSize: 11, color: token.colorWarning, marginBottom: 2 }}>{t('careers.main')}</div>
-              <div style={{ fontWeight: 600, fontSize: 13, color: token.colorText }}>{career.name}</div>
-            </div>
-          ),
-          type: 'career_main',
-        },
-        style: getCareerNodeStyle('main'),
-      }));
-
-      const subCareerNodes: Node[] = (careersData.sub_careers || []).map((career) => ({
-        id: `career-sub-${career.id}`,
-        type: 'default',
-        position: { x: 0, y: 0 },
-        data: {
-          label: (
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-              <div style={{ fontSize: 11, color: token.colorInfo, marginBottom: 2 }}>{t('careers.sub')}</div>
-              <div style={{ fontWeight: 600, fontSize: 13, color: token.colorText }}>{career.name}</div>
-            </div>
-          ),
-          type: 'career_sub',
-        },
-        style: getCareerNodeStyle('sub'),
-      }));
-
-      const careerGroupNodes: Node[] = [];
-      if (mainCareerNodes.length > 0) {
-        careerGroupNodes.push({
-          id: GROUP_MAIN_CAREER_NODE_ID,
-          type: 'default',
-          position: { x: 0, y: 0 },
-          data: {
-            label: t('careers.mainGroup'),
-            type: 'career_group',
-          },
-          style: getCareerGroupStyle('main'),
-        });
-      }
-      if (subCareerNodes.length > 0) {
-        careerGroupNodes.push({
-          id: GROUP_SUB_CAREER_NODE_ID,
-          type: 'default',
-          position: { x: 0, y: 0 },
-          data: {
-            label: t('careers.subGroup'),
-            type: 'career_group',
-          },
-          style: getCareerGroupStyle('sub'),
-        });
-      }
-
-      const allNodes: Node[] = [...baseNodes, ...careerGroupNodes, ...mainCareerNodes, ...subCareerNodes];
-
       const orgMemberLinks = data.links.filter((link) => link.relationship.startsWith('组织成员·'));
       const memberRelationLinks = data.links.filter((link) => !link.relationship.startsWith('组织成员·'));
 
@@ -895,79 +668,6 @@ export default function RelationshipGraph() {
           { layoutWeight: 8 },
         ),
       );
-
-      // 再构建职业块 -> 职业 -> 角色边
-      const careerGroupEdges: Edge[] = [
-        ...mainCareerNodes.map((node) =>
-          buildFlowEdge(
-            `${GROUP_MAIN_CAREER_NODE_ID}-${node.id}`,
-            GROUP_MAIN_CAREER_NODE_ID,
-            node.id,
-            '职业分类·主职业',
-            'active',
-            0,
-            { dashed: true, layoutWeight: 4 },
-          ),
-        ),
-        ...subCareerNodes.map((node) =>
-          buildFlowEdge(
-            `${GROUP_SUB_CAREER_NODE_ID}-${node.id}`,
-            GROUP_SUB_CAREER_NODE_ID,
-            node.id,
-            '职业分类·副职业',
-            'active',
-            0,
-            { dashed: true, layoutWeight: 4 },
-          ),
-        ),
-      ];
-
-      const careerToCharacterEdges: Edge[] = [];
-      const localCareerNameMap: Record<string, string> = {};
-      [...(careersData.main_careers || []), ...(careersData.sub_careers || [])].forEach((career) => {
-        localCareerNameMap[career.id] = career.name;
-      });
-
-      characters
-        .filter((character) => !character.is_organization)
-        .forEach((character) => {
-          if (character.main_career_id) {
-            const careerNodeId = `career-main-${character.main_career_id}`;
-            if (mainCareerNodes.some((node) => node.id === careerNodeId)) {
-              const careerName = localCareerNameMap[character.main_career_id] || t('careers.unknownMain');
-              careerToCharacterEdges.push(
-                buildFlowEdge(
-                  `${careerNodeId}-${character.id}-main`,
-                  careerNodeId,
-                  character.id,
-                  `主职业·${careerName}`,
-                  'active',
-                  100,
-                  { layoutWeight: 3 },
-                ),
-              );
-            }
-          }
-
-          const subCareerData = safeParseSubCareers(character.sub_careers);
-          subCareerData.forEach((sub) => {
-            const careerNodeId = `career-sub-${sub.career_id}`;
-            if (subCareerNodes.some((node) => node.id === careerNodeId)) {
-              const careerName = localCareerNameMap[sub.career_id] || t('careers.unknownSub');
-              careerToCharacterEdges.push(
-                buildFlowEdge(
-                  `${careerNodeId}-${character.id}-sub-${sub.stage || 1}`,
-                  careerNodeId,
-                  character.id,
-                  `副职业·${careerName}`,
-                  'active',
-                  80,
-                  { dashed: true, layoutWeight: 2 },
-                ),
-              );
-            }
-          });
-        });
 
       // 最后才连接成员之间的人际关系；同一对角色聚合为一条边
       const pairMap = new Map<string, typeof memberRelationLinks>();
@@ -991,13 +691,12 @@ export default function RelationshipGraph() {
         );
       });
 
-      const layoutEdges = [...orgMemberEdges, ...careerGroupEdges, ...careerToCharacterEdges];
-      const fallbackLayoutEdges = layoutEdges.length > 0 ? layoutEdges : memberRelationEdges;
+      const fallbackLayoutEdges = orgMemberEdges.length > 0 ? orgMemberEdges : memberRelationEdges;
 
-      const layouted = getLayoutedElements(allNodes, fallbackLayoutEdges);
+      const layouted = getLayoutedElements(baseNodes, fallbackLayoutEdges);
 
       setNodes(layouted.nodes);
-      setEdges([...orgMemberEdges, ...careerGroupEdges, ...careerToCharacterEdges, ...memberRelationEdges]);
+      setEdges([...orgMemberEdges, ...memberRelationEdges]);
       setGraphData(data);
     } catch (error) {
       message.error(t('graph.loadFailed'));
@@ -1020,7 +719,6 @@ export default function RelationshipGraph() {
     token.colorText,
     token.colorTextBase,
     token.colorTextSecondary,
-    token.colorWarning,
     message,
     t,
   ]);
@@ -1032,16 +730,6 @@ export default function RelationshipGraph() {
 
   const loadNodeDetail = async (nodeId: string) => {
     if (!projectId) return;
-
-    // 职业分组节点不展示详情
-    if (nodeId === GROUP_MAIN_CAREER_NODE_ID || nodeId === GROUP_SUB_CAREER_NODE_ID) {
-      return;
-    }
-
-    // 职业节点不展示详情
-    if (nodeId.startsWith('career-main-') || nodeId.startsWith('career-sub-')) {
-      return;
-    }
 
     const cached = characterDetailMap[nodeId];
     if (cached) {
@@ -1063,18 +751,8 @@ export default function RelationshipGraph() {
 
   const handleNodeClick = (_: unknown, node: { id: string }) => {
     setSelectedNodeId(node.id);
-
-    const shouldShowDetail =
-      node.id !== GROUP_MAIN_CAREER_NODE_ID &&
-      node.id !== GROUP_SUB_CAREER_NODE_ID &&
-      !node.id.startsWith('career-main-') &&
-      !node.id.startsWith('career-sub-');
-
     setNodeDetail(null);
-
-    if (shouldShowDetail) {
-      void loadNodeDetail(node.id);
-    }
+    void loadNodeDetail(node.id);
   };
 
   const handleCloseDetail = () => {
@@ -1088,64 +766,6 @@ export default function RelationshipGraph() {
       return;
     }
     navigate('/projects');
-  };
-
-  const renderCareerTags = () => {
-    if (!nodeDetail || nodeDetail.is_organization) return null;
-
-    const subCareerData = safeParseSubCareers(nodeDetail.sub_careers);
-
-    return (
-      <div
-        style={{
-          marginBottom: 12,
-          padding: '12px 14px',
-          borderRadius: 12,
-          background: token.colorFillQuaternary,
-          border: `1px solid ${token.colorBorderSecondary}`,
-          boxShadow: `0 2px 4px ${alphaColor(token.colorTextBase, 0.06)}`,
-        }}
-      >
-        <Text strong style={{ fontSize: 14, color: token.colorText }}>
-          {t('careers.system')}
-        </Text>
-        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {nodeDetail.main_career_id ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Tag color="gold" style={{ margin: 0, borderRadius: 12, padding: '0 10px', fontWeight: 500 }}>{t('careers.main')}</Tag>
-              <span style={{ fontSize: 14, color: token.colorText }}>
-                {careerNameMap[nodeDetail.main_career_id]?.name || nodeDetail.main_career_id}
-                {nodeDetail.main_career_stage ? <span style={{ color: token.colorTextTertiary, marginLeft: 4 }}>{t('careers.stage', { n: nodeDetail.main_career_stage })}</span> : ''}
-              </span>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Tag style={{ margin: 0, borderRadius: 12, padding: '0 10px' }}>{t('careers.main')}</Tag>
-              <span style={{ fontSize: 14, color: token.colorTextTertiary }}>{t('careers.notSet')}</span>
-            </div>
-          )}
-
-          {subCareerData.length > 0 ? (
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-               <Tag color="cyan" style={{ margin: 0, borderRadius: 12, padding: '0 10px', fontWeight: 500 }}>{t('careers.sub')}</Tag>
-               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, flex: 1 }}>
-                {subCareerData.map((sub, index) => (
-                  <span key={`${sub.career_id}-${index}`} style={{ fontSize: 14, color: token.colorText, background: token.colorBgContainer, border: `1px solid ${token.colorBorderSecondary}`, borderRadius: token.borderRadiusSM, padding: '0 6px' }}>
-                    {careerNameMap[sub.career_id]?.name || sub.career_id}
-                    {sub.stage ? <span style={{ color: token.colorTextTertiary, marginLeft: 4 }}>{t('careers.stageSuffix', { n: sub.stage })}</span> : ''}
-                  </span>
-                ))}
-               </div>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Tag style={{ margin: 0, borderRadius: 12, padding: '0 10px' }}>{t('careers.sub')}</Tag>
-              <span style={{ fontSize: 14, color: token.colorTextTertiary }}>{t('careers.notSet')}</span>
-            </div>
-          )}
-        </div>
-      </div>
-    );
   };
 
   const traitList = safeParseStringArray(nodeDetail?.traits);
@@ -1203,14 +823,6 @@ export default function RelationshipGraph() {
                 <span style={{ color: token.colorSuccess, fontWeight: 'bold' }}>■</span>
                 <span>{t('graph.legend.organization')}</span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <span style={{ color: token.colorWarning, fontWeight: 'bold' }}>▭</span>
-                <span>{t('careers.main')}</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <span style={{ color: token.colorInfo, fontWeight: 'bold' }}>▭</span>
-                <span>{t('careers.sub')}</span>
-              </div>
 
               <span style={{ color: token.colorBorder }}>|</span>
 
@@ -1218,14 +830,6 @@ export default function RelationshipGraph() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <span style={{ color: token.colorPrimary, fontWeight: 'bold' }}>- -</span>
                 <span>{t('graph.edge.organization')}</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <span style={{ color: token.colorWarning, fontWeight: 'bold' }}>—</span>
-                <span>{t('graph.edge.careerMain')}</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <span style={{ color: token.colorInfo, fontWeight: 'bold' }}>- -</span>
-                <span>{t('graph.edge.careerSub')}</span>
               </div>
             </div>
 
@@ -1484,7 +1088,6 @@ export default function RelationshipGraph() {
               <div style={{ flex: 1, overflowY: 'auto', paddingRight: 8, paddingLeft: 4, paddingBottom: 16 }}>
                 {!nodeDetail.is_organization ? (
                   <>
-                    {renderCareerTags()}
                     <InfoField label={t('detail.appearance')} value={nodeDetail.appearance} rows={2} />
                     <InfoField label={t('detail.preferences')} value={nodeDetail.preferences} rows={2} />
                     <InfoField label={t('detail.personality')} value={nodeDetail.personality} rows={3} />
@@ -1568,30 +1171,6 @@ export default function RelationshipGraph() {
                 )}
               </div>
             </div>
-          </Card>
-        </div>
-      )}
-
-      {/* 职业节点点击提示（不展示详情卡时） */}
-      {selectedNodeId && !nodeDetail && (selectedNodeId.startsWith('career-main-') || selectedNodeId.startsWith('career-sub-')) && (
-        <div
-          style={{
-            position: 'fixed',
-            right: 20,
-            top: 80,
-            zIndex: 1000,
-          }}
-        >
-          <Card size="small" style={{ width: 300, borderRadius: 10, boxShadow: `0 6px 18px ${alphaColor(token.colorTextBase, 0.2)}` }}>
-            <Space align="start">
-              <TrophyOutlined style={{ color: token.colorWarning, marginTop: 4 }} />
-              <div>
-                <Text strong>{t('careerNode.title')}</Text>
-                <p style={{ ...clampTextStyle(2), marginTop: 2 }}>
-                  {t('careerNode.description')}
-                </p>
-              </div>
-            </Space>
           </Card>
         </div>
       )}

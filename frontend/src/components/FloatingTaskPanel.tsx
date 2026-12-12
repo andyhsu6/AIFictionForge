@@ -277,8 +277,6 @@ export const FloatingTaskPanel: React.FC<FloatingTaskPanelProps> = ({
         return t('typeCharacterGenerate');
       case 'organization_generate':
         return t('typeOrganizationGenerate');
-      case 'career_generate':
-        return t('typeCareerGenerate');
       case 'agent_plan':
         return t('typeAgentPlan');
       case 'profile_preview':

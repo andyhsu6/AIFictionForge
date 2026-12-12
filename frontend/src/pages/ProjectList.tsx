@@ -75,7 +75,6 @@ export default function ProjectList() {
   const [exportOptions, setExportOptions] = useState({
     includeWritingStyles: true,
     includeGenerationHistory: false,
-    includeCareers: true,
     includeMemories: false,
     includePlotAnalysis: false,
   });
@@ -363,7 +362,6 @@ export default function ProjectList() {
         await projectApi.exportProjectData(projectId, {
           include_generation_history: exportOptions.includeGenerationHistory,
           include_writing_styles: exportOptions.includeWritingStyles,
-          include_careers: exportOptions.includeCareers,
           include_memories: exportOptions.includeMemories,
           include_plot_analysis: exportOptions.includePlotAnalysis
         });
@@ -376,7 +374,6 @@ export default function ProjectList() {
             await projectApi.exportProjectData(projectId, {
               include_generation_history: exportOptions.includeGenerationHistory,
               include_writing_styles: exportOptions.includeWritingStyles,
-              include_careers: exportOptions.includeCareers,
               include_memories: exportOptions.includeMemories,
               include_plot_analysis: exportOptions.includePlotAnalysis
             });
@@ -953,8 +950,6 @@ export default function ProjectList() {
                         {validationResult.statistics.outlines > 0 && <Tag color="cyan">{t('stat.outlines', { n: validationResult.statistics.outlines })}</Tag>}
                         {validationResult.statistics.relationships > 0 && <Tag color="purple">{t('stat.relationships', { n: validationResult.statistics.relationships })}</Tag>}
                         {validationResult.statistics.organizations > 0 && <Tag color="orange">{t('stat.organizations', { n: validationResult.statistics.organizations })}</Tag>}
-                        {validationResult.statistics.careers > 0 && <Tag color="magenta">{t('stat.careers', { n: validationResult.statistics.careers })}</Tag>}
-                        {validationResult.statistics.character_careers > 0 && <Tag color="geekblue">{t('stat.characterCareers', { n: validationResult.statistics.character_careers })}</Tag>}
                         {validationResult.statistics.writing_styles > 0 && <Tag color="lime">{t('stat.writingStyles', { n: validationResult.statistics.writing_styles })}</Tag>}
                         {validationResult.statistics.story_memories > 0 && <Tag color="gold">{t('stat.storyMemories', { n: validationResult.statistics.story_memories })}</Tag>}
                         {validationResult.statistics.plot_analysis > 0 && <Tag color="volcano">{t('stat.plotAnalysis', { n: validationResult.statistics.plot_analysis })}</Tag>}
@@ -1004,7 +999,6 @@ export default function ProjectList() {
                 <Text strong>{t('export.optionsTitle')}</Text>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 24px' }}>
                   <Checkbox checked={exportOptions.includeWritingStyles} onChange={e => setExportOptions(prev => ({...prev, includeWritingStyles: e.target.checked}))}>{t('export.includeWritingStyles')}</Checkbox>
-                  <Checkbox checked={exportOptions.includeCareers} onChange={e => setExportOptions(prev => ({...prev, includeCareers: e.target.checked}))}>{t('export.includeCareers')}</Checkbox>
                   <Tooltip title={t('export.includeGenerationHistoryTip')}>
                     <Checkbox checked={exportOptions.includeGenerationHistory} onChange={e => setExportOptions(prev => ({...prev, includeGenerationHistory: e.target.checked}))}>{t('export.includeGenerationHistory')}</Checkbox>
                   </Tooltip>

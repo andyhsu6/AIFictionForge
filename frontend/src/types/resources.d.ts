@@ -2,7 +2,6 @@
 export default interface Resources {
   "aiProjectGenerator": {
     "cancel": "取消",
-    "careersError": "职业体系生成失败: {{error}}",
     "charactersError": "角色生成失败: {{error}}",
     "checkingStatus": "检查项目状态...",
     "confirmRestartContent": "当前生成进度将被放弃，并返回向导重新配置。已创建的项目数据不会自动删除。",
@@ -15,25 +14,21 @@ export default interface Resources {
     "fetchProjectFailed": "获取项目信息失败",
     "footerError": "可点击下方智能重试，从失败节点继续生成，避免重复执行已完成步骤。",
     "footerNormal": "请勿关闭页面，生成完成后将自动进入项目详情页。",
-    "generatingCareers": "正在生成职业体系...",
     "generatingCharacters": "正在生成角色...",
     "generatingOutline": "正在生成大纲...",
     "generatingTitle": "正在为《{{title}}》生成内容",
     "generatingWorld": "正在生成世界观...",
     "missingData": "缺少生成数据",
-    "missingDataCareers": "缺少必要数据，无法从职业体系步骤继续",
     "missingDataCharacters": "缺少必要数据，无法从角色步骤继续",
     "missingDataOutline": "缺少必要数据，无法从大纲步骤继续",
-    "missingProjectId": "缺少项目ID，无法从职业体系步骤继续",
     "missingProjectIdCharacters": "缺少项目ID，无法从角色步骤继续",
     "missingProjectIdOutline": "缺少项目ID，无法从大纲步骤继续",
-    "normalDescription": "系统会依次生成世界观、职业体系、角色与大纲，请耐心等待。",
+    "normalDescription": "系统会依次生成世界观、角色与大纲，请耐心等待。",
     "outlineError": "大纲生成失败: {{error}}",
     "preparing": "准备生成...",
     "projectComplete": "项目创建完成！正在跳转...",
     "projectIdMissing": "项目创建失败：未获取到项目ID",
     "projectSuccess": "项目创建成功！正在进入项目...",
-    "regeneratingCareers": "重新生成职业体系...",
     "regeneratingCharacters": "重新生成角色...",
     "regeneratingOutline": "重新生成大纲...",
     "regeneratingWorld": "重新生成世界观...",
@@ -41,12 +36,10 @@ export default interface Resources {
     "restartGeneration": "重新开始生成",
     "resumeComplete": "项目已完成,正在跳转...",
     "resumeFailed": "恢复生成失败：{{error}}",
-    "resumeFromCareers": "世界观已完成，从职业体系步骤继续...",
-    "resumeFromCharacters": "职业体系已完成，从角色步骤继续...",
+    "resumeFromCharacters": "世界观已完成，从角色步骤继续...",
     "resumeFromOutline": "角色已完成，从大纲步骤继续...",
     "resumeFromWorld": "从世界观步骤开始生成...",
     "retryFailed": "重试失败：{{error}}",
-    "retryFromCareersInfo": "从职业体系步骤继续生成...",
     "retryFromCharactersInfo": "从角色步骤继续生成...",
     "retryFromOutlineInfo": "从大纲步骤继续生成...",
     "retryFromWorldInfo": "从世界观步骤开始重新生成...",
@@ -55,7 +48,6 @@ export default interface Resources {
     "statusFailed": "失败",
     "statusPending": "等待中",
     "statusProcessing": "进行中",
-    "stepCareers": "生成职业体系",
     "stepCharacters": "生成角色",
     "stepOutline": "生成大纲",
     "stepWorld": "生成世界观",
@@ -136,15 +128,10 @@ export default interface Resources {
     "preview": {
       "addonTitle": "标题",
       "cardTitle": "预览修正",
-      "careerModeAuto": "自动识别（推荐：仅在原文存在明确修炼/等级/序列体系时生成）",
-      "careerModeForce": "强制生成（即使非升级流也尝试抽象职业体系）",
-      "careerModeSkip": "跳过生成（传统武侠/言情/悬疑/历史等无体系作品）",
-      "careerSystemModeHint": "仅在作品存在明确境界、品阶、异能等级或奇幻职业晋升路径时建议生成职业体系。",
       "chapterLabel": "第 {{number}} 章 · {{title}}",
       "chaptersTitle": "章节（{{count}}）",
       "confirmImport": "确认导入",
       "empty": "解析完成后将显示预览数据",
-      "labelCareerSystemMode": "职业体系生成策略",
       "labelDescription": "简介",
       "labelGenre": "类型",
       "labelPerspective": "叙事角度",
@@ -161,7 +148,7 @@ export default interface Resources {
     },
     "progress": {
       "autoDone": "所有步骤已完成，即将自动跳转。",
-      "autoInfo": "导入过程中，AI会自动帮您补全：<br/>• 世界观设定（时间、地点、氛围、规则）<br/>• 职业体系（主职业与副职业）<br/>• 核心角色与相关组织",
+      "autoInfo": "导入过程中，AI会自动帮您补全：<br/>• 世界观设定（时间、地点、氛围、规则）<br/>• 核心角色与相关组织",
       "autoWait": "请耐心等待，完成后将自动跳转。",
       "cardTitle": "生成导入进度",
       "contentFilteredHint": "该步骤被上游内容审核拦截：模型返回了空正文，因此没有可解析的 JSON。这不是程序或解析错误，而是当前模型通道启用了内容审核。你可以更换模型通道后重试，或接受跳过被拦截的章节。",
@@ -179,7 +166,6 @@ export default interface Resources {
         "relationships": "原文关系抽取"
       },
       "stepLabel": {
-        "career_system": "职业体系生成",
         "characters": "角色与组织生成",
         "relationship_extraction": "原文关系抽取",
         "style_profile": "文笔画像抽取",
@@ -213,7 +199,7 @@ export default interface Resources {
       "createTaskFailed": "创建拆书任务失败",
       "importError": "导入失败: {{error}}",
       "importPartial": "导入完成，但有 {{count}} 个生成步骤失败，可点击重试",
-      "importSuccess": "导入成功：已生成职业{{careers}}个，角色/组织{{entities}}个",
+      "importSuccess": "导入成功：已生成角色/组织{{entities}}个",
       "previewFailed": "获取预览失败",
       "previewMissing": "拆书任务预览不存在（可能因服务重启），已清空缓存，请重新上传TXT",
       "restarted": "已重新开始，请重新上传 TXT 并解析",
@@ -284,86 +270,6 @@ export default interface Resources {
       "title": "欢迎使用 AIFictionForge"
     }
   },
-  "careers": {
-    "ai": {
-      "doneMessage": "AI新职业生成完成！",
-      "generateFailed": "生成失败",
-      "mainCount": "本次新增主职业数量",
-      "modalDesc": "AI将分析当前世界观和已有职业，智能生成新的补充职业。<br/>💡 可以多次生成，逐步完善职业体系，不会替换已有职业。",
-      "modalTitle": "AI生成新职业（增量式）",
-      "progressTitle": "AI生成新职业中...",
-      "requestFailed": "请求失败: {{status}}",
-      "start": "开始生成",
-      "startFailed": "启动生成失败",
-      "startMessage": "开始生成新职业...",
-      "subCount": "本次新增副职业数量",
-      "userRequirements": "职业要求",
-      "userRequirementsExtra": "可选。可描述希望新增的职业方向、能力侧重、限制条件或希望避开的职业类型，AI会结合世界观与已有职业综合生成。",
-      "userRequirementsMax": "额外要求最多500字",
-      "userRequirementsPlaceholder": "例如：希望新增一个偏情报收集与潜伏渗透的主职业；副职业偏医术、经营或制造方向；避免再出现纯正面战斗型职业。"
-    },
-    "buttons": {
-      "cancel": "取消",
-      "create": "创建",
-      "update": "更新"
-    },
-    "card": {
-      "moreStages": "...还有{{n}}个阶段",
-      "noDescription": "暂无描述",
-      "specialAbilities": "特殊能力：",
-      "stageSystem": "阶段体系（共{{n}}个）："
-    },
-    "delete": {
-      "content": "确定要删除这个职业吗？如果有角色使用了该职业，将无法删除。",
-      "title": "确认删除"
-    },
-    "empty": {
-      "main": "还没有主职业",
-      "sub": "还没有副职业"
-    },
-    "form": {
-      "addTitle": "新增职业",
-      "category": "职业分类",
-      "categoryPlaceholder": "如：战斗系、生产系、辅助系",
-      "description": "职业描述",
-      "descriptionPlaceholder": "描述这个职业...",
-      "editTitle": "编辑职业",
-      "name": "职业名称",
-      "namePlaceholder": "如：剑修、炼丹师",
-      "requirements": "职业要求",
-      "requirementsPlaceholder": "需要什么条件才能修炼...",
-      "specialAbilities": "特殊能力",
-      "specialAbilitiesPlaceholder": "这个职业的特殊能力...",
-      "stages": "职业阶段",
-      "stagesPlaceholder": "示例：\n1. 炼气期 - 初窥门径\n2. 筑基期 - 根基稳固\n3. 金丹期 - 凝结金丹",
-      "stagesTooltip": "每行一个阶段，格式：1. 阶段名 - 描述",
-      "type": "类型",
-      "typeMain": "主职业",
-      "typeSub": "副职业",
-      "worldviewRules": "世界观规则",
-      "worldviewRulesPlaceholder": "如何融入世界观..."
-    },
-    "page": {
-      "addCareer": "新增职业",
-      "aiGenerate": "AI生成新职业",
-      "title": "职业管理"
-    },
-    "tabs": {
-      "main": "主职业 ({{n}})",
-      "sub": "副职业 ({{n}})"
-    },
-    "tag": {
-      "aiGenerated": "AI生成",
-      "manual": "手动创建"
-    },
-    "toast": {
-      "actionFailed": "操作失败",
-      "createSuccess": "职业创建成功",
-      "deleteFailed": "删除失败",
-      "deleteSuccess": "职业删除成功",
-      "updateSuccess": "职业更新成功"
-    }
-  },
   "chapterAnalysis": {
     "actions": {
       "analyze": "分析",
@@ -373,7 +279,6 @@ export default interface Resources {
       "error": "错误"
     },
     "analysis": {
-      "careerUpdate": "职业更新",
       "characterStateUpdate": "角色状态/关系更新",
       "coherence": "连贯性",
       "engagement": "吸引力",
@@ -459,7 +364,6 @@ export default interface Resources {
       "title": "剧情分析"
     },
     "section": {
-      "careerChange": "职业变化：",
       "characterRelationChange": "角色/关系变化：",
       "organizationStateChange": "组织状态变化："
     },
@@ -1032,7 +936,6 @@ export default interface Resources {
   },
   "characters": {
     "buttons": {
-      "addSubCareer": "+ 添加副职业",
       "aiGenerateCharacter": "AI生成角色",
       "aiGenerateOrganization": "AI生成组织",
       "cancel": "取消",
@@ -1074,16 +977,9 @@ export default interface Resources {
       "backgroundCharacter": "角色背景",
       "backgroundOrganization": "组织背景",
       "backgroundSetting": "背景设定",
-      "careerInfo": "职业信息",
-      "careerInfoOptional": "职业信息（可选）",
-      "careerMaxStage": "（最高{{stage}}阶）",
       "color": "代表颜色",
-      "currentStage": "当前阶段",
-      "currentStageTooltip": "主职业当前修炼到的阶段",
       "gender": "性别",
       "location": "所在地",
-      "mainCareer": "主职业",
-      "mainCareerTooltip": "角色的主要修炼职业",
       "membersEmpty": "暂无成员，请在组织管理中添加",
       "membersHint": "💡 请前往「组织管理」页面添加或管理组织成员",
       "membersTooltip": "成员信息由组织管理模块维护，此处仅展示",
@@ -1099,8 +995,7 @@ export default interface Resources {
       "preferences": "习惯与偏好",
       "relationshipsReadonly": "人际关系（由关系管理维护）",
       "requirements": "其他要求",
-      "roleType": "角色定位",
-      "subCareers": "副职业"
+      "roleType": "角色定位"
     },
     "gender": {
       "female": "女",
@@ -1129,7 +1024,6 @@ export default interface Resources {
     },
     "importModal": {
       "description": "选择之前导出的角色/组织JSON文件进行导入",
-      "noteIgnoreCareers": "职业信息如不存在将被忽略",
       "noteJsonFormat": "支持导入.json格式的角色/组织文件",
       "noteSkipDuplicates": "重复名称的角色/组织将被跳过",
       "notesTitle": "说明：",
@@ -1168,10 +1062,7 @@ export default interface Resources {
       "personality": "描述角色的性格特点...",
       "preferences": "描述角色的习惯、饮食口味或日常偏好...",
       "requirements": "其他特殊要求...",
-      "selectMainCareer": "选择主职业",
-      "selectRoleType": "选择角色定位",
-      "selectSubCareer": "选择副职业",
-      "stage": "阶段"
+      "selectRoleType": "选择角色定位"
     },
     "role": {
       "antagonist": "反派",
@@ -1234,9 +1125,7 @@ export default interface Resources {
       "organizationTypeRequired": "请输入组织类型",
       "overrideReasonRequired": "请填写状态纠偏原因",
       "overrideStatusRequired": "请选择目标状态",
-      "roleTypeRequired": "请选择角色定位",
-      "stageRequired": "阶段",
-      "subCareerRequired": "请选择副职业"
+      "roleTypeRequired": "请选择角色定位"
     }
   },
   "common": {
@@ -1362,7 +1251,6 @@ export default interface Resources {
       "agent_preview_stale": "数据已发生变化，差异预览已刷新，请重新确认",
       "agent_tool_unavailable": "工具已不再可用",
       "batch_generation_running": "该项目已有正在进行的批量生成任务，请等待完成或先取消",
-      "career_in_use": "该职业被{{usage_count}}个角色使用，无法删除。请先移除角色的职业关联。",
       "chapter_order_exists": "第{{order_index}}章已存在，不能重复创建",
       "cover_exists": "当前项目已存在封面，如需覆盖请传入 overwrite=true",
       "cover_generating": "封面正在生成中，请勿重复提交",
@@ -1402,13 +1290,6 @@ export default interface Resources {
     "http_error": "请求处理失败，请稍后重试",
     "import": {
       "progress": {
-        "careersAiGenerating": "💼 AI正在生成职业体系...",
-        "careersDone": "💼 职业体系生成完成（{{careers}}个）",
-        "careersFailed": "⚠️ 职业体系生成失败：{{error}}，将继续后续步骤",
-        "careersInitAi": "💼 正在初始化AI服务...",
-        "careersParsing": "💼 正在解析职业数据...",
-        "careersPreparingPrompt": "💼 正在准备职业体系提示词...",
-        "careersSkipped": "💼 本作品无需职业体系，已跳过",
         "chaptersImported": "已导入 {{chapters}} 个章节（{{words}}字）",
         "charactersBatch": "👥 AI正在生成角色与组织（第 {{batch}}/{{total}} 批）...",
         "charactersDone": "👥 角色/组织生成完成（{{entities}}个）",
@@ -1420,7 +1301,6 @@ export default interface Resources {
         "doneWithFailures": "⚠️ 导入完成，但有 {{failed_count}} 个生成步骤失败，可点击重试",
         "extractingRelationships": "🔗 正在从原文抽取人物关系...",
         "extractingStyleProfile": "🖊️ 正在从原文抽取文笔画像...",
-        "generatingCareers": "💼 正在生成职业体系...",
         "generatingCharacters": "👥 正在生成角色与组织...",
         "generatingWorld": "🌍 正在生成世界观...",
         "importingChapters": "正在导入 {{chapters}} 个章节...",
@@ -1429,9 +1309,6 @@ export default interface Resources {
         "projectCreated": "项目创建完成",
         "relationshipsDone": "🔗 原文关系抽取完成（{{relationships}}条关系）",
         "relationshipsFailed": "⚠️ 原文关系抽取失败：{{error}}，将继续后续步骤",
-        "retryCareers": "🔄 正在重试职业体系生成...",
-        "retryCareersDone": "✅ 职业体系重试成功（{{careers}}个）",
-        "retryCareersFailed": "⚠️ 职业体系重试失败：{{error}}",
         "retryCharacters": "🔄 正在重试角色与组织生成...",
         "retryCharactersDone": "✅ 角色/组织重试成功（{{entities}}个）",
         "retryCharactersFailed": "⚠️ 角色/组织重试失败：{{error}}",
@@ -1501,9 +1378,6 @@ export default interface Resources {
       "ai_empty_response": "AI服务返回空响应",
       "ai_json_unparsable": "AI返回的内容无法解析为JSON：{{error}}",
       "ai_service_failed": "AI 服务配置错误: {{error}}",
-      "career_parse_exhausted": "职业体系解析失败（已达最大重试次数）",
-      "career_retry_exhausted": "职业体系生成失败（AI多次返回为空）",
-      "career_save_exhausted": "职业体系保存失败（已达最大重试次数）",
       "continue_capability_insufficient": "当前模型输出上限过低，无法支持续写",
       "error": "服务器内部错误",
       "generation_failed": "生成失败: {{error}}",
@@ -1525,11 +1399,9 @@ export default interface Resources {
       "agent_tool_call": "工具调用不存在",
       "api_route": "API路径不存在",
       "batch_task": "批量生成任务不存在",
-      "career": "职业不存在",
       "chapter": "章节不存在",
       "chapter_analysis": "该章节暂无分析结果",
       "character": "角色不存在",
-      "character_career": "角色职业关联不存在",
       "cover": "当前项目尚未生成可下载的封面",
       "cover_file": "封面文件路径无效，请重新生成",
       "foreshadow": "伏笔不存在",
@@ -1562,7 +1434,6 @@ export default interface Resources {
     },
     "progress": {
       "agent_plan_interrupted": "计划执行已中断（已完成 {{steps_done}}/{{steps_total}} 步），结果未定稿，请重新发起",
-      "career_done": "新职业生成完成！（主职业{{total_main}}个，副职业{{total_sub}}个）",
       "creation_done_words": "创作和分析完成！共 {{word_count}} 字",
       "done": "生成完成",
       "import_done": "导入完成！",
@@ -1586,11 +1457,9 @@ export default interface Resources {
       "start": "开始生成...",
       "warning": "⚠️ {{message}}",
       "wizard": {
-        "assigningCareers": "分配角色职业...",
         "autoCreatedCharacters": "🎭 自动创建了 {{created}} 个角色: {{names}}",
         "autoCreatedOrganizations": "🏛️ 自动创建了 {{created}} 个组织: {{names}}",
         "awaitingConfirmation": "生成完成，等待用户确认...",
-        "careersAssigned": "已分配{{assigned}}个职业",
         "chaptersAutoCreated": "已自动创建{{created}}个章节",
         "charactersBatch": "生成第{{batch}}/{{total}}批角色 ({{batch_size}}个){{retry_suffix}}",
         "charactersBatchExhausted": "批次{{batch}}在{{max_retries}}次重试后仍然失败",
@@ -1606,18 +1475,15 @@ export default interface Resources {
         "creatingOrganizations": "创建组织记录...",
         "creatingRelationships": "创建角色关系...",
         "generating": "生成{{stage}}中... ({{current_chars}}字符){{retry_suffix}}",
-        "loadingCareers": "加载职业体系...",
         "loadingCharacters": "加载角色信息...",
         "loadingProject": "加载项目信息...",
         "parsingAiResult": "解析AI返回结果...",
-        "parsingCareers": "解析职业体系数据...",
         "parsingOutlines": "解析大纲数据...",
         "parsingWorld": "解析世界观数据...",
         "preparingOutlines": "准备生成{{outline_count}}个大纲节点...",
         "preparingPrompt": "准备AI提示词...",
         "regenerateWorld": "开始重新生成世界观...",
         "regeneratingWorld": "重新生成世界观{{retry_suffix}}",
-        "savingCareers": "保存职业数据...",
         "savingCharacters": "保存角色到数据库...",
         "savingOutlines": "保存大纲到数据库...",
         "savingWorld": "保存世界观到数据库...",
@@ -1677,13 +1543,9 @@ export default interface Resources {
       "book_import_extract_mode": "extract_mode 仅支持 tail 或 full",
       "book_import_mode": "import_mode 仅支持 append 或 overwrite",
       "book_import_new_project": "当前仅支持新建项目导入，不支持指定 project_id",
-      "career_stage_out_of_range": "阶段超出范围，该职业最大阶段为{{max_stage}}",
-      "career_sub_type_mismatch": "该职业不是副职业类型，无法添加为副职业",
-      "career_type_mismatch": "该职业不是主职业类型，无法设置为主职业",
       "chapter_content_empty": "章节内容为空",
       "chapter_content_empty_for_analysis": "章节内容为空，无法分析",
       "chapter_content_empty_for_regenerate": "章节内容为空，无法重新生成",
-      "character_career_duplicate": "该角色已拥有此副职业",
       "character_in_organization": "该角色已在组织中",
       "character_not_in_project": "角色不属于当前项目",
       "character_status_invalid": "无效的状态值：{{status}}",
@@ -1712,8 +1574,6 @@ export default interface Resources {
       "lexicon_dag_invalid": "禁词规则引用校验失败",
       "lexicon_key_invalid": "词库或规则键格式不合法",
       "lexicon_upstream_invalid": "上游词库清单或资产校验失败",
-      "main_career_delete_blocked": "无法删除主职业，只能更换",
-      "main_career_invalid": "主职业不存在或类型错误",
       "missing": "缺少必填参数",
       "model_list_endpoint_unsupported": "该 API 提供商不支持模型列表查询接口 (/models 返回 404)，请手动输入模型名称。当前请求地址: {{api_base_url}}/models",
       "model_list_http_error": "无法从 API 获取模型列表 (HTTP {{status}})",
@@ -1753,7 +1613,6 @@ export default interface Resources {
       "smtp_ssl_tls_conflict": "SSL 和 TLS 不能同时启用",
       "string_type": "参数类型不正确",
       "style_default_delete_blocked": "不能删除默认风格，请先设置其他风格为默认",
-      "sub_career_limit": "副职业数量已达上限（最多5个）",
       "tail_chapter_count": "tail_chapter_count 不能小于 5",
       "txt_only": "仅支持 .txt 文件",
       "user_delete_blocked": "无法删除该用户（用户不存在或为管理员）",
@@ -1832,7 +1691,6 @@ export default interface Resources {
     "statusRunning": "运行中",
     "title": "后台任务",
     "typeAgentPlan": "创作计划",
-    "typeCareerGenerate": "职业生成",
     "typeChapterAnalysis": "章节分析",
     "typeChapterBatch": "批量章节生成",
     "typeChapterGenerate": "章节生成",
@@ -3173,7 +3031,6 @@ export default interface Resources {
       "home": "主页"
     },
     "menu": {
-      "careers": "职业管理",
       "chapterAnalysis": "剧情分析",
       "chapters": "章节管理",
       "characters": "角色管理",
@@ -3212,7 +3069,6 @@ export default interface Resources {
       "yesterday": "昨天"
     },
     "export": {
-      "includeCareers": "职业系统",
       "includeGenerationHistory": "生成历史",
       "includeGenerationHistoryTip": "包含生成历史记录，文件可能较大",
       "includeMemories": "故事记忆",
@@ -3254,9 +3110,7 @@ export default interface Resources {
       "systemSettings": "系统设置"
     },
     "stat": {
-      "careers": "职业: {{n}}",
       "chapters": "章节: {{n}}",
-      "characterCareers": "职业关联: {{n}}",
       "characters": "角色: {{n}}",
       "error": "错误：",
       "generationHistory": "生成历史: {{n}}",
@@ -3494,22 +3348,6 @@ export default interface Resources {
       "save": "保存",
       "update": "更新"
     },
-    "careerNode": {
-      "description": "职业节点用于展示主/副职业分组及其与角色的关联关系，不显示角色详情卡。",
-      "title": "职业节点"
-    },
-    "careers": {
-      "main": "主职业",
-      "mainGroup": "主职业分组",
-      "notSet": "未设置",
-      "stage": "第{{n}}阶",
-      "stageSuffix": "阶{{n}}",
-      "sub": "副职业",
-      "subGroup": "副职业分组",
-      "system": "职业体系",
-      "unknownMain": "未知职业",
-      "unknownSub": "未知副职业"
-    },
     "category": {
       "family": "家族关系",
       "hostile": "敌对关系",
@@ -3561,9 +3399,6 @@ export default interface Resources {
       "back": "返回",
       "categoryRelation": "{{category}}关系",
       "edge": {
-        "careerGroup": "职业分类",
-        "careerMain": "主职业关联",
-        "careerSub": "副职业关联",
         "default": "其他关系",
         "family": "亲属关系",
         "hostile": "敌对关系",

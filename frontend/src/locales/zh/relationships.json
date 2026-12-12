@@ -11,22 +11,6 @@
     "save": "保存",
     "update": "更新"
   },
-  "careerNode": {
-    "description": "职业节点用于展示主/副职业分组及其与角色的关联关系，不显示角色详情卡。",
-    "title": "职业节点"
-  },
-  "careers": {
-    "main": "主职业",
-    "mainGroup": "主职业分组",
-    "notSet": "未设置",
-    "stage": "第{{n}}阶",
-    "stageSuffix": "阶{{n}}",
-    "sub": "副职业",
-    "subGroup": "副职业分组",
-    "system": "职业体系",
-    "unknownMain": "未知职业",
-    "unknownSub": "未知副职业"
-  },
   "category": {
     "family": "家族关系",
     "hostile": "敌对关系",
@@ -78,9 +62,6 @@
     "back": "返回",
     "categoryRelation": "{{category}}关系",
     "edge": {
-      "careerGroup": "职业分类",
-      "careerMain": "主职业关联",
-      "careerSub": "副职业关联",
       "default": "其他关系",
       "family": "亲属关系",
       "hostile": "敌对关系",
