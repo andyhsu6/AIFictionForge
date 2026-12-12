@@ -71,9 +71,16 @@ class ProjectContextPackBuilder:
         character_ids: Optional[Sequence[str]] = None,
         target_chapter: Optional[int] = None,
         include_relationships: bool = True,
-        max_characters: int = 15,
+        max_characters: Optional[int] = None,
     ) -> str:
-        """构建带当前状态 / 关系 / 组织归属的角色上下文（无 N+1）。"""
+        """构建带当前状态 / 关系 / 组织归属的角色上下文（无 N+1）。
+
+        默认不截断（与原拼接口径一致，避免大 cast 项目静默丢角色）；
+        需要控预算时显式传 `max_characters`，此时按主角 → 反派 → 配角 → 其它
+        的固定优先级 + 创建时间排序，保证"截断哪些"是确定的。
+        """
+        from sqlalchemy import case
+
         stmt = select(Character).where(Character.project_id == project_id)
         if character_ids is not None:
             ids = [cid for cid in character_ids if cid]
@@ -81,7 +88,17 @@ class ProjectContextPackBuilder:
                 return ""
             stmt = stmt.where(Character.id.in_(ids))
 
-        characters = (await db.execute(stmt.limit(max_characters))).scalars().all()
+        role_priority = case(
+            (Character.role_type == "protagonist", 0),
+            (Character.role_type == "antagonist", 1),
+            (Character.role_type == "supporting", 2),
+            else_=3,
+        )
+        stmt = stmt.order_by(role_priority, Character.created_at.asc())
+        if max_characters is not None:
+            stmt = stmt.limit(max_characters)
+
+        characters = (await db.execute(stmt)).scalars().all()
         if not characters:
             return ""
 

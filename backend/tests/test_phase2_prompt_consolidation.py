@@ -258,3 +258,24 @@ async def test_legacy_custom_one_to_one_next_receives_previous_chapter_content()
         )
     await engine.dispose()
     assert prompt == "旧1-1:上一章正文"
+
+
+@pytest.mark.anyio
+async def test_render_with_summary_only_still_uses_previous_context_block():
+    """上一章无正文锚点但有规划概要时，也必须按"有前文"渲染并选 NEXT 模板。"""
+    prompt = await PromptService.render_chapter_generation_prompt(
+        outline_mode="one-to-many",
+        project_title="测试书",
+        genre="武侠",
+        chapter_number=4,
+        chapter_title="第四章",
+        chapter_outline="大纲D",
+        target_word_count=2000,
+        narrative_perspective="第三人称",
+        characters_info="角色甲",
+        previous_chapter_summary="上一章只有规划概要",
+    )
+    assert "<previous_context" in prompt
+    assert "上一章只有规划概要" in prompt
+    assert "<continuation" not in prompt, "没有锚点时不应出现衔接锚点空壳"
+    assert "时间倒流" in prompt

@@ -892,9 +892,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 {chapter_outline}
 </outline>
 
-{previous_context_block}
-
-<characters priority="P1">
+{previous_context_block}<characters priority="P1">
 【本章角色 - 请严格遵循角色设定】
 {characters_info}
 
@@ -903,9 +901,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 - 涉及组织的情节须体现角色在组织中的身份和职位
 </characters>
 
-{reference_knowledge_block}
-
-<foreshadow_reminders priority="P2">
+{reference_knowledge_block}<foreshadow_reminders priority="P2">
 【🎯 伏笔提醒】
 {foreshadow_reminders}
 </foreshadow_reminders>
@@ -2432,10 +2428,11 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                 "</recent_context>"
             )
         body_parts.append(CONTINUITY_GUARDRAILS)
+        # 尾部换行：模板里占位符紧贴下一个区块，空值时正好只留下一个空行
         return (
             '<previous_context priority="P0">\n'
             + "\n\n".join(body_parts)
-            + "\n</previous_context>"
+            + "\n</previous_context>\n"
         )
 
     @classmethod
@@ -2447,7 +2444,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
         return (
             '<reference_knowledge priority="P2">\n'
             f"【外部参考资料 - 仅作背景，勿原句照抄】\n{text}\n"
-            "</reference_knowledge>"
+            "</reference_knowledge>\n"
         )
 
     @classmethod
@@ -2574,11 +2571,15 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
             kwargs["reference_knowledge_block"] = cls.build_reference_knowledge_block(
                 reference_knowledge
             )
-            rendered = cls.format_prompt(template, content_language=content_language, **kwargs)
-            # 空条件区块落空后不留悬挂空行：仅收敛 3 个以上连续换行
-            while "\n\n\n" in rendered:
-                rendered = rendered.replace("\n\n\n", "\n\n")
-            return rendered
+            if has_previous and not kwargs["previous_context_block"].strip():
+                # 生成路径漏建区块会导致"后续章拿到首章式提示词"且无任何信号，必须留痕
+                from app.logger import get_logger
+
+                get_logger(__name__).error(
+                    "章节生成条件区块为空但检测到前文: "
+                    f"chapter={chapter_number}, outline_mode={outline_mode}"
+                )
+            return cls.format_prompt(template, content_language=content_language, **kwargs)
 
         return cls.format_prompt(template, content_language=content_language, **kwargs)
 

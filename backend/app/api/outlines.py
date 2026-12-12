@@ -1716,14 +1716,14 @@ async def continue_outline_generator(
                         f"🎭 第{str(batch_num + 1)}批：自动创建了 {char_check_result['created_count']} 个角色: {', '.join(created_names)}",
                         (batch_num + 1) / total_batches * 0.5
                     )
+                    # 更新角色列表（供后续批次使用）
+                    characters.extend(char_check_result["created_characters"])
+                    characters_info = _build_characters_info(characters)
                 elif char_check_result.get("missing_names"):
                     yield await tracker.saving(
                         f"🎭 第{str(batch_num + 1)}批：大纲含未建档角色（未自动创建）: {', '.join(char_check_result['missing_names'])}",
                         (batch_num + 1) / total_batches * 0.48
                     )
-                    # 更新角色列表（供后续批次使用）
-                    characters.extend(char_check_result["created_characters"])
-                    characters_info = _build_characters_info(characters)
             except Exception as e:
                 logger.error(f"⚠️ 第{batch_num + 1}批角色校验失败（不影响主流程）: {e}")
             
@@ -1744,14 +1744,14 @@ async def continue_outline_generator(
                         f"🏛️ 第{str(batch_num + 1)}批：自动创建了 {org_check_result['created_count']} 个组织: {', '.join(created_names)}",
                         (batch_num + 1) / total_batches * 0.55
                     )
+                    # 更新角色列表（组织也是Character，供后续批次使用）
+                    characters.extend(org_check_result["created_organizations"])
+                    characters_info = _build_characters_info(characters)
                 elif org_check_result.get("missing_names"):
                     yield await tracker.saving(
                         f"🏛️ 第{str(batch_num + 1)}批：大纲含未建档组织（未自动创建）: {', '.join(org_check_result['missing_names'])}",
                         (batch_num + 1) / total_batches * 0.53
                     )
-                    # 更新角色列表（组织也是Character，供后续批次使用）
-                    characters.extend(org_check_result["created_organizations"])
-                    characters_info = _build_characters_info(characters)
             except Exception as e:
                 logger.error(f"⚠️ 第{batch_num + 1}批组织校验失败（不影响主流程）: {e}")
             

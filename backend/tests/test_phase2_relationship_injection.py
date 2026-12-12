@@ -243,12 +243,6 @@ def test_one_to_one_context_builder_does_not_scale_relationship_queries():
         ]
         return len(related), text
 
-        related = [
-            s for s in statements
-            if "character_relationships" in s or "relationship_type" in s
-        ]
-        return len(related), text
-
     count5, text5 = asyncio.run(_count(5))
     count10, text10 = asyncio.run(_count(10))
     assert count5 == count10, f"关系查询应恒定，5人={count5} 10人={count10}"
