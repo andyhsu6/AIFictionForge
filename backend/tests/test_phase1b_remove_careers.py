@@ -34,3 +34,36 @@ def test_character_schemas_ignore_legacy_career_fields():
     )
     assert not hasattr(create_req, "main_career_id")
     assert not hasattr(update_req, "main_career_id")
+
+
+from app.schemas.book_import import BookImportApplyRequest, ProjectSuggestion
+from app.schemas.import_export import ExportOptions, ProjectExportData
+
+
+def test_import_export_schemas_ignore_legacy_career_fields():
+    opts = ExportOptions(include_careers=True)
+    assert not hasattr(opts, "include_careers")
+    assert "careers" not in ProjectExportData.model_fields
+    assert "character_careers" not in ProjectExportData.model_fields
+
+    legacy_payload = {
+        "version": "1.0.0",
+        "export_time": "2026-01-01T00:00:00",
+        "project": {"title": "测试项目", "description": "desc"},
+        "careers": [{"name": "旧职业", "type": "main", "max_stage": 5}],
+        "character_careers": [{"character_name": "角色甲", "career_name": "旧职业", "career_type": "main"}],
+        "characters": [{"name": "角色甲", "main_career_id": "old-id", "main_career_stage": 2, "sub_careers": "[]"}],
+    }
+    parsed = ProjectExportData.model_validate(legacy_payload)
+    assert parsed.project["title"] == "测试项目"
+    assert len(parsed.characters) == 1
+    assert not hasattr(parsed.characters[0], "main_career_id")
+
+
+def test_book_import_apply_request_ignores_legacy_career_system_mode():
+    req = BookImportApplyRequest(
+        project_suggestion=ProjectSuggestion(title="测试项目"),
+        chapters=[],
+        career_system_mode="auto",
+    )
+    assert not hasattr(req, "career_system_mode")

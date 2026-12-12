@@ -604,9 +604,6 @@ def _patch_import_steps(monkeypatch, svc, *, prepare_project):
     async def fake_generate_world(**kwargs):
         return 1
 
-    async def fake_generate_careers(**kwargs):
-        return 2
-
     async def fake_generate_characters(**kwargs):
         return 3
 
@@ -622,7 +619,6 @@ def _patch_import_steps(monkeypatch, svc, *, prepare_project):
     monkeypatch.setattr(svc, "_import_outlines", fake_import_outlines)
     monkeypatch.setattr(svc, "_import_chapters", fake_import_chapters)
     monkeypatch.setattr(svc, "_generate_world_building_from_project", fake_generate_world)
-    monkeypatch.setattr(svc, "_generate_career_system_from_project", fake_generate_careers)
     monkeypatch.setattr(
         svc, "_generate_characters_and_organizations_from_project", fake_generate_characters
     )

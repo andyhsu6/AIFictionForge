@@ -12,7 +12,6 @@ ImportMode = Literal["append", "overwrite"]
 ExtractLevel = Literal["basic", "standard", "deep"]
 WarningLevel = Literal["info", "warning", "error"]
 BookImportExtractMode = Literal["tail", "full"]
-CareerSystemMode = Literal["auto", "skip", "force"]
 
 
 class BookImportWarning(BaseModel):
@@ -119,10 +118,6 @@ class BookImportApplyRequest(BaseModel):
     chapters: list[BookImportChapter]
     outlines: list[BookImportOutline] = Field(default_factory=list)
     import_mode: ImportMode = Field(default="append", description="导入模式")
-    career_system_mode: CareerSystemMode = Field(
-        default="auto",
-        description="职业体系生成模式：auto=按题材自动判断，skip=跳过生成，force=强制生成",
-    )
     # issue #254：仅在 overwrite 且画像已被用户手改时需要显式置 true；
     # 默认 false 保护用户编辑，不落库。
     overwrite_style_profile: bool = Field(
@@ -144,7 +139,7 @@ class BookImportApplyResponse(BaseModel):
 
 class BookImportRetryRequest(BaseModel):
     """重试失败步骤请求"""
-    steps: list[str] = Field(..., min_length=1, description="需要重试的步骤名列表，如 world_building / career_system / characters")
+    steps: list[str] = Field(..., min_length=1, description="需要重试的步骤名列表，如 world_building / characters")
     # issue #254：与 apply 相同语义，重试画像步骤时显式覆盖用户编辑。
     overwrite_style_profile: bool = Field(
         default=False, description="覆盖用户已编辑的文笔画像（默认保护）"

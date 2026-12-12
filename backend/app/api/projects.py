@@ -1217,7 +1217,6 @@ async def export_project_data(
         options: 导出选项
             - include_generation_history: 是否包含生成历史
             - include_writing_styles: 是否包含写作风格
-            - include_careers: 是否包含职业系统
             - include_memories: 是否包含故事记忆
             - include_plot_analysis: 是否包含剧情分析
     
@@ -1252,7 +1251,6 @@ async def export_project_data(
             db=db,
             include_generation_history=options.include_generation_history,
             include_writing_styles=options.include_writing_styles,
-            include_careers=options.include_careers,
             include_memories=options.include_memories,
             include_plot_analysis=options.include_plot_analysis,
             include_style_profile=options.include_style_profile,

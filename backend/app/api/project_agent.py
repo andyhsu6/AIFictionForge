@@ -81,7 +81,6 @@ async def download_agent_export(
             db=db,
             include_generation_history=True,
             include_writing_styles=True,
-            include_careers=True,
             include_memories=True,
             include_plot_analysis=True,
         )

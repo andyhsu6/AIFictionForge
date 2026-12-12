@@ -1,4 +1,4 @@
-"""拆书导入四个生成步骤的字段级 schema 校验器。
+"""拆书导入三个生成步骤的字段级 schema 校验器。
 
 每个校验器签名均为 ``validator(data: Any) -> None``，与
 ``AIService.call_with_json_retry(validator=...)`` 钩子兼容：
@@ -6,11 +6,10 @@
 - 校验失败 → 抛 ``ValueError``，错误信息必须指明具体违规字段，
   以便注入重试提示后模型能针对性修正
 
-四个步骤：
+三个步骤：
 1. 世界观生成：``validate_world_building``
-2. 职业体系生成：``validate_career_system``
-3. 角色/组织生成（分批）：``validate_characters_batch``
-4. 原文关系抽取：``validate_relationships``
+2. 角色/组织生成（分批）：``validate_characters_batch``
+3. 原文关系抽取：``validate_relationships``
 """
 from typing import Any
 
@@ -18,9 +17,6 @@ from typing import Any
 ROLE_TYPE_ENUM = {"protagonist", "supporting", "antagonist"}
 # 关系 status 枚举（对应 RELATIONSHIP_EXTRACTION 模板 constraints）
 RELATIONSHIP_STATUS_ENUM = {"active", "broken", "past", "complicated"}
-# 主/副职业数量口径（对应 CAREER_SYSTEM_GENERATION 模板；非升级流题材允许返回空数组）
-MAIN_CAREERS_RANGE = (0, 3)
-SUB_CAREERS_RANGE = (0, 2)
 # 关系类型数量：至少 1 个，最多 4 个（对应 RELATIONSHIP_EXTRACTION 模板）
 RELATIONSHIP_TYPES_RANGE = (1, 4)
 # 亲密度合法区间（-100..100，负值表示敌对，对应模板数值范围）
@@ -104,44 +100,6 @@ def validate_world_building(data: Any) -> None:
             raise ValueError(
                 f"字段 {field} 必须是非空字符串，实际为 {value!r}（类型 {type(value).__name__}）"
             )
-
-
-def _validate_career_item(item: Any, career_type: str, idx: int) -> None:
-    if not isinstance(item, dict):
-        raise ValueError(f"字段 {career_type}_careers[{idx}] 必须是对象，实际为 {type(item).__name__}")
-
-    name = item.get("name")
-    if not _is_nonempty_str(name):
-        raise ValueError(
-            f"字段 {career_type}_careers[{idx}].name 必须是非空字符串，实际为 {name!r}"
-        )
-
-    stages = item.get("stages")
-    if stages is not None and not isinstance(stages, list):
-        raise ValueError(
-            f"字段 {career_type}_careers[{idx}].stages 必须是数组，实际为 {type(stages).__name__}"
-        )
-
-
-def validate_career_system(data: Any, *, allow_empty: bool = True) -> None:
-    """职业体系：dict 且 main_careers 0-3 个（allow_empty=False 时至少 1 个）、sub_careers 0-2 个；每个职业必须有非空 name。"""
-    if not isinstance(data, dict):
-        raise ValueError("字段 career_data 必须是对象（JSON object），实际为 " + type(data).__name__)
-
-    main_min = 0 if allow_empty else 1
-    for key, (min_count, max_count), label, singular in (
-        ("main_careers", (main_min, MAIN_CAREERS_RANGE[1]), "主职业", "main"),
-        ("sub_careers", SUB_CAREERS_RANGE, "副职业", "sub"),
-    ):
-        items = data.get(key)
-        if not isinstance(items, list):
-            raise ValueError(f"字段 {key} 必须是数组，实际为 {type(items).__name__}")
-        if not (min_count <= len(items) <= max_count):
-            raise ValueError(
-                f"字段 {key} 数量必须为 {min_count}-{max_count} 个（{label}），实际为 {len(items)} 个"
-            )
-        for idx, item in enumerate(items):
-            _validate_career_item(item, singular, idx)
 
 
 def _validate_age(value: Any, idx: int) -> None:

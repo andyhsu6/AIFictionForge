@@ -423,14 +423,11 @@ async def test_apply_stream_reports_skipped_chapters(monkeypatch):
     async def fake_generate_world(**kwargs):
         return 1
 
-    async def fake_generate_careers(**kwargs):
-        raise RuntimeError("placeholder career failure")
-
     async def fake_generate_characters(**kwargs):
         kwargs["skipped_chapters"].append(
             {"chapter_number": 2, "reason": "content_filter", "scope": "characters"}
         )
-        return 2
+        raise RuntimeError("placeholder characters failure")
 
     async def fake_extract_relationships(**kwargs):
         return {
@@ -446,7 +443,6 @@ async def test_apply_stream_reports_skipped_chapters(monkeypatch):
     monkeypatch.setattr(svc, "_import_outlines", fake_import_outlines)
     monkeypatch.setattr(svc, "_import_chapters", fake_import_chapters)
     monkeypatch.setattr(svc, "_generate_world_building_from_project", fake_generate_world)
-    monkeypatch.setattr(svc, "_generate_career_system_from_project", fake_generate_careers)
     monkeypatch.setattr(svc, "_generate_characters_and_organizations_from_project", fake_generate_characters)
     monkeypatch.setattr(svc, "_extract_relationships_from_chapters", fake_extract_relationships)
 
@@ -480,7 +476,7 @@ async def test_apply_stream_reports_skipped_chapters(monkeypatch):
     # step_failures 数据通道同一条消息带出 skipped_chapters
     data_call = next(c for c in calls if c["status"] == "step_failures")
     payload = json.loads(data_call["message"])
-    assert [f["step_name"] for f in payload["failed_steps"]] == ["career_system"]
+    assert [f["step_name"] for f in payload["failed_steps"]] == ["characters"]
     assert payload["skipped_chapters"] == expected
 
 
@@ -510,9 +506,6 @@ async def test_apply_stream_omits_skipped_payload_when_clean(monkeypatch):
     async def fake_generate_world(**kwargs):
         return 1
 
-    async def fake_generate_careers(**kwargs):
-        return 2
-
     async def fake_generate_characters(**kwargs):
         return 3
 
@@ -528,7 +521,6 @@ async def test_apply_stream_omits_skipped_payload_when_clean(monkeypatch):
     monkeypatch.setattr(svc, "_import_outlines", fake_import_outlines)
     monkeypatch.setattr(svc, "_import_chapters", fake_import_chapters)
     monkeypatch.setattr(svc, "_generate_world_building_from_project", fake_generate_world)
-    monkeypatch.setattr(svc, "_generate_career_system_from_project", fake_generate_careers)
     monkeypatch.setattr(svc, "_generate_characters_and_organizations_from_project", fake_generate_characters)
     monkeypatch.setattr(svc, "_extract_relationships_from_chapters", fake_extract_relationships)
 

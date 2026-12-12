@@ -8,7 +8,6 @@ class ExportOptions(BaseModel):
     """导出选项"""
     include_generation_history: bool = Field(False, description="是否包含生成历史")
     include_writing_styles: bool = Field(True, description="是否包含写作风格")
-    include_careers: bool = Field(True, description="是否包含职业系统")
     include_memories: bool = Field(False, description="是否包含故事记忆（数据量可能较大）")
     include_plot_analysis: bool = Field(False, description="是否包含剧情分析")
     # issue #254 P2：默认关闭，保持画像不随项目导出（隐私/防串项目）
@@ -66,9 +65,6 @@ class CharacterExportData(BaseModel):
     organization_purpose: Optional[str] = None
     organization_members: Optional[str] = None
     avatar_url: Optional[str] = None
-    main_career_id: Optional[str] = None
-    main_career_stage: Optional[int] = None
-    sub_careers: Optional[str] = None
     # 组织专属字段
     power_level: Optional[int] = None
     location: Optional[str] = None
@@ -150,34 +146,6 @@ class GenerationHistoryExportData(BaseModel):
     created_at: Optional[str] = None
 
 
-class CareerExportData(BaseModel):
-    """职业导出数据"""
-    name: str
-    type: str  # main/sub
-    description: Optional[str] = None
-    category: Optional[str] = None
-    stages: str  # JSON格式的阶段列表
-    max_stage: int = 10
-    requirements: Optional[str] = None
-    special_abilities: Optional[str] = None
-    worldview_rules: Optional[str] = None
-    attribute_bonuses: Optional[str] = None
-    source: str = "ai"
-    created_at: Optional[str] = None
-
-
-class CharacterCareerExportData(BaseModel):
-    """角色职业关联导出数据"""
-    character_name: str  # 通过名称关联
-    career_name: str  # 通过名称关联
-    career_type: str  # main/sub
-    current_stage: int = 1
-    stage_progress: int = 0
-    started_at: Optional[str] = None
-    reached_current_stage_at: Optional[str] = None
-    notes: Optional[str] = None
-
-
 class StoryMemoryExportData(BaseModel):
     """故事记忆导出数据"""
     chapter_title: Optional[str] = None  # 通过章节标题关联
@@ -247,9 +215,6 @@ class ProjectExportData(BaseModel):
     organization_members: List[OrganizationMemberExportData] = []
     writing_styles: List[WritingStyleExportData] = []
     generation_history: List[GenerationHistoryExportData] = []
-    # 新增字段
-    careers: List[CareerExportData] = []
-    character_careers: List[CharacterCareerExportData] = []
     story_memories: List[StoryMemoryExportData] = []
     plot_analysis: List[PlotAnalysisExportData] = []
     project_default_style: Optional[ProjectDefaultStyleExportData] = None

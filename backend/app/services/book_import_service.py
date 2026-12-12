@@ -22,7 +22,6 @@ from app.logger import get_logger
 from app.core.errors import ApiError, DYNAMIC_DETAIL_CODE
 from app.models.chapter import Chapter
 from app.models.character import Character
-from app.models.career import Career, CharacterCareer
 from app.models.foreshadow import Foreshadow
 from app.models.outline import Outline
 from app.models.project import Project
@@ -51,7 +50,6 @@ from app.services.ai_service import (
 from app.services.import_validators import (
     WORLD_EXTRACTION_NOT_MENTIONED,
     looks_like_profile_narration,
-    validate_career_system,
     validate_characters_batch,
     validate_relationships,
     validate_world_building,
@@ -577,7 +575,7 @@ def _metric_override_note(key: str, model_value: Any, measured_value: Any) -> Op
 @dataclass
 class _StepFailure:
     """记录某个生成步骤的失败信息"""
-    step_name: str          # 步骤标识: world_building / career_system / characters
+    step_name: str          # 步骤标识: world_building / characters
     step_label: str         # 步骤中文名
     error_message: str      # 错误详情
     retry_count: int = 0    # 已重试次数
@@ -622,8 +620,6 @@ class _BookImportTask:
     error_params: Optional[dict] = None
     # 已成功落库标记：活动任务查询据此过滤，避免把已应用的导入当成可恢复任务
     applied: bool = False
-    # 职业体系生成模式（auto/skip/force），供重试时沿用
-    career_system_mode: str = "auto"
     # issue #254：进入文笔画像步骤前项目是否原本没有默认风格（覆盖导入判定用；
     # _ensure_project_default_style 会先插入首预设，因此必须提前记录）。
     default_style_was_missing: bool = True
@@ -799,9 +795,9 @@ class BookImportService:
             else:
                 project.current_words = (project.current_words or 0) + words_delta
 
-            # 基于基础信息执行"向导前3步"（先生成世界观 -> 生成职业 -> 生成角色/组织），不生成大纲
+            # 基于基础信息执行"向导前2步"（先生成世界观 -> 生成角色/组织），不生成大纲
             skipped: list[dict[str, Any]] = []
-            generated_world, generated_careers, generated_entities = await self._run_post_import_wizard_generation(
+            generated_world, generated_entities = await self._run_post_import_wizard_generation(
                 db=db,
                 user_id=user_id,
                 project=project,
@@ -810,10 +806,8 @@ class BookImportService:
                 content_language=task.content_language,
                 skipped_chapters=skipped,
                 merge_existing_world=(payload.import_mode == "append"),
-                career_system_mode=payload.career_system_mode,
             )
             statistics["generated_world_building"] = generated_world
-            statistics["generated_careers"] = generated_careers
             statistics["generated_entities"] = generated_entities
             if generated_world == 0 and payload.import_mode != "append":
                 # 非流式路径没有 failed_steps 通道（SSE 路径会记失败步骤并允许重试），
@@ -998,50 +992,7 @@ class BookImportService:
                     params={"error": str(exc)[:80]},
                 )
 
-            # -- 步骤5: 生成职业体系 (40-65%)
-            task.career_system_mode = payload.career_system_mode
-            if payload.career_system_mode == "skip":
-                statistics["generated_careers"] = 0
-                await _notify("💼 已跳过职业体系生成", 65, code="import.progress.careersSkipped")
-            else:
-                await _notify("💼 正在生成职业体系...", 42, code="import.progress.generatingCareers")
-                try:
-                    generated_careers = await self._generate_career_system_from_project(
-                        db=db,
-                        user_id=user_id,
-                        project=project,
-                        ai_service=ai_service,
-                        progress_callback=progress_callback,
-                        progress_range=(42, 65),
-                        chapters=chapters_to_import,
-                        content_language=task.content_language,
-                        career_system_mode=payload.career_system_mode,
-                    )
-                    statistics["generated_careers"] = generated_careers
-                    if generated_careers == 0:
-                        await _notify("💼 本作品无需职业体系，已跳过", 65, code="import.progress.careersSkipped")
-                    else:
-                        await _notify(
-                            f"💼 职业体系生成完成（{generated_careers}个）", 65,
-                            code="import.progress.careersDone",
-                            params={"careers": generated_careers},
-                        )
-                except Exception as exc:
-                    logger.warning(f"拆书导入：职业体系生成失败（将继续后续步骤）: {exc}")
-                    failed_steps.append(_StepFailure(
-                        step_name="career_system",
-                        step_label="职业体系生成",
-                        error_message=str(exc),
-                        error_code=getattr(exc, "code", None),
-                        error_params=getattr(exc, "params", None) or None,
-                    ))
-                    await _notify(
-                        f"⚠️ 职业体系生成失败：{str(exc)[:80]}，将继续后续步骤", 65, "warning",
-                        code="import.progress.careersFailed",
-                        params={"error": str(exc)[:80]},
-                    )
-
-            # -- 步骤6: 生成角色/组织 (65-92%)
+            # -- 步骤5: 生成角色/组织 (65-92%)
             character_count_target = max(project.character_count or 0, 5)
             await _notify("👥 正在生成角色与组织...", 67, code="import.progress.generatingCharacters")
             try:
@@ -1078,7 +1029,7 @@ class BookImportService:
                     params={"error": str(exc)[:80]},
                 )
 
-            # -- 步骤6.5: 原文关系抽取 (92-95%)
+            # -- 步骤5.5: 原文关系抽取 (92-95%)
             await _notify("🔗 正在从原文抽取人物关系...", 93, code="import.progress.extractingRelationships")
             try:
                 extracted = await self._extract_relationships_from_chapters(
@@ -1114,7 +1065,7 @@ class BookImportService:
                     params={"error": str(exc)[:80]},
                 )
 
-            # -- 步骤6.6: 文笔画像抽取 (95-97%) issue #254
+            # -- 步骤5.6: 文笔画像抽取 (95-97%) issue #254
             # append 不重抽、不改默认；overwrite/新建才抽。失败只记失败步骤，不阻断导入。
             if task.create_new_project or task.import_mode == "overwrite":
                 await _notify("🖊️ 正在从原文抽取文笔画像...", 95, code="import.progress.extractingStyleProfile")
@@ -1237,7 +1188,7 @@ class BookImportService:
             project.wizard_status = "completed"
             project.status = "writing"
 
-            # -- 步骤7: 提交数据库 (97-98%)
+            # -- 步骤6: 提交数据库 (97-98%)
             await _notify("正在保存到数据库...", 97, code="import.progress.savingDb")
             await db.commit()
             await _notify("数据保存完成", 98, code="import.progress.savedDb")
@@ -1314,7 +1265,7 @@ class BookImportService:
     ) -> dict:
         """
         仅重试之前导入时失败的AI生成步骤。
-        steps_to_retry: 需要重试的步骤名列表, 如 ["world_building", "career_system", "characters"]
+        steps_to_retry: 需要重试的步骤名列表, 如 ["world_building", "characters"]
         """
         task = await self._get_task(task_id=task_id, user_id=user_id)
         project_id = task.imported_project_id
@@ -1415,54 +1366,10 @@ class BookImportService:
                         )
 
                 elif step_name == "career_system":
-                    await _notify("🔄 正在重试职业体系生成...", step_start_pct, code="import.progress.retryCareers")
-                    try:
-                        chapters_for_retry = [
-                            BookImportChapter(
-                                title=c.title,
-                                content=c.content or "",
-                                summary=c.summary,
-                                chapter_number=c.chapter_number,
-                                outline_title=None,
-                            )
-                            for c in (
-                                await db.execute(
-                                    select(Chapter).where(Chapter.project_id == project.id)
-                                )
-                            ).scalars().all()
-                        ]
-                        result = await self._generate_career_system_from_project(
-                            db=db,
-                            user_id=user_id,
-                            project=project,
-                            ai_service=ai_service,
-                            progress_callback=progress_callback,
-                            progress_range=(step_start_pct, step_end_pct),
-                            chapters=chapters_for_retry,
-                            content_language=task.content_language,
-                            career_system_mode=task.career_system_mode,
-                        )
-                        retry_results["generated_careers"] = result
-                        await _notify(
-                            f"✅ 职业体系重试成功（{result}个）", step_end_pct,
-                            code="import.progress.retryCareersDone",
-                            params={"careers": result},
-                        )
-                    except Exception as exc:
-                        logger.warning(f"职业体系重试失败 (第{retry_count}次): {exc}")
-                        still_failed.append(_StepFailure(
-                            step_name="career_system",
-                            step_label="职业体系生成",
-                            error_message=str(exc),
-                            retry_count=retry_count,
-                            error_code=getattr(exc, "code", None),
-                            error_params=getattr(exc, "params", None) or None,
-                        ))
-                        await _notify(
-                            f"⚠️ 职业体系重试失败：{str(exc)[:80]}", step_end_pct, "warning",
-                            code="import.progress.retryCareersFailed",
-                            params={"error": str(exc)[:80]},
-                        )
+                    # Phase 1b 已退役职业体系步骤：旧任务或旧前端可能仍传入该步骤名，
+                    # 显式无害跳过且不加入 still_failed，使其随后从 task.failed_steps 中自动清除。
+                    logger.info(f"拆书导入重试：跳过已退役步骤 {step_name}")
+                    continue
 
                 elif step_name == "characters":
                     character_count_target = max(project.character_count or 0, 5)
@@ -1855,8 +1762,6 @@ class BookImportService:
         # 按本项目角色 id 删除其在其它项目组织中的成员关系（镜像 delete_character）
         await db.execute(delete(OrganizationMember).where(OrganizationMember.character_id.in_(char_ids)))
         await db.execute(delete(Organization).where(Organization.project_id == project_id))
-        await db.execute(delete(CharacterCareer).where(CharacterCareer.character_id.in_(char_ids)))
-        await db.execute(delete(Career).where(Career.project_id == project_id))
         await db.execute(delete(Character).where(Character.project_id == project_id))
 
     async def _ensure_project_default_style(self, *, db: AsyncSession, project_id: str) -> None:
@@ -2884,13 +2789,11 @@ class BookImportService:
         content_language: Optional[str] = None,
         skipped_chapters: Optional[list[dict[str, Any]]] = None,
         merge_existing_world: bool = False,
-        career_system_mode: str = "auto",
-    ) -> tuple[int, int, int]:
+    ) -> tuple[int, int]:
         """
-        走“向导前3步”的核心链路：
+        走“向导前2步”的核心链路：
         1) 基于项目信息生成世界观
-        2) 职业体系
-        3) 角色/组织
+        2) 角色/组织
         不生成大纲。
         """
         generated_world = await self._generate_world_building_from_project(
@@ -2902,16 +2805,6 @@ class BookImportService:
             content_language=content_language,
             extraction_mode=True,
             merge_existing=merge_existing_world,
-        )
-
-        generated_careers = await self._generate_career_system_from_project(
-            db=db,
-            user_id=user_id,
-            project=project,
-            chapters=chapters,
-            model_name=model_name,
-            content_language=content_language,
-            career_system_mode=career_system_mode,
         )
 
         generated_entities = await self._generate_characters_and_organizations_from_project(
@@ -2928,7 +2821,7 @@ class BookImportService:
         project.wizard_status = "completed"
         project.status = "writing"
 
-        return generated_world, generated_careers, generated_entities
+        return generated_world, generated_entities
 
     async def _generate_world_building_from_project(
         self,
@@ -3076,136 +2969,6 @@ class BookImportService:
                 raise
             return 0
 
-    async def _generate_career_system_from_project(
-        self,
-        *,
-        db: AsyncSession,
-        user_id: str,
-        project: Project,
-        ai_service: Optional[AIService] = None,
-        progress_callback: Any = None,
-        progress_range: tuple[int, int] = (0, 100),
-        chapters: Optional[list] = None,
-        model_name: Optional[str] = None,
-        content_language: Optional[str] = None,
-        career_system_mode: str = "auto",
-    ) -> int:
-        """根据项目世界观生成职业体系（auto: 0-3 主职业；force: 1-3 主职业；skip: 跳过）。
-
-        拆书导入时传入 chapters，通过 _build_import_fulltext 注入原文摘录，
-        让职业体系基于真实正文生成（预算来自实发模型实测/声明的上下文窗口）。
-        """
-        if career_system_mode == "skip":
-            return 0
-
-        async def _notify(
-            msg: str,
-            sub: float,
-            code: Optional[str] = None,
-            params: Optional[dict] = None,
-        ) -> None:
-            """i18n 双通道：code 设置时随进度附结构化码，message 文案字节不变。"""
-            if progress_callback:
-                p = progress_range[0] + int((progress_range[1] - progress_range[0]) * sub)
-                await progress_callback(msg, p, code=code, params=params)
-
-        await _notify("💼 正在初始化AI服务...", 0.1, code="import.progress.careersInitAi")
-        ai_service = ai_service or await self._build_user_ai_service(db=db, user_id=user_id)
-
-        await _notify("💼 正在准备职业体系提示词...", 0.2, code="import.progress.careersPreparingPrompt")
-        template = await PromptService.get_template("CAREER_SYSTEM_GENERATION", user_id, db)
-        full_book_context = ""
-        if chapters:
-            if not model_name:
-                model_name = getattr(ai_service, "default_model", None)
-            full_book_context = self._build_import_fulltext(
-                chapters,
-                budget_chars=await ai_service.resolve_full_book_budget_chars(model_name),
-            )
-        # 解析最终生成语言：任务级 per-gen override > 用户偏好 > UI 语言 > zh（todo 17）
-        generation_language = await resolve_user_generation_language(db, user_id, content_language)
-        prompt = PromptService.format_prompt(
-            template,
-            title=project.title,
-            genre=project.genre or "未设定",
-            theme=project.theme or "未设定",
-            description=project.description or "暂无简介",
-            time_period=project.world_time_period or "未设定",
-            location=project.world_location or "未设定",
-            atmosphere=project.world_atmosphere or "未设定",
-            rules=project.world_rules or "未设定",
-            full_book_context=full_book_context,
-            content_language=generation_language,
-        )
-        if career_system_mode == "force":
-            prompt += "\n\n【强制生成要求】用户已明确要求为本项目生成职业体系，请务必设计至少 1 个主职业（main_careers 不可为空）。"
-
-        await _notify("💼 AI正在生成职业体系...", 0.3, code="import.progress.careersAiGenerating")
-        career_data = await ai_service.call_with_json_retry(
-            prompt=prompt,
-            max_retries=3,
-            expected_type="object",
-            validator=lambda d: validate_career_system(d, allow_empty=(career_system_mode != "force")),
-        )
-
-        await _notify("💼 正在解析职业数据...", 0.7, code="import.progress.careersParsing")
-        main_careers = career_data.get("main_careers", [])
-        sub_careers = career_data.get("sub_careers", [])
-        if not isinstance(main_careers, list):
-            main_careers = []
-        if not isinstance(sub_careers, list):
-            sub_careers = []
-
-        # 清理历史职业，避免重复（拆书导入走新建项目，但这里保持幂等）
-        career_ids_result = await db.execute(select(Career.id).where(Career.project_id == project.id))
-        career_ids = [row[0] for row in career_ids_result.fetchall()]
-        if career_ids:
-            await db.execute(delete(CharacterCareer).where(CharacterCareer.career_id.in_(career_ids)))
-            await db.execute(delete(Career).where(Career.project_id == project.id))
-
-        created = 0
-
-        def _to_career_model(item: dict[str, Any], career_type: str, idx: int) -> Career:
-            stages = item.get("stages", [])
-            if not isinstance(stages, list):
-                stages = []
-            max_stage = item.get("max_stage", len(stages) if stages else (10 if career_type == "main" else 6))
-            if not isinstance(max_stage, int) or max_stage <= 0:
-                max_stage = len(stages) if stages else (10 if career_type == "main" else 6)
-
-            attr_bonuses = item.get("attribute_bonuses")
-            attr_bonuses_json = json.dumps(attr_bonuses, ensure_ascii=False) if attr_bonuses else None
-
-            return Career(
-                project_id=project.id,
-                name=(item.get("name") or f"未命名{'主' if career_type == 'main' else '副'}职业{idx + 1}")[:100],
-                type=career_type,
-                description=item.get("description"),
-                category=item.get("category"),
-                stages=json.dumps(stages, ensure_ascii=False),
-                max_stage=max_stage,
-                requirements=item.get("requirements"),
-                special_abilities=item.get("special_abilities"),
-                worldview_rules=item.get("worldview_rules"),
-                attribute_bonuses=attr_bonuses_json,
-                source="ai",
-            )
-
-        for idx, item in enumerate(main_careers):
-            if not isinstance(item, dict):
-                continue
-            db.add(_to_career_model(item, "main", idx))
-            created += 1
-
-        for idx, item in enumerate(sub_careers):
-            if not isinstance(item, dict):
-                continue
-            db.add(_to_career_model(item, "sub", idx))
-            created += 1
-
-        await db.flush()
-        return created
-
     async def _generate_characters_and_organizations_from_project(
         self,
         *,
@@ -3220,7 +2983,7 @@ class BookImportService:
         skipped_chapters: Optional[list[dict[str, Any]]] = None,
         profile_stats: Optional[dict[str, Any]] = None,
     ) -> int:
-        """根据世界观+职业体系生成角色/组织，并补全职业和组织成员关系。
+        """根据世界观生成角色/组织，并补全组织成员关系。
 
         issue #168：原文摘录触发上游内容审核时按 3000/章 → 900/章 → 章节二分
         阶梯降级；单章仍被拦则跳过并写入 `skipped_chapters`（出参，由调用方上报）。
@@ -3251,14 +3014,6 @@ class BookImportService:
 
         # 控制数量区间，避免过多生成（上限 10，#13 防单次输出过大）
         target_count = self._cap_character_target(count)
-
-        # 职业上下文：用于提示词约束与后续名称映射
-        careers_result = await db.execute(select(Career).where(Career.project_id == project.id))
-        careers = careers_result.scalars().all()
-        main_careers = [c for c in careers if c.type == "main"]
-        sub_careers = [c for c in careers if c.type == "sub"]
-        main_career_map = {c.name: c for c in main_careers}
-        sub_career_map = {c.name: c for c in sub_careers}
 
         await _notify("👥 正在准备角色生成提示词...", 0.15, code="import.progress.charactersPreparingPrompt")
         # issue #190：默认用「原子事实 + 原文引用」版提示词；设 PROFILE_FACTS_PROMPT=0 回退旧模板。
@@ -3292,7 +3047,7 @@ class BookImportService:
 
         requirements = (
             f"请生成能够支撑已导入全文（{chapter_span}）的关键角色与组织，"
-            "角色和组织都要与世界观、职业体系一致。"
+            "角色和组织都要与世界观一致。"
             "如果包含组织，数量不超过2个。"
             "每个非组织角色都必须返回 organization_memberships 数组："
             "有从属关系时逐条给出，organization_name 必须严格取自本次返回的组织名称"
@@ -3321,17 +3076,6 @@ class BookImportService:
             "".join((c.content or "") for c in db_chapters)
         )
 
-        careers_context = ""
-        if main_careers or sub_careers:
-            careers_context = "\n\n【职业分配要求】\n"
-            careers_context += "请为每个非组织角色返回 career_assignment 字段："
-            careers_context += '{"main_career":"主职业名称","main_stage":2,"sub_careers":[{"career":"副职业名称","stage":1}]}'
-            careers_context += "\n职业名称必须从以下列表中选择：\n"
-            if main_careers:
-                careers_context += "- 可用主职业：" + "、".join([c.name for c in main_careers]) + "\n"
-            if sub_careers:
-                careers_context += "- 可用副职业：" + "、".join([c.name for c in sub_careers]) + "\n"
-
         def _build_requirements(requirements_chapters: list[Any], per_chapter_chars: int) -> str:
             """按给定章节子集/单章字数重建 requirements（默认路径 = 3000/章全量）。"""
             text = requirements
@@ -3345,7 +3089,7 @@ class BookImportService:
                     "避免编造与正文不符的内容。\n"
                     + excerpt
                 )
-            return text + careers_context
+            return text
 
         async def _run_character_round(requirements_text: str) -> tuple[list[Any], bool]:
             """跑一轮（该 requirements 下的全部角色批次）。
@@ -3876,90 +3620,6 @@ class BookImportService:
             character_name_to_obj[character.name] = character
             existing_names.add(raw_name)
             created += 1
-
-        # 第二阶段：创建职业关联（CharacterCareer + 冗余字段）
-        if created_items and (main_career_map or sub_career_map):
-            career_pairs: set[tuple[str, str]] = set()
-
-            for character, item in created_items:
-                if character.is_organization:
-                    continue
-
-                # 兼容两种字段：career_assignment(批量) / career_info(单角色)
-                assignment = item.get("career_assignment")
-                if not isinstance(assignment, dict):
-                    career_info = item.get("career_info")
-                    if isinstance(career_info, dict):
-                        assignment = {
-                            "main_career": career_info.get("main_career_name"),
-                            "main_stage": career_info.get("main_career_stage", 1),
-                            "sub_careers": [
-                                {
-                                    "career": sub.get("career_name"),
-                                    "stage": sub.get("stage", 1),
-                                }
-                                for sub in (career_info.get("sub_careers") or [])
-                                if isinstance(sub, dict)
-                            ],
-                        }
-
-                if not isinstance(assignment, dict):
-                    continue
-
-                # 主职业
-                main_name = (assignment.get("main_career") or "").strip()
-                if main_name and main_name in main_career_map:
-                    main_career = main_career_map[main_name]
-                    main_stage = max(1, min(_to_int(assignment.get("main_stage", 1), 1), max(main_career.max_stage or 1, 1)))
-                    main_key = (character.id, main_career.id)
-                    if main_key not in career_pairs:
-                        db.add(
-                            CharacterCareer(
-                                character_id=character.id,
-                                career_id=main_career.id,
-                                career_type="main",
-                                current_stage=main_stage,
-                                stage_progress=0,
-                            )
-                        )
-                        career_pairs.add(main_key)
-
-                    character.main_career_id = main_career.id
-                    character.main_career_stage = main_stage
-
-                # 副职业
-                sub_list = assignment.get("sub_careers") or []
-                if not isinstance(sub_list, list):
-                    sub_list = []
-
-                sub_career_json: list[dict[str, Any]] = []
-                for sub in sub_list[:2]:
-                    if not isinstance(sub, dict):
-                        continue
-                    sub_name = (sub.get("career") or "").strip()
-                    if not sub_name or sub_name not in sub_career_map:
-                        continue
-
-                    sub_career = sub_career_map[sub_name]
-                    sub_stage = max(1, min(_to_int(sub.get("stage", 1), 1), max(sub_career.max_stage or 1, 1)))
-                    sub_key = (character.id, sub_career.id)
-                    if sub_key in career_pairs:
-                        continue
-
-                    db.add(
-                        CharacterCareer(
-                            character_id=character.id,
-                            career_id=sub_career.id,
-                            career_type="sub",
-                            current_stage=sub_stage,
-                            stage_progress=0,
-                        )
-                    )
-                    career_pairs.add(sub_key)
-                    sub_career_json.append({"career_id": sub_career.id, "stage": sub_stage})
-
-                if sub_career_json:
-                    character.sub_careers = json.dumps(sub_career_json, ensure_ascii=False)
 
         # 第三阶段：创建角色关系（relationships_array / relationships）
         for character, item in created_items:
