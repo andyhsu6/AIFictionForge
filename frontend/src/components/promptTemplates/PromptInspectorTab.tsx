@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   App,
@@ -285,7 +285,7 @@ export default function PromptInspectorTab({
   const sceneLabel = (value: Scene): string =>
     tx(`inspector.scenes.${value}`, { defaultValue: value });
 
-  const budgetTag = useMemo(() => {
+  const budgetTag = (() => {
     if (!response) return null;
     if (response.budget_source === 'request') {
       return <Tag color="blue">{t('inspector.budget.request')}</Tag>;
@@ -300,7 +300,7 @@ export default function PromptInspectorTab({
       );
     }
     return <Tag color="orange">{t('inspector.budget.assumedMinWindow')}</Tag>;
-  }, [response, t]);
+  })();
 
   const blockColumns = [
     {
