@@ -109,25 +109,40 @@ def upgraded_db(tmp_path):
 
 # Phase 1a 下架内嵌 MCP Client 与 prompt_workshop 死代码时，遵循非破坏性原则：
 # 仅移除 ORM 模型与读写入口，不强删老用户 SQLite 库中的物理表。
+# Phase 1b 剔除 Careers（职业体系）时沿用同一原则：`careers` / `character_careers`
+# 两张物理表与 `characters` 的三个职业列都留在历史迁移与老库中，仅从 ORM 摘除。
 RETIRED_PHYSICAL_TABLES = {
     "mcp_plugins",
     "prompt_workshop_items",
     "prompt_submissions",
     "prompt_workshop_likes",
+    "careers",
+    "character_careers",
+}
+
+# ORM 已摘除、但历史迁移仍创建的物理列：(表名, 列名)
+RETIRED_PHYSICAL_COLUMNS = {
+    ("characters", "main_career_id"),
+    ("characters", "main_career_stage"),
+    ("characters", "sub_careers"),
 }
 
 
-def _is_retired_table_diff(diff) -> bool:
+def _is_retired_schema_diff(diff) -> bool:
     kind = diff[0]
     if kind == "remove_table":
         return diff[1].name in RETIRED_PHYSICAL_TABLES
     if kind == "remove_index":
         return diff[1].table.name in RETIRED_PHYSICAL_TABLES
+    if kind == "remove_column":
+        return (diff[2], diff[3].name) in RETIRED_PHYSICAL_COLUMNS
+    if kind == "remove_fk":
+        return diff[1].referred_table.name in RETIRED_PHYSICAL_TABLES
     return False
 
 
 def test_migration_chain_matches_orm_metadata(upgraded_db):
-    diffs = [d for d in _flatten(_compare(upgraded_db)) if not _is_retired_table_diff(d)]
+    diffs = [d for d in _flatten(_compare(upgraded_db)) if not _is_retired_schema_diff(d)]
     rendered = "\n".join(repr(diff) for diff in diffs)
 
     structural = [d for d in diffs if d[0] in STRUCTURAL_DIFF_TYPES]

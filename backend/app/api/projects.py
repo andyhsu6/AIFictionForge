@@ -20,7 +20,6 @@ from app.models.generation_history import GenerationHistory
 from app.models.relationship import CharacterRelationship, Organization, OrganizationMember
 from app.models.memory import StoryMemory, PlotAnalysis
 from app.models.foreshadow import Foreshadow
-from app.models.career import Career, CharacterCareer
 from app.models.analysis_task import AnalysisTask
 from app.models.batch_generation_task import BatchGenerationTask
 from app.models.background_task import BackgroundTask
@@ -372,44 +371,31 @@ async def delete_project(
         )
         logger.debug(f"删除批量生成任务数: {batch_tasks_result.rowcount}")
         
-        # 6. 删除角色职业关联（character_ids 已在清理开始时获取）
-        if character_ids:
-            character_careers_result = await db.execute(
-                delete(CharacterCareer).where(CharacterCareer.character_id.in_(character_ids))
-            )
-            logger.debug(f"删除角色职业关联数: {character_careers_result.rowcount}")
-        
-        # 7. 删除职业体系
-        careers_result = await db.execute(
-            delete(Career).where(Career.project_id == project_id)
-        )
-        logger.debug(f"删除职业体系数: {careers_result.rowcount}")
-        
-        # 8. 删除故事记忆
+        # 6. 删除故事记忆
         story_memories_result = await db.execute(
             delete(StoryMemory).where(StoryMemory.project_id == project_id)
         )
         logger.debug(f"删除故事记忆数: {story_memories_result.rowcount}")
         
-        # 9. 删除章节（子行已由 delete_project_children 显式清理，CASCADE 不会生效）
+        # 7. 删除章节（子行已由 delete_project_children 显式清理，CASCADE 不会生效）
         chapters_result = await db.execute(
             delete(Chapter).where(Chapter.project_id == project_id)
         )
         logger.debug(f"删除章节数: {chapters_result.rowcount}")
         
-        # 10. 删除大纲
+        # 8. 删除大纲
         outlines_result = await db.execute(
             delete(Outline).where(Outline.project_id == project_id)
         )
         logger.debug(f"删除大纲数: {outlines_result.rowcount}")
         
-        # 11. 删除角色
+        # 9. 删除角色
         characters_result = await db.execute(
             delete(Character).where(Character.project_id == project_id)
         )
         logger.debug(f"删除角色数: {characters_result.rowcount}")
         
-        # 12. 删除伏笔
+        # 10. 删除伏笔
         foreshadows_result = await db.execute(
             delete(Foreshadow).where(Foreshadow.project_id == project_id)
         )

@@ -59,10 +59,6 @@ class Character(Base):
     )
     ai_profile_snapshot = Column(Text, comment="上一次 AI 写入的档案字段快照(JSON)")
     
-    # 职业相关字段（冗余字段，用于提升查询性能）
-    main_career_id = Column(String(36), ForeignKey("careers.id", ondelete="SET NULL"), comment="主职业ID")
-    main_career_stage = Column(Integer, comment="主职业当前阶段")
-    sub_careers = Column(Text, comment="副职业列表(JSON): [{\"career_id\": \"xxx\", \"stage\": 3}, ...]")
     source = Column(String(20), default="manual", comment="来源：system/manual/ai/imported")
     
     # 其他
