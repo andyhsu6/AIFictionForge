@@ -198,7 +198,7 @@ OPERATIONAL_TOOL_SPECS: list[dict[str, Any]] = [
         "description": "把粘贴的角色/组织导出 JSON 导入当前项目；重复名称会跳过，执行前必须确认。",
         "parameters": _schema({"json_content": {"type": "string", "minLength": 2}}, ["json_content"]),
         "risk_level": 2,
-        "resources": ("characters", "organizations", "careers"),
+        "resources": ("characters", "organizations"),
     },
     {
         "name": "manage_story_memories",
@@ -224,16 +224,16 @@ OPERATIONAL_TOOL_SPECS: list[dict[str, Any]] = [
     {
         "name": "start_project_task",
         "description": (
-            "启动大纲生成/展开、章节生成/批量生成、章节分析或角色/组织/职业生成后台任务。"
+            "启动大纲生成/展开、章节生成/批量生成、章节分析或角色/组织生成后台任务。"
             "覆盖已有正文、重写、生成大纲与展开大纲需要用户确认；"
-            "分析尚无结果的章节、新增角色/组织/职业会直接启动，无需确认。"
+            "分析尚无结果的章节、新增角色/组织会直接启动，无需确认。"
         ),
         "parameters": _schema({
             "action": {"type": "string", "enum": [
                 "generate_outlines", "expand_outline", "batch_expand_outlines",
                 "generate_chapter", "batch_generate_chapters", "analyze_chapter",
                 "regenerate_chapter", "partial_regenerate_chapter",
-                "generate_character", "generate_organization", "generate_careers",
+                "generate_character", "generate_organization",
             ]},
             "outline_id": ID,
             "chapter_id": ID,
@@ -254,7 +254,6 @@ OPERATIONAL_TOOL_SPECS: list[dict[str, Any]] = [
             "partial_regenerate_chapter": 2,
             "generate_character": 1,
             "generate_organization": 1,
-            "generate_careers": 1,
         },
         "resources": ("tasks", "outlines", "chapters", "projects"),
     },
@@ -315,9 +314,6 @@ def validate_task_request_data(
         elif action == "generate_organization":
             from app.api.organizations import OrganizationGenerateRequest
             OrganizationGenerateRequest(project_id=project_id, **data)
-        elif action == "generate_careers":
-            from app.schemas.career import CareerGenerateRequest
-            CareerGenerateRequest(project_id=project_id, **data)
     except ValidationError as exc:
         # pydantic 的原始报错是多行英文 + 文档链接，进不了用户可见消息，也给不了模型
         # 直接可改的指令。纯缺字段时压成一行（issue #160 的真实失败就是这一类）。
@@ -1156,7 +1152,7 @@ class ProjectAgentOperationalTools:
                 raise ValueError("章节正文为空，无法分析")
             if action in {"regenerate_chapter", "partial_regenerate_chapter"} and not (chapter.content or "").strip():
                 raise ValueError("章节正文为空，无法重写")
-        if action in {"generate_character", "generate_organization", "generate_careers"}:
+        if action in {"generate_character", "generate_organization"}:
             target["project"] = {"id": self.project.id, "title": self.project.title}
         return {}, target, f"启动后台任务：{action}", entity_id
 
@@ -1170,7 +1166,6 @@ class ProjectAgentOperationalTools:
     async def _start_project_task_preview_partial_regenerate_chapter(self, a): return await self._task_preview(a, "partial_regenerate_chapter")
     async def _start_project_task_preview_generate_character(self, a): return await self._task_preview(a, "generate_character")
     async def _start_project_task_preview_generate_organization(self, a): return await self._task_preview(a, "generate_organization")
-    async def _start_project_task_preview_generate_careers(self, a): return await self._task_preview(a, "generate_careers")
 
     def _request(self):
         return SimpleNamespace(state=SimpleNamespace(user_id=self.project.user_id))
@@ -1329,11 +1324,6 @@ class ProjectAgentOperationalTools:
                         from app.api.organizations import OrganizationGenerateRequest, generate_organization_stream
                         payload = OrganizationGenerateRequest(project_id=self.project.id, **task_input)
                         response = await generate_organization_stream(payload, http_request, background_db, ai_service)
-                    elif action == "career_generate":
-                        from app.api.careers import generate_career_system
-                        from app.schemas.career import CareerGenerateRequest
-                        payload = CareerGenerateRequest(project_id=self.project.id, **task_input)
-                        response = await generate_career_system(payload, http_request, background_db, ai_service)
                     elif action == "chapter_regenerate":
                         from app.api.chapters import regenerate_chapter_stream
                         from app.schemas.regeneration import ChapterRegenerateRequest
@@ -1395,11 +1385,6 @@ class ProjectAgentOperationalTools:
     async def _start_project_task_generate_organization(self, arguments: dict[str, Any]):
         return await self._enqueue_stream_task(
             action="organization_generate", task_input=dict(self._data(arguments))
-        )
-
-    async def _start_project_task_generate_careers(self, arguments: dict[str, Any]):
-        return await self._enqueue_stream_task(
-            action="career_generate", task_input=dict(self._data(arguments))
         )
 
 

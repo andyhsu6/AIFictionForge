@@ -8,7 +8,6 @@ from typing import Any
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.career import Career, CharacterCareer
 from app.models.chapter import Chapter
 from app.models.character import Character
 from app.models.foreshadow import Foreshadow
@@ -32,7 +31,6 @@ from app.services.outline_metadata_service import normalize_characters
 from app.services.outline_plan_adapter import to_storage_plan
 from app.services.project_agent_selectors import (
     clean_identifier,
-    find_career,
     find_chapter,
     find_character,
     find_foreshadow,
@@ -239,21 +237,6 @@ EXTENDED_TOOL_SPECS: list[dict[str, Any]] = [
         "parameters": _schema({"organization_id": ID, "name": {"type": "string"}}),
     },
     {
-        "name": "list_careers",
-        "description": "查询当前项目的主职业和副职业体系；limit 上限 500，默认 50。",
-        "parameters": _schema({"career_type": {"type": "string", "enum": ["all", "main", "sub"]}, "limit": {"type": "integer", "minimum": 1, "maximum": 500}}),
-    },
-    {
-        "name": "get_career_detail",
-        "description": "按职业ID或名称获取职业阶段与能力详情。",
-        "parameters": _schema({"career_id": ID, "name": {"type": "string"}}),
-    },
-    {
-        "name": "get_character_careers",
-        "description": "查询角色的主职业、副职业和阶段进度。",
-        "parameters": _schema({"character_id": ID, "character_name": {"type": "string"}}),
-    },
-    {
         "name": "get_relationship_types",
         "description": "获取可用的角色关系类型。",
         "parameters": _schema({}),
@@ -306,7 +289,7 @@ EXTENDED_TOOL_SPECS: list[dict[str, Any]] = [
             "并可给 organization_type / organization_purpose。"
         )}, ["action"]),
         "risk_level": 2,
-        "resources": ("characters", "organizations", "relationships", "careers"),
+        "resources": ("characters", "organizations", "relationships"),
     },
     {
         "name": "manage_chapter",
@@ -354,17 +337,6 @@ EXTENDED_TOOL_SPECS: list[dict[str, Any]] = [
         "parameters": _schema({"action": {"type": "string", "enum": ["create", "update", "delete", "plant", "resolve", "abandon"]}, "foreshadow_id": ID, "data": FORESHADOW_DATA}, ["action"]),
         "risk_level": 2,
         "resources": ("foreshadows",),
-    },
-    {
-        "name": "manage_career",
-        "description": "创建、更新、删除职业，或设置角色职业和阶段；执行前必须确认。",
-        "parameters": _schema({"action": {"type": "string", "enum": ["create", "update", "delete", "set_main", "add_sub", "update_stage", "remove_sub"]}, "career_id": ID, "character_id": ID, "data": _data_schema(
-            "职业字段：create 需要 name、type（main 或 sub）和 stages（非空阶段列表），"
-            "可给 description / category / max_stage / requirements / special_abilities / "
-            "worldview_rules / attribute_bonuses；set_main/add_sub 用 character_id 定位角色。"
-        )}, ["action"]),
-        "risk_level": 2,
-        "resources": ("careers", "characters"),
     },
     {
         "name": "check_project_consistency",
@@ -417,10 +389,6 @@ class ProjectAgentExtendedTools:
     # 只取「写库字段」——plant/resolve 的上下文键（chapter_id/chapter_number/
     # is_partial/reason）不在此列，它们由 handler 单独读取（issue #223 review）。
     FORESHADOW_FIELDS = set(_FORESHADOW_WRITE_FIELD_SCHEMAS)
-    CAREER_FIELDS = {
-        "name", "type", "description", "category", "stages", "max_stage",
-        "requirements", "special_abilities", "worldview_rules", "attribute_bonuses",
-    }
 
     def __init__(self, project: Project, db: AsyncSession):
         self.project = project
@@ -449,7 +417,7 @@ class ProjectAgentExtendedTools:
         return {
             "entity_type": name.removeprefix("manage_"),
             "entity_id": arguments.get("relationship_id") or arguments.get("organization_id")
-            or arguments.get("foreshadow_id") or arguments.get("career_id")
+            or arguments.get("foreshadow_id")
             or arguments.get("character_id") or arguments.get("chapter_id")
             or arguments.get("outline_id"),
             "label": label,
@@ -538,48 +506,6 @@ class ProjectAgentExtendedTools:
             "location": org.location, "motto": org.motto, "color": org.color,
         }
 
-    async def _list_careers(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        limit = min(max(int(arguments.get("limit", 50)), 1), 500)
-        query = select(Career).where(Career.project_id == self.project.id)
-        career_type = arguments.get("career_type", "all")
-        if career_type in {"main", "sub"}:
-            query = query.where(Career.type == career_type)
-        rows = (await self.db.execute(query.order_by(Career.type, Career.name).limit(limit))).scalars().all()
-        return {"total": len(rows), "items": [self._career_data(row) for row in rows]}
-
-    async def _get_career_detail(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        return self._career_data(await self._find_career(arguments))
-
-    async def _get_character_careers(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        character = await self._find_character(arguments)
-        rows = (await self.db.execute(
-            select(CharacterCareer, Career)
-            .join(Career, CharacterCareer.career_id == Career.id)
-            .where(CharacterCareer.character_id == character.id)
-            .order_by(CharacterCareer.career_type)
-        )).all()
-        return {
-            "character_id": character.id,
-            "character_name": character.name,
-            "items": [
-                {**_snapshot(link, {"id", "career_id", "career_type", "current_stage", "stage_progress", "started_at", "reached_current_stage_at", "notes"}), "career": self._career_data(career)}
-                for link, career in rows
-            ],
-        }
-
-    @staticmethod
-    def _career_data(career: Career) -> dict[str, Any]:
-        def parse(value: str | None, fallback: Any) -> Any:
-            try:
-                return json.loads(value) if value else fallback
-            except json.JSONDecodeError:
-                return fallback
-        return {
-            **_snapshot(career, {"id", "name", "type", "description", "category", "max_stage", "requirements", "special_abilities", "worldview_rules", "source"}),
-            "stages": parse(career.stages, []),
-            "attribute_bonuses": parse(career.attribute_bonuses, None),
-        }
-
     async def _get_relationship_types(self, _: dict[str, Any]) -> dict[str, Any]:
         rows = (await self.db.execute(
             select(RelationshipType)
@@ -651,9 +577,6 @@ class ProjectAgentExtendedTools:
 
     async def _find_organization(self, arguments: dict[str, Any]) -> tuple[Organization, Character]:
         return await find_organization(self.db, self.project.id, arguments)
-
-    async def _find_career(self, arguments: dict[str, Any]) -> Career:
-        return await find_career(self.db, self.project.id, arguments)
 
     async def _find_foreshadow(self, arguments: dict[str, Any]) -> Foreshadow:
         return await find_foreshadow(self.db, self.project.id, arguments)
@@ -908,9 +831,6 @@ class ProjectAgentExtendedTools:
     async def _manage_character_delete(self, arguments: dict[str, Any]):
         row = await self._find_character(arguments)
         entity_id, label = row.id, f"{'组织' if row.is_organization else '角色'}《{row.name}》"
-        await self.db.execute(
-            delete(CharacterCareer).where(CharacterCareer.character_id == row.id)
-        )
         relationship_ids = (
             await self.db.execute(
                 select(CharacterRelationship.id).where(
@@ -1526,158 +1446,6 @@ class ProjectAgentExtendedTools:
         row.resolution_notes = self._data(arguments).get("reason", row.resolution_notes)
         return row.id, _snapshot(row, {"status", "resolution_notes"}), f"已废弃伏笔《{row.title}》"
 
-    # --- 职业管理 ---
-
-    def _career_fields(self, data: dict[str, Any]) -> dict[str, Any]:
-        fields = self._fields(data, self.CAREER_FIELDS)
-        if "type" in fields and fields["type"] not in {"main", "sub"}:
-            raise ValueError("职业 type 必须是 main 或 sub")
-        if "stages" in fields:
-            if not isinstance(fields["stages"], list) or not fields["stages"]:
-                raise ValueError("stages 必须是非空列表")
-            fields["stages"] = json.dumps(fields["stages"], ensure_ascii=False)
-        if "attribute_bonuses" in fields:
-            fields["attribute_bonuses"] = json.dumps(fields["attribute_bonuses"], ensure_ascii=False) if fields["attribute_bonuses"] is not None else None
-        return fields
-
-    async def _manage_career_preview_create(self, arguments: dict[str, Any]):
-        raw = self._data(arguments)
-        fields = self._career_fields(raw)
-        if not str(fields.get("name") or "").strip() or fields.get("type") not in {"main", "sub"} or "stages" not in fields:
-            raise ValueError("创建职业需要 name、type 和 stages")
-        display = dict(raw)
-        return {}, display, f"创建职业《{fields['name']}》"
-
-    async def _manage_career_create(self, arguments: dict[str, Any]):
-        fields = self._career_fields(self._data(arguments))
-        row = Career(project_id=self.project.id, source="manual", **fields)
-        self.db.add(row)
-        await self.db.flush()
-        return row.id, self._career_data(row), f"已创建职业《{row.name}》"
-
-    async def _manage_career_preview_update(self, arguments: dict[str, Any]):
-        row = await self._find_career(arguments)
-        raw = self._data(arguments)
-        fields = self._career_fields(raw)
-        before = {key: self._parse_json(getattr(row, key), None) if key in {"stages", "attribute_bonuses"} else _value(getattr(row, key)) for key in fields}
-        return before, raw, f"更新职业《{row.name}》"
-
-    async def _manage_career_update(self, arguments: dict[str, Any]):
-        row = await self._find_career(arguments)
-        fields = self._career_fields(self._data(arguments))
-        for key, value in fields.items(): setattr(row, key, value)
-        return row.id, self._career_data(row), f"已更新职业《{row.name}》"
-
-    async def _manage_career_preview_delete(self, arguments: dict[str, Any]):
-        row = await self._find_career(arguments)
-        usage_count = (await self.db.execute(select(func.count(CharacterCareer.id)).where(CharacterCareer.career_id == row.id))).scalar_one()
-        if usage_count:
-            raise ValueError(f"该职业仍被 {usage_count} 个角色使用，请先移除职业关联")
-        return self._career_data(row), {}, f"删除职业《{row.name}》"
-
-    async def _manage_career_delete(self, arguments: dict[str, Any]):
-        row = await self._find_career(arguments)
-        entity_id, name = row.id, row.name
-        await self.db.delete(row)
-        return entity_id, {}, f"已删除职业《{name}》"
-
-    async def _prepare_character_career(self, arguments: dict[str, Any], expected_type: str | None = None) -> tuple[Character, Career, dict[str, Any]]:
-        character = await self._find_character(arguments)
-        career = await self._find_career(arguments)
-        data = self._data(arguments)
-        if expected_type and career.type != expected_type:
-            raise ValueError(f"该职业不是 {expected_type} 类型")
-        stage = int(data.get("current_stage", 1))
-        if stage < 1 or stage > career.max_stage:
-            raise ValueError(f"职业阶段必须在 1 到 {career.max_stage} 之间")
-        progress = data.get("stage_progress", 0)
-        if isinstance(progress, bool) or not isinstance(progress, int) or not 0 <= progress <= 100:
-            raise ValueError("stage_progress 必须是 0 到 100 的整数")
-        return character, career, data
-
-    async def _manage_career_preview_set_main(self, arguments: dict[str, Any]):
-        character, career, data = await self._prepare_character_career(arguments, "main")
-        current = (await self.db.execute(select(CharacterCareer, Career).join(Career, CharacterCareer.career_id == Career.id).where(CharacterCareer.character_id == character.id, CharacterCareer.career_type == "main"))).one_or_none()
-        before = {"career_id": current[0].career_id, "career_name": current[1].name, "current_stage": current[0].current_stage} if current else {}
-        after = {"career_id": career.id, "career_name": career.name, "current_stage": int(data.get("current_stage", 1)), "started_at": data.get("started_at")}
-        return before, after, f"设置角色《{character.name}》主职业为《{career.name}》"
-
-    async def _manage_career_set_main(self, arguments: dict[str, Any]):
-        character, career, data = await self._prepare_character_career(arguments, "main")
-        current = (await self.db.execute(select(CharacterCareer).where(CharacterCareer.character_id == character.id, CharacterCareer.career_type == "main"))).scalar_one_or_none()
-        if current:
-            await self.db.delete(current)
-            await self.db.flush()
-        row = CharacterCareer(character_id=character.id, career_id=career.id, career_type="main", current_stage=int(data.get("current_stage", 1)), stage_progress=int(data.get("stage_progress", 0)), started_at=data.get("started_at"), reached_current_stage_at=data.get("started_at"), notes=data.get("notes"))
-        self.db.add(row)
-        character.main_career_id, character.main_career_stage = career.id, row.current_stage
-        await self.db.flush()
-        return row.id, {"character_id": character.id, "career_id": career.id, "current_stage": row.current_stage}, f"已设置角色《{character.name}》主职业为《{career.name}》"
-
-    async def _manage_career_preview_add_sub(self, arguments: dict[str, Any]):
-        character, career, data = await self._prepare_character_career(arguments, "sub")
-        exists = (await self.db.execute(select(CharacterCareer.id).where(CharacterCareer.character_id == character.id, CharacterCareer.career_id == career.id))).scalar_one_or_none()
-        if exists:
-            raise ValueError("角色已经拥有该副职业")
-        after = {"career_id": career.id, "career_name": career.name, "current_stage": int(data.get("current_stage", 1))}
-        return {}, after, f"为角色《{character.name}》添加副职业《{career.name}》"
-
-    async def _manage_career_add_sub(self, arguments: dict[str, Any]):
-        character, career, data = await self._prepare_character_career(arguments, "sub")
-        row = CharacterCareer(character_id=character.id, career_id=career.id, career_type="sub", current_stage=int(data.get("current_stage", 1)), stage_progress=int(data.get("stage_progress", 0)), started_at=data.get("started_at"), reached_current_stage_at=data.get("started_at"), notes=data.get("notes"))
-        self.db.add(row)
-        await self.db.flush()
-        await self._sync_character_sub_careers(character)
-        return row.id, {"character_id": character.id, "career_id": career.id, "current_stage": row.current_stage}, f"已为角色《{character.name}》添加副职业《{career.name}》"
-
-    async def _find_character_career(self, arguments: dict[str, Any]) -> tuple[CharacterCareer, Character, Career]:
-        character, career, _ = await self._prepare_character_career(arguments)
-        row = (await self.db.execute(select(CharacterCareer).where(CharacterCareer.character_id == character.id, CharacterCareer.career_id == career.id))).scalar_one_or_none()
-        if not row:
-            raise ValueError("角色职业关联不存在")
-        return row, character, career
-
-    async def _manage_career_preview_update_stage(self, arguments: dict[str, Any]):
-        row, character, career = await self._find_character_career(arguments)
-        data = self._data(arguments)
-        stage = int(data.get("current_stage", row.current_stage))
-        if stage < 1 or stage > career.max_stage:
-            raise ValueError(f"职业阶段必须在 1 到 {career.max_stage} 之间")
-        before = _snapshot(row, {"current_stage", "stage_progress", "reached_current_stage_at", "notes"})
-        after = {"current_stage": stage, "stage_progress": int(data.get("stage_progress", row.stage_progress or 0)), "reached_current_stage_at": data.get("reached_current_stage_at", row.reached_current_stage_at), "notes": data.get("notes", row.notes)}
-        return before, after, f"更新角色《{character.name}》的职业《{career.name}》阶段"
-
-    async def _manage_career_update_stage(self, arguments: dict[str, Any]):
-        row, character, career = await self._find_character_career(arguments)
-        data = self._data(arguments)
-        row.current_stage = int(data.get("current_stage", row.current_stage))
-        row.stage_progress = int(data.get("stage_progress", row.stage_progress or 0))
-        row.reached_current_stage_at = data.get("reached_current_stage_at", row.reached_current_stage_at)
-        row.notes = data.get("notes", row.notes)
-        if row.career_type == "main":
-            character.main_career_stage = row.current_stage
-        else:
-            await self._sync_character_sub_careers(character)
-        return row.id, _snapshot(row, {"current_stage", "stage_progress", "reached_current_stage_at", "notes"}), f"已更新角色《{character.name}》的职业《{career.name}》阶段"
-
-    async def _manage_career_preview_remove_sub(self, arguments: dict[str, Any]):
-        row, character, career = await self._find_character_career(arguments)
-        if row.career_type != "sub":
-            raise ValueError("主职业不能移除，只能更换")
-        return _snapshot(row, {"career_id", "current_stage", "stage_progress"}), {}, f"移除角色《{character.name}》副职业《{career.name}》"
-
-    async def _manage_career_remove_sub(self, arguments: dict[str, Any]):
-        row, character, career = await self._find_character_career(arguments)
-        entity_id = row.id
-        await self.db.delete(row)
-        await self.db.flush()
-        await self._sync_character_sub_careers(character)
-        return entity_id, {}, f"已移除角色《{character.name}》副职业《{career.name}》"
-
-    async def _sync_character_sub_careers(self, character: Character) -> None:
-        rows = (await self.db.execute(select(CharacterCareer).where(CharacterCareer.character_id == character.id, CharacterCareer.career_type == "sub"))).scalars().all()
-        character.sub_careers = json.dumps([{"career_id": row.career_id, "stage": row.current_stage} for row in rows], ensure_ascii=False)
-
     @staticmethod
     def _parse_json(value: str | None, fallback: Any) -> Any:
         try:
@@ -1687,7 +1455,7 @@ class ProjectAgentExtendedTools:
 
 
 # 扁平参数归一化白名单（issue #94）：只并入各 handler 真正从 data 读取的字段，
-# 与 handler 的 *_FIELDS 集合同源引用；顶层 selector（career_id/character_id 等）
+# 与 handler 的 *_FIELDS 集合同源引用；顶层 selector（character_id 等）
 # 不并入，manage_outline/update_outline 等本就以顶层参数为主的工具无需登记。
 _NO_FLAT_DATA_FIELDS: frozenset[str] = frozenset()
 FLAT_DATA_FIELDS: dict[str, frozenset[str]] = {
@@ -1711,11 +1479,6 @@ FLAT_DATA_FIELDS: dict[str, frozenset[str]] = {
     "manage_foreshadow": frozenset(
         ProjectAgentExtendedTools.FORESHADOW_FIELDS
         | {"chapter_id", "chapter_number", "is_partial", "reason"}
-    ),
-    "manage_career": frozenset(
-        ProjectAgentExtendedTools.CAREER_FIELDS
-        | {"current_stage", "stage_progress", "started_at",
-           "reached_current_stage_at", "notes"}
     ),
 }
 
@@ -1751,15 +1514,11 @@ STRICT_DATA_FIELDS: dict[str, dict[str, frozenset[str]]] = {
         ),
         "update_member": frozenset(ProjectAgentExtendedTools.MEMBER_FIELDS),
     },
-    "manage_career": {
-        "create": frozenset(ProjectAgentExtendedTools.CAREER_FIELDS),
-        "update": frozenset(ProjectAgentExtendedTools.CAREER_FIELDS),
-    },
 }
 
 # data 键别名（issue #160）：模型对「组织角色」一贯写 type/purpose（只读工具
 # get_organization_detail 也这么输出），而写库字段是 organization_type/organization_purpose。
-# 按工具登记，避免误伤 manage_career 的 type（main/sub 是合法字段）。
+# 按工具登记，避免误伤其它工具本就合法的 type 字段。
 DATA_KEY_ALIASES: dict[str, dict[str, str]] = {
     "manage_character": {"type": "organization_type", "purpose": "organization_purpose"},
     # 伏笔章节号的语义别名（issue #223）：模型按语义写 plant_chapter / target_chapter，

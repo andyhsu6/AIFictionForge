@@ -52,7 +52,6 @@ EXPECTED_ACTION_RISK = {
     "partial_regenerate_chapter": 2,
     "generate_character": 1,
     "generate_organization": 1,
-    "generate_careers": 1,
 }
 
 
@@ -464,7 +463,6 @@ async def test_top_level_risk_two_and_action_level_exempt_coexist(db_session):
         "analyze_chapter": 1,
         "generate_character": 1,
         "generate_organization": 1,
-        "generate_careers": 1,
     }
 
 

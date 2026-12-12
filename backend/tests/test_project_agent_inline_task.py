@@ -572,7 +572,7 @@ def test_agent_task_types_all_resolve_to_a_known_resource_mapping():
     from app.services.task_resources import AGENT_TASK_ACTION_TYPES
 
     # I6：值域逐字面量对钉。评审实测——把 `frontend/src/types/index.ts` 的
-    # `AgentTaskType` 11 个成员**全部改名**，`tsc -b` 仍 exit 0、前端旧用例仍全绿
+    # `AgentTaskType` 10 个成员**全部改名**，`tsc -b` 仍 exit 0、前端旧用例仍全绿
     # （`api.ts` 只引用类型名，从不引用成员）⇒ "两侧值域一致"此前没有任何自动防护。
     # 现在两侧各存一份同一清单（前端 EXPECTED_MEMBERS）：改这里必须同步
     # frontend/src/types/index.ts 的 AgentTaskType，忘了就有一侧红。
@@ -580,7 +580,7 @@ def test_agent_task_types_all_resolve_to_a_known_resource_mapping():
         "outline_new", "outline_expand", "outline_batch_expand",
         "chapter_generate", "chapter_batch", "chapter_analysis",
         "chapter_regenerate", "chapter_partial_regenerate",
-        "character_generate", "organization_generate", "career_generate",
+        "character_generate", "organization_generate",
     }
 
     unmapped = sorted(

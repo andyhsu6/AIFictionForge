@@ -47,7 +47,7 @@ async def test_stdio_e2e_from_external_cwd_with_clean_stdout(tmp_path):
             assert init.serverInfo.name == "aifictionforge"
 
             listed = await session.list_tools()
-            assert len(listed.tools) == 51
+            assert len(listed.tools) == 47
 
             projects_res = await session.call_tool("list_projects", {})
             assert not projects_res.isError

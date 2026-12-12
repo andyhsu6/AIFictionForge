@@ -94,3 +94,69 @@ def test_prompt_templates_exclude_career_system_and_sections():
 def test_format_prompt_tolerates_legacy_chapter_careers_placeholder():
     rendered = PromptService.format_prompt("角色：{characters_info}\n{chapter_careers}", characters_info="甲")
     assert rendered == "角色：甲\n"
+
+
+from app.services.project_agent_tools import build_tool_catalog
+
+
+def test_tool_catalog_excludes_career_tools():
+    names = {t.name for t in build_tool_catalog("mcp_local")}
+    for removed in ("list_careers", "get_career_detail", "get_character_careers", "manage_career"):
+        assert removed not in names
+    assert len(names) == 46
+
+
+import pytest
+
+
+@pytest.mark.anyio
+async def test_confirm_legacy_manage_career_tool_call_returns_unavailable():
+    """历史会话里遗留的 manage_career 待确认调用必须给出明确的「已下架」提示。"""
+    from types import SimpleNamespace
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.api.project_agent import confirm_tool_call
+    from app.core.errors import ApiError
+    from app.database import Base
+    from app.models.project import Project
+    from app.models.project_agent import AgentConversation, AgentToolCall
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    Session = async_sessionmaker(bind=engine, expire_on_commit=False)
+    try:
+        async with Session() as db:
+            project = Project(id="proj-legacy-career", user_id="u-career", title="测试项目")
+            conv = AgentConversation(
+                id="conv-legacy-career",
+                user_id="u-career",
+                project_id=project.id,
+                title="遗留职业会话",
+            )
+            tc = AgentToolCall(
+                id="tc-legacy-career",
+                conversation_id=conv.id,
+                project_id=project.id,
+                user_id="u-career",
+                tool_name="manage_career",
+                arguments={"action": "update", "career_id": "c1"},
+                status="waiting_confirmation",
+                preview={"entity_type": "career", "label": "旧职业"},
+            )
+            db.add_all([project, conv, tc])
+            await db.commit()
+
+            req = SimpleNamespace(state=SimpleNamespace(user_id="u-career"))
+            with pytest.raises(ApiError) as exc_info:
+                await confirm_tool_call(
+                    project_id=project.id,
+                    tool_call_id=tc.id,
+                    request=req,
+                    db=db,
+                )
+            assert exc_info.value.code == "conflict.agent_tool_unavailable"
+            assert exc_info.value.detail == "职业体系功能已下架"
+    finally:
+        await engine.dispose()

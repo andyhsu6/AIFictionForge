@@ -21,9 +21,9 @@ def test_build_tool_catalog_counts_and_boundaries():
     mcp_tools = build_tool_catalog("mcp_local")
 
     assert isinstance(full_tools, tuple)
-    assert len(full_tools) == 52
-    assert len(web_tools) == 43
-    assert len(mcp_tools) == 50
+    assert len(full_tools) == 48
+    assert len(web_tools) == 39
+    assert len(mcp_tools) == 46
 
     full_names = {t.name for t in full_tools}
     web_names = {t.name for t in web_tools}
@@ -56,7 +56,7 @@ async def test_mcp_local_registry_blocks_hidden_tools_on_all_paths():
             project = Project(id="p-1", user_id="u-1", title="测试书")
             registry = ProjectAgentToolRegistry(project, session, profile="mcp_local")
             names = {item["function"]["name"] for item in registry.definitions()}
-            assert len(names) == 50
+            assert len(names) == 46
             for blocked in ("start_project_task", "manage_project_cover"):
                 assert blocked not in names
                 with pytest.raises(ValueError):

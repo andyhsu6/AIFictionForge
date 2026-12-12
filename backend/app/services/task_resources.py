@@ -14,11 +14,10 @@ TASK_TYPE_RESOURCES: dict[str, tuple[str, ...]] = {
     "character_generate": ("characters",),
     "organization_generate": ("characters", "organizations"),
     "profile_preview": ("characters",),
-    "career_generate": ("careers",),
     "wizard": ("projects", "outlines", "chapters", "characters"),
     # 一份计划可触达全部创作实体；漏项会让 SETTLED 的 resources 为空、面板不刷新。
     "agent_plan": (
-        "chapters", "outlines", "characters", "careers",
+        "chapters", "outlines", "characters",
         "organizations", "analysis", "projects", "foreshadows",
     ),
 }
@@ -34,7 +33,6 @@ AGENT_TASK_ACTION_TYPES: dict[str, str] = {
     "partial_regenerate_chapter": "chapter_partial_regenerate",
     "generate_character": "character_generate",
     "generate_organization": "organization_generate",
-    "generate_careers": "career_generate",
 }
 
 
