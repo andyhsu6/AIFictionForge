@@ -12,7 +12,6 @@ from typing import Any, Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.career import Career
 from app.models.chapter import Chapter
 from app.models.character import Character
 from app.models.foreshadow import Foreshadow
@@ -190,28 +189,6 @@ async def find_organization(db: AsyncSession, project_id: str, arguments: dict[s
     row = (await db.execute(query.where(Character.name == name))).one_or_none()
     if row is None:
         raise ValueError("当前项目中未找到组织")
-    return row
-
-
-async def find_career(db: AsyncSession, project_id: str, arguments: dict[str, Any]) -> Career:
-    career_id = clean_identifier(arguments.get("career_id"))
-    name = clean_identifier(arguments.get("name"))
-    if career_id is None and name is None:
-        raise ValueError("必须提供 career_id 或 name")
-    if career_id is not None:
-        row = (await db.execute(select(Career).where(
-            Career.project_id == project_id, Career.id == career_id
-        ))).scalar_one_or_none()
-        if row is None:
-            raise ValueError("当前项目中未找到指定职业 ID")
-        if name is not None and row.name != name:
-            raise ValueError("career_id 与 name 指向不同职业")
-        return row
-    row = (await db.execute(select(Career).where(
-        Career.project_id == project_id, Career.name == name
-    ))).scalar_one_or_none()
-    if row is None:
-        raise ValueError("当前项目中未找到职业")
     return row
 
 

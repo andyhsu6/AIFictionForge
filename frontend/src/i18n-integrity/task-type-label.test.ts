@@ -34,7 +34,6 @@ const EXPECTED_TASK_TYPES = [
   'chapter_analysis',
   'character_generate',
   'organization_generate',
-  'career_generate',
   'wizard',
   'agent_plan',
   'profile_preview',
@@ -62,7 +61,7 @@ describe('FloatingTaskPanel task type labels', () => {
   const en = locale('en');
 
   it('pins the task type value domain literal-for-literal', () => {
-    expect(EXPECTED_TASK_TYPES.length).toBe(15);
+    expect(EXPECTED_TASK_TYPES.length).toBe(14);
     expect(new Set(EXPECTED_TASK_TYPES).size).toBe(EXPECTED_TASK_TYPES.length);
   });
 

@@ -17,7 +17,6 @@ from app.services.relationship_service import (
 )
 from app.models.writing_style import WritingStyle
 from app.models.generation_history import GenerationHistory
-from app.models.career import Career, CharacterCareer
 from app.models.memory import StoryMemory, PlotAnalysis
 from app.models.analysis_task import AnalysisTask
 from app.models.project_default_style import ProjectDefaultStyle
@@ -32,8 +31,6 @@ from app.schemas.import_export import (
     OrganizationMemberExportData,
     WritingStyleExportData,
     GenerationHistoryExportData,
-    CareerExportData,
-    CharacterCareerExportData,
     StoryMemoryExportData,
     PlotAnalysisExportData,
     ProjectDefaultStyleExportData,
@@ -83,7 +80,6 @@ class ImportExportService:
         db: AsyncSession,
         include_generation_history: bool = False,
         include_writing_styles: bool = True,
-        include_careers: bool = True,
         include_memories: bool = False,
         include_plot_analysis: bool = False,
         include_style_profile: bool = False
@@ -96,7 +92,6 @@ class ImportExportService:
             db: 数据库会话
             include_generation_history: 是否包含生成历史
             include_writing_styles: 是否包含写作风格
-            include_careers: 是否包含职业系统
             include_memories: 是否包含故事记忆
             include_plot_analysis: 是否包含剧情分析
             include_style_profile: 是否包含项目文笔画像（issue #254 P2，默认关闭）
@@ -193,15 +188,6 @@ class ImportExportService:
             generation_history = await ImportExportService._export_generation_history(project_id, db)
             logger.info(f"导出生成历史数: {len(generation_history)}")
         
-        # 导出职业系统（可选）
-        careers = []
-        character_careers = []
-        if include_careers:
-            careers = await ImportExportService._export_careers(project_id, db)
-            logger.info(f"导出职业数: {len(careers)}")
-            character_careers = await ImportExportService._export_character_careers(project_id, db)
-            logger.info(f"导出角色职业关联数: {len(character_careers)}")
-        
         # 导出故事记忆（可选）
         story_memories = []
         if include_memories:
@@ -234,8 +220,6 @@ class ImportExportService:
             organization_members=org_members,
             writing_styles=writing_styles,
             generation_history=generation_history,
-            careers=careers,
-            character_careers=character_careers,
             story_memories=story_memories,
             plot_analysis=plot_analysis,
             project_default_style=project_default_style,
@@ -593,60 +577,6 @@ class ImportExportService:
         ]
     
     @staticmethod
-    async def _export_careers(project_id: str, db: AsyncSession) -> List[CareerExportData]:
-        """导出职业系统"""
-        result = await db.execute(
-            select(Career)
-            .where(Career.project_id == project_id)
-            .order_by(Career.type, Career.created_at)
-        )
-        careers = result.scalars().all()
-        
-        return [
-            CareerExportData(
-                name=career.name,
-                type=career.type,
-                description=career.description,
-                category=career.category,
-                stages=career.stages,
-                max_stage=career.max_stage or 10,
-                requirements=career.requirements,
-                special_abilities=career.special_abilities,
-                worldview_rules=career.worldview_rules,
-                attribute_bonuses=career.attribute_bonuses,
-                source=career.source or "ai",
-                created_at=career.created_at.isoformat() if career.created_at else None
-            )
-            for career in careers
-        ]
-    
-    @staticmethod
-    async def _export_character_careers(project_id: str, db: AsyncSession) -> List[CharacterCareerExportData]:
-        """导出角色职业关联"""
-        # 查询所有属于该项目的角色职业关联
-        result = await db.execute(
-            select(CharacterCareer, Character, Career)
-            .join(Character, CharacterCareer.character_id == Character.id)
-            .join(Career, CharacterCareer.career_id == Career.id)
-            .where(Character.project_id == project_id)
-        )
-        character_careers = result.all()
-        
-        return [
-            CharacterCareerExportData(
-                character_name=char.name,
-                career_name=career.name,
-                career_type=cc.career_type,
-                current_stage=cc.current_stage or 1,
-                stage_progress=cc.stage_progress or 0,
-                started_at=cc.started_at,
-                reached_current_stage_at=cc.reached_current_stage_at,
-                notes=cc.notes
-            )
-            for cc, char, career in character_careers
-        ]
-    
-    @staticmethod
     async def _export_story_memories(project_id: str, db: AsyncSession) -> List[StoryMemoryExportData]:
         """导出故事记忆"""
         # 构建章节ID到标题的映射
@@ -820,8 +750,6 @@ class ImportExportService:
             "organization_members": len(data.get("organization_members", [])),
             "writing_styles": len(data.get("writing_styles", [])),
             "generation_history": len(data.get("generation_history", [])),
-            "careers": len(data.get("careers", [])),
-            "character_careers": len(data.get("character_careers", [])),
             "story_memories": len(data.get("story_memories", [])),
             "plot_analysis": len(data.get("plot_analysis", [])),
             "volumes": len(data.get("volumes", [])),
@@ -1016,20 +944,6 @@ class ImportExportService:
             )
             statistics["writing_styles"] = styles_count
             logger.info(f"导入写作风格数: {styles_count}")
-            
-            # 导入职业系统
-            career_mapping = await ImportExportService._import_careers(
-                new_project.id, data.get("careers", []), db
-            )
-            statistics["careers"] = len(career_mapping)
-            logger.info(f"导入职业数: {len(career_mapping)}")
-            
-            # 导入角色职业关联
-            char_careers_count = await ImportExportService._import_character_careers(
-                data.get("character_careers", []), char_mapping, career_mapping, db
-            )
-            statistics["character_careers"] = char_careers_count
-            logger.info(f"导入角色职业关联数: {char_careers_count}")
             
             # 导入故事记忆
             # 需要先构建章节标题到ID的映射（使用章节号+标题组合确保唯一性）
@@ -1518,88 +1432,6 @@ class ImportExportService:
 
     
     @staticmethod
-    async def _import_careers(
-        project_id: str,
-        careers_data: List[Dict],
-        db: AsyncSession
-    ) -> Dict[str, str]:
-        """导入职业，返回名称到ID的映射"""
-        career_mapping = {}
-        
-        for career_data in careers_data:
-            career = Career(
-                project_id=project_id,
-                name=career_data.get("name"),
-                type=career_data.get("type", "main"),
-                description=career_data.get("description"),
-                category=career_data.get("category"),
-                stages=career_data.get("stages", "[]"),
-                max_stage=career_data.get("max_stage", 10),
-                requirements=career_data.get("requirements"),
-                special_abilities=career_data.get("special_abilities"),
-                worldview_rules=career_data.get("worldview_rules"),
-                attribute_bonuses=career_data.get("attribute_bonuses"),
-                source=career_data.get("source", "ai")
-            )
-            db.add(career)
-            await db.flush()
-            career_mapping[career_data.get("name")] = career.id
-        
-        return career_mapping
-    
-    @staticmethod
-    async def _import_character_careers(
-        character_careers_data: List[Dict],
-        char_mapping: Dict[str, str],
-        career_mapping: Dict[str, str],
-        db: AsyncSession
-    ) -> int:
-        """导入角色职业关联"""
-        count = 0
-        for cc_data in character_careers_data:
-            char_name = cc_data.get("character_name")
-            career_name = cc_data.get("career_name")
-            
-            char_id = char_mapping.get(char_name)
-            career_id = career_mapping.get(career_name)
-            
-            if char_id and career_id:
-                # 检查是否已存在（使用 first() 避免多行时报错）
-                existing = await db.execute(
-                    select(CharacterCareer).where(
-                        CharacterCareer.character_id == char_id,
-                        CharacterCareer.career_id == career_id
-                    )
-                )
-                if existing.first():
-                    continue
-                
-                char_career = CharacterCareer(
-                    character_id=char_id,
-                    career_id=career_id,
-                    career_type=cc_data.get("career_type", "main"),
-                    current_stage=cc_data.get("current_stage", 1),
-                    stage_progress=cc_data.get("stage_progress", 0),
-                    started_at=cc_data.get("started_at"),
-                    reached_current_stage_at=cc_data.get("reached_current_stage_at"),
-                    notes=cc_data.get("notes")
-                )
-                db.add(char_career)
-                count += 1
-                
-                # 同时更新角色的主职业信息
-                if cc_data.get("career_type") == "main":
-                    char_result = await db.execute(
-                        select(Character).where(Character.id == char_id)
-                    )
-                    char = char_result.scalar_one_or_none()
-                    if char:
-                        char.main_career_id = career_id
-                        char.main_career_stage = cc_data.get("current_stage", 1)
-        
-        return count
-    
-    @staticmethod
     async def _import_story_memories(
         project_id: str,
         memories_data: List[Dict],
@@ -1836,9 +1668,6 @@ class ImportExportService:
                 "organization_type": char.organization_type,
                 "organization_purpose": char.organization_purpose,
                 "avatar_url": char.avatar_url,
-                "main_career_id": char.main_career_id,
-                "main_career_stage": char.main_career_stage,
-                "sub_careers": char.sub_careers,
                 "created_at": char.created_at.isoformat() if char.created_at else None
             }
             
@@ -1909,8 +1738,6 @@ class ImportExportService:
         Returns:
             Dict: 导入结果
         """
-        from app.models.career import CharacterCareer, Career
-        
         warnings = []
         imported_characters = []
         imported_organizations = []
@@ -1984,91 +1811,9 @@ class ImportExportService:
                         organization_type=char_data.get("organization_type"),
                         organization_purpose=char_data.get("organization_purpose"),
                         avatar_url=char_data.get("avatar_url"),
-                        main_career_id=None,  # 职业ID需要验证后再设置
-                        main_career_stage=char_data.get("main_career_stage"),
-                        sub_careers=None  # 副职业需要验证后再设置
                     )
                     db.add(character)
                     await db.flush()  # 获取character.id
-                    
-                    # 处理主职业（如果有）
-                    main_career_id = char_data.get("main_career_id")
-                    main_career_stage = char_data.get("main_career_stage")
-                    
-                    if main_career_id and not is_organization:
-                        # 验证职业是否存在
-                        career_result = await db.execute(
-                            select(Career).where(
-                                Career.id == main_career_id,
-                                Career.project_id == project_id,
-                                Career.type == 'main'
-                            )
-                        )
-                        career = career_result.scalar_one_or_none()
-                        
-                        if career:
-                            character.main_career_id = main_career_id
-                            character.main_career_stage = main_career_stage or 1
-                            
-                            # 创建职业关联
-                            char_career = CharacterCareer(
-                                character_id=character.id,
-                                career_id=main_career_id,
-                                career_type='main',
-                                current_stage=main_career_stage or 1,
-                                stage_progress=0
-                            )
-                            db.add(char_career)
-                        else:
-                            warnings.append(f"角色'{name}'的主职业ID不存在，已忽略职业信息")
-                    
-                    # 处理副职业（如果有）
-                    sub_careers = char_data.get("sub_careers")
-                    if sub_careers and not is_organization:
-                        try:
-                            sub_careers_data = json.loads(sub_careers) if isinstance(sub_careers, str) else sub_careers
-                            
-                            if isinstance(sub_careers_data, list):
-                                valid_sub_careers = []
-                                
-                                for sub_data in sub_careers_data[:2]:  # 最多2个副职业
-                                    if isinstance(sub_data, dict):
-                                        career_id = sub_data.get('career_id')
-                                        stage = sub_data.get('stage', 1)
-                                        
-                                        if career_id:
-                                            # 验证副职业是否存在
-                                            career_result = await db.execute(
-                                                select(Career).where(
-                                                    Career.id == career_id,
-                                                    Career.project_id == project_id,
-                                                    Career.type == 'sub'
-                                                )
-                                            )
-                                            career = career_result.scalar_one_or_none()
-                                            
-                                            if career:
-                                                valid_sub_careers.append({
-                                                    'career_id': career_id,
-                                                    'stage': stage
-                                                })
-                                                
-                                                # 创建副职业关联
-                                                char_career = CharacterCareer(
-                                                    character_id=character.id,
-                                                    career_id=career_id,
-                                                    career_type='sub',
-                                                    current_stage=stage,
-                                                    stage_progress=0
-                                                )
-                                                db.add(char_career)
-                                
-                                if valid_sub_careers:
-                                    character.sub_careers = json.dumps(valid_sub_careers, ensure_ascii=False)
-                                elif sub_careers_data:
-                                    warnings.append(f"角色'{name}'的副职业ID不存在，已忽略副职业信息")
-                        except Exception as e:
-                            warnings.append(f"角色'{name}'的副职业数据解析失败: {str(e)}")
                     
                     # 如果是组织，创建Organization记录
                     if is_organization:

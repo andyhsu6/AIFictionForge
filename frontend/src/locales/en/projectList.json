@@ -5,7 +5,6 @@
     "yesterday": "Yesterday"
   },
   "export": {
-    "includeCareers": "Career System",
     "includeGenerationHistory": "Generation History",
     "includeGenerationHistoryTip": "Includes generation history records; the file may be large",
     "includeMemories": "Story Memories",
@@ -51,9 +50,7 @@
     "systemSettings": "System Settings"
   },
   "stat": {
-    "careers": "Careers: {{n}}",
     "chapters": "Chapters: {{n}}",
-    "characterCareers": "Career Links: {{n}}",
     "characters": "Characters: {{n}}",
     "error": "Error:",
     "generationHistory": "Generation History: {{n}}",

@@ -39,7 +39,7 @@ MISSING_ID = "f0f0f0f0"
 
 @pytest.fixture
 async def db_session():
-    """临时文件 SQLite（与 test_careers_delete.py 同模式）。"""
+    """临时文件 SQLite（独立库，避免污染本地数据）。"""
     db_path = f"/tmp/test_foreshadow_prefix_{uuid.uuid4().hex}.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
     async with engine.begin() as conn:

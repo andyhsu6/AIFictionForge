@@ -7,7 +7,6 @@
     "error": "错误"
   },
   "analysis": {
-    "careerUpdate": "职业更新",
     "characterStateUpdate": "角色状态/关系更新",
     "coherence": "连贯性",
     "engagement": "吸引力",
@@ -93,7 +92,6 @@
     "title": "剧情分析"
   },
   "section": {
-    "careerChange": "职业变化：",
     "characterRelationChange": "角色/关系变化：",
     "organizationStateChange": "组织状态变化："
   },

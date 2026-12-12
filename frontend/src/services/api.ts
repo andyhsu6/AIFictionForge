@@ -454,7 +454,6 @@ export const projectApi = {
   exportProjectData: async (id: string, options: {
     include_generation_history?: boolean;
     include_writing_styles?: boolean;
-    include_careers?: boolean;
     include_memories?: boolean;
     include_plot_analysis?: boolean;
   }) => {
@@ -1082,25 +1081,6 @@ export const wizardStreamApi = {
     options?: SSEClientOptions
   ) => ssePost<GenerateCharactersResponse>(
     '/api/wizard-stream/characters',
-    data,
-    options
-  ),
-
-  generateCareerSystemStream: (
-    data: {
-      project_id: string;
-      provider?: string;
-      model?: string;
-    },
-    options?: SSEClientOptions
-  ) => ssePost<{
-    project_id: string;
-    main_careers_count: number;
-    sub_careers_count: number;
-    main_careers: string[];
-    sub_careers: string[];
-  }>(
-    '/api/wizard-stream/career-system',
     data,
     options
   ),

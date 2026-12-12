@@ -14,7 +14,6 @@ import {
   BankOutlined,
   EditOutlined,
   FundOutlined,
-  TrophyOutlined,
   BulbOutlined,
   CloudOutlined,
   MoonOutlined,
@@ -178,11 +177,6 @@ export default function ProjectDetail() {
           label: <Link to={`/project/${projectId}/organizations`}>{t('menu.organizations')}</Link>,
         },
         {
-          key: 'careers',
-          icon: <TrophyOutlined />,
-          label: <Link to={`/project/${projectId}/careers`}>{t('menu.careers')}</Link>,
-        },
-        {
           key: 'relationships',
           icon: <ApartmentOutlined />,
           label: <Link to={`/project/${projectId}/relationships`}>{t('menu.relationships')}</Link>,
@@ -232,11 +226,6 @@ export default function ProjectDetail() {
       key: 'world-setting',
       icon: <GlobalOutlined />,
       label: <Link to={`/project/${projectId}/world-setting`}>{t('menu.worldSetting')}</Link>,
-    },
-    {
-      key: 'careers',
-      icon: <TrophyOutlined />,
-      label: <Link to={`/project/${projectId}/careers`}>{t('menu.careers')}</Link>,
     },
     {
       key: 'characters',
@@ -289,7 +278,6 @@ export default function ProjectDetail() {
   const selectedKey = useMemo(() => {
     const path = location.pathname;
     if (path.includes('/world-setting')) return 'world-setting';
-    if (path.includes('/careers')) return 'careers';
     if (path.includes('/relationships')) return 'relationships';
     if (path.includes('/organizations')) return 'organizations';
     if (path.includes('/outline')) return 'outline';

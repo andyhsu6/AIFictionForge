@@ -1,6 +1,5 @@
 {
   "buttons": {
-    "addSubCareer": "+ 添加副职业",
     "aiGenerateCharacter": "AI生成角色",
     "aiGenerateOrganization": "AI生成组织",
     "cancel": "取消",
@@ -42,16 +41,9 @@
     "backgroundCharacter": "角色背景",
     "backgroundOrganization": "组织背景",
     "backgroundSetting": "背景设定",
-    "careerInfo": "职业信息",
-    "careerInfoOptional": "职业信息（可选）",
-    "careerMaxStage": "（最高{{stage}}阶）",
     "color": "代表颜色",
-    "currentStage": "当前阶段",
-    "currentStageTooltip": "主职业当前修炼到的阶段",
     "gender": "性别",
     "location": "所在地",
-    "mainCareer": "主职业",
-    "mainCareerTooltip": "角色的主要修炼职业",
     "membersEmpty": "暂无成员，请在组织管理中添加",
     "membersHint": "💡 请前往「组织管理」页面添加或管理组织成员",
     "membersTooltip": "成员信息由组织管理模块维护，此处仅展示",
@@ -67,8 +59,7 @@
     "preferences": "习惯与偏好",
     "relationshipsReadonly": "人际关系（由关系管理维护）",
     "requirements": "其他要求",
-    "roleType": "角色定位",
-    "subCareers": "副职业"
+    "roleType": "角色定位"
   },
   "gender": {
     "female": "女",
@@ -97,7 +88,6 @@
   },
   "importModal": {
     "description": "选择之前导出的角色/组织JSON文件进行导入",
-    "noteIgnoreCareers": "职业信息如不存在将被忽略",
     "noteJsonFormat": "支持导入.json格式的角色/组织文件",
     "noteSkipDuplicates": "重复名称的角色/组织将被跳过",
     "notesTitle": "说明：",
@@ -136,10 +126,7 @@
     "personality": "描述角色的性格特点...",
     "preferences": "描述角色的习惯、饮食口味或日常偏好...",
     "requirements": "其他特殊要求...",
-    "selectMainCareer": "选择主职业",
-    "selectRoleType": "选择角色定位",
-    "selectSubCareer": "选择副职业",
-    "stage": "阶段"
+    "selectRoleType": "选择角色定位"
   },
   "role": {
     "antagonist": "反派",
@@ -202,8 +189,6 @@
     "organizationTypeRequired": "请输入组织类型",
     "overrideReasonRequired": "请填写状态纠偏原因",
     "overrideStatusRequired": "请选择目标状态",
-    "roleTypeRequired": "请选择角色定位",
-    "stageRequired": "阶段",
-    "subCareerRequired": "请选择副职业"
+    "roleTypeRequired": "请选择角色定位"
   }
 }

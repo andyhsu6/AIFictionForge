@@ -48,7 +48,6 @@ from app.models.project import Project
 from app.models.outline import Outline
 from app.models.volume import Volume
 from app.models.character import Character
-from app.models.career import Career, CharacterCareer
 from app.models.relationship import CharacterRelationship, Organization, OrganizationMember
 from app.models.generation_history import GenerationHistory
 from app.models.writing_style import WritingStyle
@@ -1462,7 +1461,7 @@ async def check_previous_analysis_ready(db: AsyncSession, chapter: Chapter) -> t
     return False, f"上一章（第{prev_chapter.chapter_number}章）内容分析尚未完成，请等待分析完成后再生成下一章，以保证角色状态、记忆和伏笔连贯"
 
 
-async def build_characters_info_with_careers(
+async def build_characters_info(
     db: AsyncSession,
     project_id: str,
     characters: list[Character],
@@ -1470,7 +1469,7 @@ async def build_characters_info_with_careers(
     target_chapter: Optional[int] = None
 ) -> str:
     """
-    构建包含职业信息的角色上下文
+    构建角色上下文
     
     Args:
         db: 数据库会话
@@ -1479,7 +1478,7 @@ async def build_characters_info_with_careers(
         filter_character_names: 可选，筛选特定角色名称列表（用于1-1模式的structure.characters或1-n模式的expansion_plan.character_focus）
         
     Returns:
-        格式化的角色信息字符串，包含职业信息
+        格式化的角色信息字符串
     """
     if not characters:
         return '暂无角色信息'
@@ -1494,13 +1493,6 @@ async def build_characters_info_with_careers(
             logger.info(f"根据筛选名单保留 {len(filtered_characters)}/{len(characters)} 个角色: {[c.name for c in filtered_characters]}")
         characters = filtered_characters
     
-    # 获取所有职业信息（一次性查询，提高效率）
-    careers_result = await db.execute(
-        select(Career).where(Career.project_id == project_id)
-    )
-    careers_map = {c.id: c for c in careers_result.scalars().all()}
-    
-    # 获取所有角色的职业关联（一次性查询）
     character_ids = [c.id for c in characters]
     if not character_ids:
         return '暂无角色信息'
@@ -1510,12 +1502,7 @@ async def build_characters_info_with_careers(
         select(Character.id, Character.name).where(Character.project_id == project_id)
     )
     all_char_name_map = {row.id: row.name for row in all_chars_result.all()}
-        
-    character_careers_result = await db.execute(
-        select(CharacterCareer).where(CharacterCareer.character_id.in_(character_ids))
-    )
-    character_careers = character_careers_result.scalars().all()
-    
+
     # 获取所有角色的关系（一次性查询）
     from sqlalchemy import or_
     rels_result = await db.execute(
@@ -1574,28 +1561,6 @@ async def build_characters_info_with_careers(
         if m.character_id in char_org_map:
             char_org_map[m.character_id].append(m)
     
-    # 构建角色ID到职业信息的映射
-    char_career_map = {}
-    for cc in character_careers:
-        if cc.character_id not in char_career_map:
-            char_career_map[cc.character_id] = {'main': None, 'sub': []}
-        
-        career = careers_map.get(cc.career_id)
-        if not career:
-            continue
-            
-        career_info = {
-            'name': career.name,
-            'stage': cc.current_stage,
-            'max_stage': career.max_stage,
-            'stage_progress': cc.stage_progress
-        }
-        
-        if cc.career_type == 'main':
-            char_career_map[cc.character_id]['main'] = career_info
-        else:
-            char_career_map[cc.character_id]['sub'].append(career_info)
-    
     # 构建角色信息字符串
     characters_info_parts = []
     for c in characters:
@@ -1648,25 +1613,6 @@ async def build_characters_info_with_careers(
                     member_parts.append(m_desc)
                 if member_parts:
                     org_detail_str += f" | 成员: {', '.join(member_parts)}"
-        
-        # 职业信息
-        career_info_str = ""
-        if c.id in char_career_map:
-            career_data = char_career_map[c.id]
-            
-            # 主职业
-            if career_data['main']:
-                main = career_data['main']
-                stage_desc = f"{main['stage']}/{main['max_stage']}阶"
-                career_info_str += f" | 主职业: {main['name']}({stage_desc})"
-            
-            # 副职业
-            if career_data['sub']:
-                sub_list = []
-                for sub in career_data['sub']:
-                    stage_desc = f"{sub['stage']}/{sub['max_stage']}阶"
-                    sub_list.append(f"{sub['name']}({stage_desc})")
-                career_info_str += f" | 副职业: {', '.join(sub_list)}"
         
         # 心理状态（由章节分析自动更新）
         state_str = ""
@@ -1728,7 +1674,7 @@ async def build_characters_info_with_careers(
             personality_str = f": {personality_preview}"
         
         # 组合完整信息
-        full_info = base_info + org_detail_str + career_info_str + state_str + org_str + rel_str + personality_str
+        full_info = base_info + org_detail_str + state_str + org_str + rel_str + personality_str
         characters_info_parts.append(full_info)
     
     return "\n".join(characters_info_parts)
@@ -2032,7 +1978,7 @@ async def _analyze_chapter_background_impl(
             project_characters = characters_result.scalars().all()
             filter_character_names = None
         
-        characters_info = await build_characters_info_with_careers(
+        characters_info = await build_characters_info(
             db=db_session,
             project_id=project_id,
             characters=project_characters,
@@ -2295,36 +2241,6 @@ async def _analyze_chapter_background_impl(
                     f"⚠️ 向量入库不完整: {added_count}/{expected_count} 条"
                     f"（关系库记忆已保存，检索会退化为兜底；检查 chromadb 状态）"
                 )
-        
-        # 💼 更新角色职业（根据分析结果）
-        if analysis_result.get('character_states'):
-            try:
-                from app.services.career_update_service import CareerUpdateService
-                
-                logger.info(f"💼 开始根据分析结果更新角色职业...")
-                career_update_result = await CareerUpdateService.update_careers_from_analysis(
-                    db=db_session,
-                    project_id=project_id,
-                    character_states=analysis_result.get('character_states', []),
-                    chapter_id=chapter_id,
-                    chapter_number=chapter.chapter_number
-                )
-                
-                if career_update_result['updated_count'] > 0:
-                    logger.info(
-                        f"✅ 更新了 {career_update_result['updated_count']} 个角色的职业信息"
-                    )
-                    if career_update_result['changes']:
-                        for change in career_update_result['changes']:
-                            logger.info(f"  - {change}")
-                else:
-                    logger.info("ℹ️ 本章节无角色职业变化")
-                    
-            except Exception as career_error:
-                # 职业更新失败不应影响整个分析流程
-                logger.error(f"⚠️ 更新角色职业失败: {str(career_error)}", exc_info=True)
-        else:
-            logger.debug("📋 分析结果中无角色状态信息，跳过职业更新")
         
         # 👤 更新角色心理状态和关系（空列表也必须调用，以支持同章重分析的存活状态回滚）
         try:
@@ -2765,7 +2681,6 @@ async def generate_chapter_content_stream(
                             previous_chapter_summary=chapter_context.previous_chapter_summary or '（无上一章摘要）',
                             recent_chapters_context=chapter_context.recent_chapters_context or '暂无最近章节摘要',
                             characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                            chapter_careers=chapter_context.chapter_careers or '',
                             foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
                             relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
                             content_language=generation_language
@@ -2784,7 +2699,6 @@ async def generate_chapter_content_stream(
                             genre=project.genre or '未设定',
                             narrative_perspective=chapter_perspective,
                             characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                            chapter_careers=chapter_context.chapter_careers or '',
                             foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
                             relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
                             content_language=generation_language
@@ -2813,7 +2727,6 @@ async def generate_chapter_content_stream(
                             genre=project.genre or '未设定',
                             narrative_perspective=chapter_perspective,
                             characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                            chapter_careers=chapter_context.chapter_careers or '',
                             foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
                             previous_chapter_summary=previous_summary,
                             recent_chapters_context=chapter_context.recent_chapters_context or '',
@@ -2835,16 +2748,12 @@ async def generate_chapter_content_stream(
                             genre=project.genre or '未设定',
                             narrative_perspective=chapter_perspective,
                             characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                            chapter_careers=chapter_context.chapter_careers or '',
                             foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
                             relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
                             content_language=generation_language
                         )
                         logger.debug(f"创建第一章提示词完成: prompt_length={len(base_prompt)}")
                 
-                if not chapter_context.chapter_careers:
-                    base_prompt = PromptService.strip_empty_career_section(base_prompt)
-
                 # 应用写作风格
                 if style_content:
                     prompt = WritingStyleManager.apply_style_to_prompt(base_prompt, style_content)
@@ -4140,7 +4049,6 @@ async def _run_chapter_generation_bg(
                 previous_chapter_summary=chapter_context.previous_chapter_summary or '（无上一章摘要）',
                 recent_chapters_context=chapter_context.recent_chapters_context or '暂无最近章节摘要',
                 characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                chapter_careers=chapter_context.chapter_careers or '',
                 foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
                 relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
                 content_language=generation_language
@@ -4157,7 +4065,6 @@ async def _run_chapter_generation_bg(
                 genre=project.genre or '未设定',
                 narrative_perspective=chapter_perspective,
                 characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                chapter_careers=chapter_context.chapter_careers or '',
                 foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
                 relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
                 content_language=generation_language
@@ -4177,7 +4084,6 @@ async def _run_chapter_generation_bg(
                 genre=project.genre or '未设定',
                 narrative_perspective=chapter_perspective,
                 characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                chapter_careers=chapter_context.chapter_careers or '',
                 foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
                 previous_chapter_summary=previous_summary,
                 recent_chapters_context=chapter_context.recent_chapters_context or '',
@@ -4196,14 +4102,10 @@ async def _run_chapter_generation_bg(
                 genre=project.genre or '未设定',
                 narrative_perspective=chapter_perspective,
                 characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                chapter_careers=chapter_context.chapter_careers or '',
                 foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
                 relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
                 content_language=generation_language
             )
-
-    if not chapter_context.chapter_careers:
-        base_prompt = PromptService.strip_empty_career_section(base_prompt)
 
     # 应用写作风格
     if style_content:
@@ -6340,7 +6242,6 @@ async def generate_single_chapter_for_batch(
                 narrative_perspective=temp_narrative_perspective or project.narrative_perspective or '第三人称',
                 previous_chapter_content=chapter_context.continuation_point,
                 characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                chapter_careers=chapter_context.chapter_careers or '',
                 foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
                 relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
                 previous_chapter_summary=chapter_context.previous_chapter_summary or '',
@@ -6360,7 +6261,6 @@ async def generate_single_chapter_for_batch(
                 genre=project.genre or '未设定',
                 narrative_perspective=temp_narrative_perspective or project.narrative_perspective or '第三人称',
                 characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                chapter_careers=chapter_context.chapter_careers or '',
                 foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
                 relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
                 content_language=generation_language
@@ -6389,7 +6289,6 @@ async def generate_single_chapter_for_batch(
                 genre=project.genre or '未设定',
                 narrative_perspective=temp_narrative_perspective or project.narrative_perspective or '第三人称',
                 characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                chapter_careers=chapter_context.chapter_careers or '',
                 foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
                 previous_chapter_summary=final_prev_summary,
                 recent_chapters_context=chapter_context.recent_chapters_context or '',
@@ -6409,15 +6308,11 @@ async def generate_single_chapter_for_batch(
                 genre=project.genre or '未设定',
                 narrative_perspective=temp_narrative_perspective or project.narrative_perspective or '第三人称',
                 characters_info=chapter_context.chapter_characters or '暂无角色信息',
-                chapter_careers=chapter_context.chapter_careers or '',
                 foreshadow_reminders=chapter_context.foreshadow_reminders or '暂无需要关注的伏笔',
                 relevant_memories=chapter_context.relevant_memories or '暂无相关记忆',
                 content_language=generation_language
             )
     
-    if not chapter_context.chapter_careers:
-        base_prompt = PromptService.strip_empty_career_section(base_prompt)
-
     # 应用写作风格
     if style_content:
         prompt = WritingStyleManager.apply_style_to_prompt(base_prompt, style_content)
@@ -6724,7 +6619,7 @@ async def regenerate_chapter_stream(
             )
             project = project_result.scalar_one_or_none()
             
-            # 获取角色信息（包含职业信息）
+            # 获取角色信息
             characters_result = await temp_db.execute(
                 select(Character).where(Character.project_id == chapter.project_id)
             )
@@ -6770,7 +6665,7 @@ async def regenerate_chapter_stream(
                     except json.JSONDecodeError:
                         logger.warning(f"⚠️ 重新生成 - expansion_plan解析失败，使用全部角色")
             
-            characters_info_with_careers = await build_characters_info_with_careers(
+            characters_info = await build_characters_info(
                 db=temp_db,
                 project_id=chapter.project_id,
                 characters=characters,
@@ -6818,7 +6713,7 @@ async def regenerate_chapter_stream(
                 'location': project.world_location if project else '未设定',
                 'atmosphere': project.world_atmosphere if project else '未设定',
                 'world_rules': world_rules,
-                'characters_info': characters_info_with_careers,
+                'characters_info': characters_info,
                 'chapter_outline': outline.content if outline else chapter.summary or '暂无大纲',
                 'previous_context': previous_context
             }

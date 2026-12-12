@@ -54,7 +54,7 @@ PROJECT_ID = "proj-e2e"
 CUSTOM_CHAPTER_TEMPLATE = (
     "【DB自定义章节模板】书名:{project_title} 第{chapter_number}章《{chapter_title}》"
     "大纲:{chapter_outline} 字数:{target_word_count} 类型:{genre}"
-    "视角:{narrative_perspective} 角色:{characters_info} 职业:{chapter_careers}"
+    "视角:{narrative_perspective} 角色:{characters_info}"
     "伏笔:{foreshadow_reminders} 记忆:{relevant_memories}"
 )
 CUSTOM_TEMPLATE_MARKER = "【DB自定义章节模板】"

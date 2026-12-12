@@ -10,7 +10,6 @@ from app.models.chapter import Chapter
 from app.models.project import Project
 from app.models.outline import Outline
 from app.models.character import Character
-from app.models.career import Career, CharacterCareer
 from app.models.memory import StoryMemory, PlotAnalysis
 from app.models.foreshadow import Foreshadow
 from app.models.relationship import CharacterRelationship, Organization, OrganizationMember
@@ -147,7 +146,7 @@ class OneToManyContext:
     
     采用RTCO框架的分层设计：
     - P0-核心：大纲（含最近10章规划）、衔接锚点（上一章完整正文+摘要）、字数要求
-    - P1-重要：角色（完整版含关系/组织/职业）、职业详情、情感基调
+    - P1-重要：角色（完整版含关系/组织）、情感基调
     - P2-参考：记忆（始终启用，相关度>0.6）、伏笔提醒
     """
     
@@ -176,7 +175,6 @@ class OneToManyContext:
     
     # === P1-重要信息 ===
     chapter_characters: str = ""        # 完整版角色信息（含年龄、外貌、背景、关系、组织）
-    chapter_careers: Optional[str] = None  # 独立的职业详情（含完整阶段体系）
     emotional_tone: str = ""
     
     # === P2-参考信息 ===
@@ -190,7 +188,7 @@ class OneToManyContext:
         """计算总上下文长度"""
         total = 0
         for field_name in ['chapter_outline', 'recent_chapters_context', 'continuation_point',
-                          'full_book_context', 'world_context', 'volume_context', 'chapter_characters', 'chapter_careers',
+                          'full_book_context', 'world_context', 'volume_context', 'chapter_characters',
                           'relevant_memories', 'foreshadow_reminders',
                           'previous_chapter_summary']:
             value = getattr(self, field_name, None)
@@ -206,7 +204,7 @@ class OneToOneContext:
     
     采用RTCO框架的分层设计：
     - P0-核心：从outline.structure提取的大纲、字数要求
-    - P1-重要：最近章节摘要、上一章完整正文、从structure.characters获取的角色、本章职业体系
+    - P1-重要：最近章节摘要、上一章完整正文、从structure.characters获取的角色
     - P2-参考：伏笔提醒、相关记忆（相关度>0.6）
     """
     
@@ -234,7 +232,6 @@ class OneToOneContext:
     continuation_point: Optional[str] = None  # 上一章完整正文
     previous_chapter_summary: Optional[str] = None  # 上一章剧情摘要
     chapter_characters: str = ""        # 从structure.characters获取
-    chapter_careers: Optional[str] = None  # 本章涉及的职业完整信息
     
     # === P2-参考信息 ===
     foreshadow_reminders: Optional[str] = None
@@ -247,7 +244,7 @@ class OneToOneContext:
         """计算总上下文长度"""
         total = 0
         for field_name in ['chapter_outline', 'recent_chapters_context', 'continuation_point', 'previous_chapter_summary',
-                          'full_book_context', 'world_context', 'volume_context', 'chapter_characters', 'chapter_careers', 'foreshadow_reminders',
+                          'full_book_context', 'world_context', 'volume_context', 'chapter_characters', 'foreshadow_reminders',
                           'relevant_memories']:
             value = getattr(self, field_name, None)
             if value:
@@ -683,8 +680,7 @@ class OneToManyContextBuilder:
     上下文构建策略：
     - 章节大纲：本章expansion_plan + 最近10章expansion_plan摘要
     - 衔接锚点：上一章完整正文 + 摘要
-    - 角色信息：完整版（含年龄、外貌、背景、关系、组织、职业）
-    - 职业详情：独立的chapter_careers字段，含完整阶段体系
+    - 角色信息：完整版（含年龄、外貌、背景、关系、组织）
     - 相关记忆：始终启用（相关度>0.6）
     - 伏笔提醒：始终启用
     """
@@ -835,15 +831,12 @@ class OneToManyContextBuilder:
             logger.info(f"  ✅ 世界观规则: {len(context.world_context)}字符")
         
         # === P1-重要信息 ===
-        # 角色信息（完整版：含年龄、外貌、背景、关系、组织、职业）+ 独立职业详情
-        characters_info, careers_info = await self._build_chapter_characters_1n(
+        # 角色信息（完整版：含年龄、外貌、背景、关系、组织）
+        context.chapter_characters = await self._build_chapter_characters_1n(
             chapter, project, outline, db
         )
-        context.chapter_characters = characters_info
-        context.chapter_careers = careers_info
         context.emotional_tone = self._extract_emotional_tone(chapter, outline)
         logger.info(f"  ✅ 角色信息: {len(context.chapter_characters)}字符")
-        logger.info(f"  ✅ 职业信息: {len(context.chapter_careers or '')}字符")
         
         # === P2-参考信息（始终启用）===
         if self.memory_service:
@@ -868,7 +861,6 @@ class OneToManyContextBuilder:
             "has_continuation": context.continuation_point is not None,
             "continuation_length": len(context.continuation_point or ""),
             "characters_length": len(context.chapter_characters),
-            "careers_length": len(context.chapter_careers or ""),
             "recent_context_length": len(context.recent_chapters_context or ""),
             "full_book_length": len(context.full_book_context or ""),
             "volume_context_length": len(context.volume_context or ""),
@@ -901,8 +893,8 @@ class OneToManyContextBuilder:
         project: Project,
         outline: Optional[Outline],
         db: AsyncSession
-    ) -> tuple[str, Optional[str]]:
-        """构建1-N模式的角色信息（完整版：含年龄、外貌、背景、关系、组织、职业）+ 独立职业详情"""
+    ) -> Optional[str]:
+        """构建1-N模式的角色信息（完整版：含年龄、外貌、背景、关系、组织）"""
         from sqlalchemy import or_
         
         # 获取所有角色
@@ -912,7 +904,7 @@ class OneToManyContextBuilder:
         all_characters = characters_result.scalars().all()
         
         if not all_characters:
-            return "暂无角色信息", None
+            return "暂无角色信息"
         
         # 构建全局角色名称映射（用于关系查询）
         all_char_map = {c.id: c.name for c in all_characters}
@@ -926,7 +918,7 @@ class OneToManyContextBuilder:
             characters = [c for c in all_characters if c.name in filter_character_names]
         
         if not characters:
-            return "暂无相关角色", None
+            return "暂无相关角色"
         
         # 限制最多10个角色
         characters = characters[:10]
@@ -967,38 +959,6 @@ class OneToManyContextBuilder:
             for m, org_name in member_result.all():
                 if m.character_id in org_memberships_map:
                     org_memberships_map[m.character_id].append((m, org_name))
-        
-        # === 批量查询职业关联数据（CharacterCareer）===
-        char_career_result = await db.execute(
-            select(CharacterCareer).where(CharacterCareer.character_id.in_(character_ids))
-        )
-        all_char_careers = char_career_result.scalars().all()
-        
-        # 收集所有职业ID
-        career_ids = set()
-        for cc in all_char_careers:
-            career_ids.add(cc.career_id)
-        # 也加入 main_career_id
-        for c in characters:
-            if not c.is_organization and c.main_career_id:
-                career_ids.add(c.main_career_id)
-        
-        careers_map: Dict[str, Career] = {}
-        if career_ids:
-            careers_result = await db.execute(
-                select(Career).where(Career.id.in_(list(career_ids)))
-            )
-            careers_map = {c.id: c for c in careers_result.scalars().all()}
-        
-        # 构建角色ID到职业关联的映射
-        char_career_relations: Dict[str, Dict[str, List]] = {}
-        for cc in all_char_careers:
-            if cc.character_id not in char_career_relations:
-                char_career_relations[cc.character_id] = {'main': [], 'sub': []}
-            if cc.career_type == 'main':
-                char_career_relations[cc.character_id]['main'].append(cc)
-            else:
-                char_career_relations[cc.character_id]['sub'].append(cc)
         
         # === 查询组织角色的成员列表 ===
         org_chars = [c for c in characters if c.is_organization]
@@ -1061,43 +1021,6 @@ class OneToManyContextBuilder:
                 info_lines, c, target_chapter=getattr(chapter, "chapter_number", None)
             )
             
-            # 职业信息
-            if c.id in char_career_relations:
-                career_rel = char_career_relations[c.id]
-                if career_rel['main']:
-                    for cc in career_rel['main']:
-                        career = careers_map.get(cc.career_id)
-                        if career:
-                            try:
-                                stages = json.loads(career.stages) if isinstance(career.stages, str) else career.stages
-                                stage_name = f'第{cc.current_stage}阶'
-                                for stage in (stages or []):
-                                    if stage.get('level') == cc.current_stage:
-                                        stage_name = stage.get('name', stage_name)
-                                        break
-                            except (json.JSONDecodeError, AttributeError, TypeError):
-                                stage_name = f'第{cc.current_stage}阶'
-                            info_lines.append(f"  主职业: {career.name} ({cc.current_stage}/{career.max_stage}阶 - {stage_name})")
-                if career_rel['sub']:
-                    for cc in career_rel['sub']:
-                        career = careers_map.get(cc.career_id)
-                        if career:
-                            try:
-                                stages = json.loads(career.stages) if isinstance(career.stages, str) else career.stages
-                                stage_name = f'第{cc.current_stage}阶'
-                                for stage in (stages or []):
-                                    if stage.get('level') == cc.current_stage:
-                                        stage_name = stage.get('name', stage_name)
-                                        break
-                            except (json.JSONDecodeError, AttributeError, TypeError):
-                                stage_name = f'第{cc.current_stage}阶'
-                            info_lines.append(f"  副职业: {career.name} ({cc.current_stage}/{career.max_stage}阶 - {stage_name})")
-            elif not c.is_organization and c.main_career_id:
-                career = careers_map.get(c.main_career_id)
-                if career:
-                    stage = c.main_career_stage or 1
-                    info_lines.append(f"  主职业: {career.name}（第{stage}阶段）")
-            
             # 角色关系
             if not c.is_organization and c.id in char_rels_map:
                 rels = char_rels_map[c.id]
@@ -1136,37 +1059,8 @@ class OneToManyContextBuilder:
         characters_result_str = "\n\n".join(characters_info_parts)
         logger.info(f"  ✅ [1-N完整版] 构建了 {len(characters_info_parts)} 个角色信息，总长度: {len(characters_result_str)} 字符")
         
-        # === 构建独立职业详情 ===
-        careers_info_parts = []
-        if careers_map:
-            for career_id, career in careers_map.items():
-                career_lines = [f"{career.name} ({career.type}职业)"]
-                if career.description:
-                    career_lines.append(f"  描述: {career.description}")
-                if career.category:
-                    career_lines.append(f"  分类: {career.category}")
-                try:
-                    stages = json.loads(career.stages) if isinstance(career.stages, str) else career.stages
-                    if stages:
-                        career_lines.append(f"  阶段体系: (共{career.max_stage}阶)")
-                        for stage in stages:
-                            level = stage.get('level', '?')
-                            name = stage.get('name', '未命名')
-                            desc = stage.get('description', '')
-                            career_lines.append(f"    {level}阶-{name}: {desc}")
-                except (json.JSONDecodeError, AttributeError, TypeError):
-                    career_lines.append(f"  阶段体系: 共{career.max_stage}阶")
-                if career.special_abilities:
-                    career_lines.append(f"  特殊能力: {career.special_abilities}")
-                careers_info_parts.append("\n".join(career_lines))
-        
-        careers_result_str = None
-        if careers_info_parts:
-            careers_result_str = "\n\n".join(careers_info_parts)
-            logger.info(f"  ✅ [1-N完整版] 构建了 {len(careers_map)} 个职业详情，总长度: {len(careers_result_str)} 字符")
-        
-        return characters_result_str, careers_result_str
-    
+        return characters_result_str
+
     async def _build_recent_chapters_context(
         self,
         chapter: Chapter,
@@ -1629,7 +1523,7 @@ class OneToOneContextBuilder:
     P1重要信息：
     1. 最近N章剧情摘要作为连续性参考
     2. 上一章完整正文作为参考
-    3. 根据structure中的characters获取角色信息（含职业）
+    3. 根据structure中的characters获取角色信息
     
     P2参考信息：
     1. 伏笔提醒
@@ -1805,7 +1699,7 @@ class OneToOneContextBuilder:
             else:
                 logger.info(f"  ✅ P1-第1章无需上一章内容")
         
-        # 2. 根据规划中的角色焦点获取角色信息（含职业）
+        # 2. 根据规划中的角色焦点获取角色信息
         character_names = resolve_plan(chapter, outline).get('character_focus') or []
 
         if character_names:
@@ -1819,25 +1713,20 @@ class OneToOneContextBuilder:
             characters = characters_result.scalars().all()
             
             if characters:
-                # 构建包含职业信息的角色上下文和职业详情
-                characters_info, careers_info = await self._build_characters_and_careers(
+                # 构建角色上下文
+                context.chapter_characters = await self._build_characters(
                     db=db,
                     project_id=project.id,
                     characters=characters,
                     filter_character_names=character_names,
                     target_chapter=chapter_number,
                 )
-                context.chapter_characters = characters_info
-                context.chapter_careers = careers_info
                 logger.info(f"  ✅ P1-角色信息: {len(context.chapter_characters)}字符")
-                logger.info(f"  ✅ P1-职业信息: {len(context.chapter_careers or '')}字符")
             else:
                 context.chapter_characters = "暂无角色信息"
-                context.chapter_careers = None
                 logger.info(f"  ⚠️ P1-角色信息: 筛选后无匹配角色")
         else:
             context.chapter_characters = "暂无角色信息"
-            context.chapter_careers = None
             logger.info(f"  ⚠️ P1-角色信息: 无")
         
         # === P2-参考信息 ===
@@ -1920,7 +1809,6 @@ class OneToOneContextBuilder:
             "previous_summary_length": len(context.previous_chapter_summary or ""),
             "outline_length": len(context.chapter_outline),
             "characters_length": len(context.chapter_characters),
-            "careers_length": len(context.chapter_careers or ""),
             "foreshadow_length": len(context.foreshadow_reminders or ""),
             "memories_length": len(context.relevant_memories or ""),
             "memory_count": _count_memory_entries(context.relevant_memories),
@@ -2041,18 +1929,17 @@ class OneToOneContextBuilder:
             return rendered
         return outline.content if outline and outline.content else "暂无大纲"
     
-    async def _build_characters_and_careers(
+    async def _build_characters(
         self,
         db: AsyncSession,
         project_id: str,
         characters: list,
         filter_character_names: Optional[list] = None,
         target_chapter: Optional[int] = None,
-    ) -> tuple[str, Optional[str]]:
+    ) -> str:
         """
-        构建角色信息和职业信息（1-1模式专用）
-        获取角色的完整数据，并关联查询每个职业的完整数据
-        分别返回角色信息和职业信息
+        构建角色信息（1-1模式专用）
+        获取角色的完整数据并输出角色信息文本
         
         Args:
             db: 数据库会话
@@ -2061,10 +1948,10 @@ class OneToOneContextBuilder:
             filter_character_names: 筛选的角色名称列表
             
         Returns:
-            tuple: (角色信息字符串, 职业信息字符串)
+            str: 角色信息字符串
         """
         if not characters:
-            return '暂无角色信息', None
+            return '暂无角色信息'
         
         # 如果提供了筛选名单，只保留匹配的角色
         if filter_character_names:
@@ -2079,45 +1966,13 @@ class OneToOneContextBuilder:
         # 获取角色ID列表
         character_ids = [c.id for c in characters]
         if not character_ids:
-            return '暂无角色信息', None
+            return '暂无角色信息'
         
         # 重新查询角色的完整数据（确保获取所有字段）
         full_characters_result = await db.execute(
             select(Character).where(Character.id.in_(character_ids))
         )
         full_characters = {c.id: c for c in full_characters_result.scalars().all()}
-        
-        # 获取所有角色的职业关联数据
-        character_careers_result = await db.execute(
-            select(CharacterCareer).where(CharacterCareer.character_id.in_(character_ids))
-        )
-        character_careers = character_careers_result.scalars().all()
-        
-        # 收集所有需要查询的职业ID
-        career_ids = set()
-        for cc in character_careers:
-            career_ids.add(cc.career_id)
-        
-        # 查询所有相关职业的完整数据
-        careers_map = {}
-        if career_ids:
-            careers_result = await db.execute(
-                select(Career).where(Career.id.in_(list(career_ids)))
-            )
-            careers_map = {c.id: c for c in careers_result.scalars().all()}
-            logger.info(f"  📋 查询到 {len(careers_map)} 个职业的完整数据")
-        
-        # 构建角色ID到职业关联数据的映射
-        char_career_relations = {}
-        for cc in character_careers:
-            if cc.character_id not in char_career_relations:
-                char_career_relations[cc.character_id] = {'main': [], 'sub': []}
-            
-            # 保存完整的CharacterCareer对象
-            if cc.career_type == 'main':
-                char_career_relations[cc.character_id]['main'].append(cc)
-            else:
-                char_career_relations[cc.character_id]['sub'].append(cc)
         
         # 构建角色信息字符串
         characters_info_parts = []
@@ -2158,54 +2013,6 @@ class OneToOneContextBuilder:
             _append_current_state_lines(
                 info_lines, c, target_chapter=target_chapter
             )
-            
-            # === 职业信息（完整数据）===
-            if char_id in char_career_relations:
-                career_relations = char_career_relations[char_id]
-                
-                # 主职业
-                if career_relations['main']:
-                    for cc in career_relations['main']:
-                        career = careers_map.get(cc.career_id)
-                        if career:
-                            # 解析职业的完整阶段信息
-                            try:
-                                stages = json.loads(career.stages) if isinstance(career.stages, str) else career.stages
-                                current_stage_info = None
-                                for stage in stages:
-                                    if stage.get('level') == cc.current_stage:
-                                        current_stage_info = stage
-                                        break
-                                
-                                stage_name = current_stage_info.get('name', f'第{cc.current_stage}阶') if current_stage_info else f'第{cc.current_stage}阶'
-                            except (json.JSONDecodeError, AttributeError, TypeError) as e:
-                                logger.warning(f"解析职业阶段信息失败: {e}")
-                                stage_name = f'第{cc.current_stage}阶'
-                                stage_desc = ''
-                            
-                            # 构建主职业信息（只显示引用，详细信息在下面的"本章职业"部分）
-                            info_lines.append(f"  主职业: {career.name} ({cc.current_stage}/{career.max_stage}阶 - {stage_name})")
-                
-                # 副职业
-                if career_relations['sub']:
-                    info_lines.append(f"  副职业:")
-                    for cc in career_relations['sub']:
-                        career = careers_map.get(cc.career_id)
-                        if career:
-                            # 解析副职业阶段信息
-                            try:
-                                stages = json.loads(career.stages) if isinstance(career.stages, str) else career.stages
-                                current_stage_info = None
-                                for stage in stages:
-                                    if stage.get('level') == cc.current_stage:
-                                        current_stage_info = stage
-                                        break
-                                stage_name = current_stage_info.get('name', f'第{cc.current_stage}阶') if current_stage_info else f'第{cc.current_stage}阶'
-                            except (json.JSONDecodeError, AttributeError, TypeError):
-                                stage_name = f'第{cc.current_stage}阶'
-                            
-                            # 副职业也只显示引用
-                            info_lines.append(f"    - {career.name} ({cc.current_stage}/{career.max_stage}阶 - {stage_name})")
             
             # === 角色关系信息 ===
             if not c.is_organization:
@@ -2270,66 +2077,7 @@ class OneToOneContextBuilder:
         characters_result = "\n\n".join(characters_info_parts)
         logger.info(f"  ✅ 构建了 {len(characters_info_parts)} 个角色的完整信息，总长度: {len(characters_result)} 字符")
         
-        # === 构建职业信息部分 ===
-        careers_info_parts = []
-        if careers_map:
-            for career_id, career in careers_map.items():
-                career_lines = [f"{career.name} ({career.type}职业)"]
-                
-                # 职业描述
-                if career.description:
-                    career_lines.append(f"  描述: {career.description}")
-                
-                # 职业分类
-                if career.category:
-                    career_lines.append(f"  分类: {career.category}")
-                
-                # 阶段体系
-                try:
-                    stages = json.loads(career.stages) if isinstance(career.stages, str) else career.stages
-                    if stages:
-                        career_lines.append(f"  阶段体系: (共{career.max_stage}阶)")
-                        for stage in stages:  # 显示所有阶段
-                            level = stage.get('level', '?')
-                            name = stage.get('name', '未命名')
-                            desc = stage.get('description', '')
-                            career_lines.append(f"    {level}阶-{name}: {desc}")
-                except (json.JSONDecodeError, AttributeError, TypeError) as e:
-                    logger.warning(f"解析职业阶段失败: {e}")
-                    career_lines.append(f"  阶段体系: 共{career.max_stage}阶")
-                
-                # 职业要求
-                if career.requirements:
-                    career_lines.append(f"  职业要求: {career.requirements}")
-                
-                # 特殊能力
-                if career.special_abilities:
-                    career_lines.append(f"  特殊能力: {career.special_abilities}")
-                
-                # 世界观规则
-                if career.worldview_rules:
-                    career_lines.append(f"  世界观规则: {career.worldview_rules}")
-                
-                # 属性加成
-                if career.attribute_bonuses:
-                    try:
-                        bonuses = json.loads(career.attribute_bonuses) if isinstance(career.attribute_bonuses, str) else career.attribute_bonuses
-                        if bonuses:
-                            bonus_str = ", ".join([f"{k}:{v}" for k, v in bonuses.items()])
-                            career_lines.append(f"  属性加成: {bonus_str}")
-                    except (json.JSONDecodeError, AttributeError, TypeError):
-                        pass
-                
-                careers_info_parts.append("\n".join(career_lines))
-        
-        careers_result = None
-        if careers_info_parts:  # 有职业数据就返回
-            careers_result = "\n\n".join(careers_info_parts)
-            logger.info(f"  ✅ 构建了 {len(careers_map)} 个职业的完整信息，总长度: {len(careers_result)} 字符")
-        else:
-            logger.info(f"  ⚠️ 本章无涉及职业")
-        
-        return characters_result, careers_result
+        return characters_result
     
     async def _get_foreshadow_reminders(
         self,

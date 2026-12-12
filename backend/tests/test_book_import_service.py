@@ -176,7 +176,7 @@ def _apply_with_generated_world(monkeypatch, generated_world: int, import_mode: 
         return (0, 0)
 
     async def _generation(*args, **kwargs):
-        return (generated_world, 0, 0)
+        return (generated_world, 0)
 
     monkeypatch.setattr(svc, "_prepare_project", _prepare)
     monkeypatch.setattr(svc, "_import_outlines", _outlines)

@@ -111,7 +111,7 @@ async def test_chapter_context_1n_and_1_1_inject_preferences_for_person_only(db_
 
     # 1-N 模式
     builder_1n = OneToManyContextBuilder(full_book_budget_chars=1_000_000)
-    text_1n, _ = await builder_1n._build_chapter_characters_1n(
+    text_1n = await builder_1n._build_chapter_characters_1n(
         chapter=chapter, project=project, outline=None, db=db_session
     )
     assert f"  习惯与偏好: {expected_preview}" in text_1n
@@ -123,7 +123,7 @@ async def test_chapter_context_1n_and_1_1_inject_preferences_for_person_only(db_
         await db_session.execute(select(Character).where(Character.project_id == project.id))
     ).scalars().all()
     builder_1_1 = OneToOneContextBuilder(full_book_budget_chars=1_000_000)
-    text_1_1, _ = await builder_1_1._build_characters_and_careers(
+    text_1_1 = await builder_1_1._build_characters(
         db=db_session,
         project_id=project.id,
         characters=all_chars,

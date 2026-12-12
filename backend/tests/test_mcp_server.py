@@ -101,7 +101,7 @@ def test_build_mcp_tools_counts_annotations_and_injection():
     from app.mcp_server.schema_adapter import LIST_PROJECTS_TOOL_NAME, build_mcp_tools
 
     tools = build_mcp_tools(default_project_id=None, read_only=False)
-    assert len(tools) == 51  # list_projects + 50 mcp_local tools
+    assert len(tools) == 47  # list_projects + 46 mcp_local tools
     by_name = {t.name: t for t in tools}
 
     lp = by_name[LIST_PROJECTS_TOOL_NAME]
@@ -135,7 +135,7 @@ def test_build_mcp_tools_default_project_makes_project_id_optional_and_read_only
     assert "project_id" not in overview.inputSchema.get("required", [])
 
     ro_tools = build_mcp_tools(default_project_id=None, read_only=True)
-    assert len(ro_tools) == 34  # list_projects + 33 read tools
+    assert len(ro_tools) == 31  # list_projects + 30 read tools
     assert all(t.annotations.readOnlyHint is True for t in ro_tools)
 
 

@@ -51,7 +51,6 @@ const EXPECTED_MEMBERS = [
   'chapter_partial_regenerate',
   'character_generate',
   'organization_generate',
-  'career_generate',
 ] as const;
 
 describe('AgentTaskType union (PR-1 tool_executed contract)', () => {
@@ -59,7 +58,7 @@ describe('AgentTaskType union (PR-1 tool_executed contract)', () => {
 
   it('pins the value domain literal-for-literal (I6)', () => {
     // 清单自己先自证非空且无重复：否则下面的集合相等会被一份空清单"通过"。
-    expect(EXPECTED_MEMBERS.length).toBe(11);
+    expect(EXPECTED_MEMBERS.length).toBe(10);
     expect(new Set(EXPECTED_MEMBERS).size).toBe(EXPECTED_MEMBERS.length);
     expect(new Set(parsed.members)).toEqual(new Set<string>(EXPECTED_MEMBERS));
   });

@@ -11,7 +11,6 @@ import zhSettings from '../locales/zh/settings.json';
 import zhAuthCallback from '../locales/zh/authCallback.json';
 import zhBookshelf from '../locales/zh/bookshelf.json';
 import zhLogin from '../locales/zh/login.json';
-import zhCareers from '../locales/zh/careers.json';
 import zhChapterAnalysis from '../locales/zh/chapterAnalysis.json';
 import zhChapterReader from '../locales/zh/chapterReader.json';
 import zhOrganizations from '../locales/zh/organizations.json';
@@ -46,7 +45,6 @@ import enSettings from '../locales/en/settings.json';
 import enAuthCallback from '../locales/en/authCallback.json';
 import enBookshelf from '../locales/en/bookshelf.json';
 import enLogin from '../locales/en/login.json';
-import enCareers from '../locales/en/careers.json';
 import enChapterAnalysis from '../locales/en/chapterAnalysis.json';
 import enChapterReader from '../locales/en/chapterReader.json';
 import enOrganizations from '../locales/en/organizations.json';
@@ -84,7 +82,6 @@ export const resources = {
     authCallback: zhAuthCallback,
     bookshelf: zhBookshelf,
     login: zhLogin,
-    careers: zhCareers,
     chapterAnalysis: zhChapterAnalysis,
     chapterReader: zhChapterReader,
     organizations: zhOrganizations,
@@ -121,7 +118,6 @@ export const resources = {
     authCallback: enAuthCallback,
     bookshelf: enBookshelf,
     login: enLogin,
-    careers: enCareers,
     chapterAnalysis: enChapterAnalysis,
     chapterReader: enChapterReader,
     organizations: enOrganizations,

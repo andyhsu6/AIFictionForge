@@ -34,7 +34,7 @@ CLI 参数优先级高于环境变量，环境变量优先级高于默认值：
 | `--user-id` | `AIFICTIONFORGE_MCP_USER_ID` | 显式指定活动用户 `user_id`（优先于 `username`） | 空（单活动用户时自动绑定） |
 | `--username` | `AIFICTIONFORGE_MCP_USERNAME` | 显式指定活动用户 `username` | 空（单活动用户时自动绑定） |
 | `--project-id` | `AIFICTIONFORGE_MCP_PROJECT_ID` | 可选默认项目 ID；配置后调用项目工具可省略 `project_id` | 空（调用时必传 `project_id`） |
-| `--read-only` | `AIFICTIONFORGE_MCP_READ_ONLY` | 只读模式（`1`/`true`/`yes`/`on`）；仅暴露 34 个只读工具并在运行期拦截写入 | `false` |
+| `--read-only` | `AIFICTIONFORGE_MCP_READ_ONLY` | 只读模式（`1`/`true`/`yes`/`on`）；仅暴露 31 个只读工具并在运行期拦截写入 | `false` |
 
 ## 安全用法配方
 
@@ -78,7 +78,7 @@ CLI 参数优先级高于环境变量，环境变量优先级高于默认值：
 
 ## 工具边界与注意事项
 
-- **工具总数**：完整本地模式暴露 **51 个工具**（`list_projects` + `mcp_local` 目录中的 50 个项目工具）；`--read-only` 模式暴露 **34 个只读工具**。
+- **工具总数**：完整本地模式暴露 **47 个工具**（`list_projects` + `mcp_local` 目录中的 46 个项目工具）；`--read-only` 模式暴露 **31 个只读工具**。
 - **刻意不开放的工具**：`start_project_task`（依赖 Web 进程内 LLM 编排与后台协程）与 `manage_project_cover`（依赖 Web 文件路由/静态存储）不在本地 MCP 目录中暴露。
 - **`manage_background_task` 取消语义**：在 MCP 中取消后台任务采用数据库状态协作式取消，实际任务进程由 8008 Web 服务轮询感知并中止。
 - **`get_project_export_links`**：返回的导出链接需要浏览器中有效的 8008 Web 登录会话才能下载。

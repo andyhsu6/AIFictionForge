@@ -1,9 +1,6 @@
 import inspect
 from types import SimpleNamespace
 
-import pytest
-
-from app.schemas.book_import import BookImportApplyRequest
 from app.services.book_import_service import (
     BookImportService,
     _format_known_characters,
@@ -11,56 +8,7 @@ from app.services.book_import_service import (
     _merge_chapter_relationship_note,
     _slice_chapter_head_tail,
 )
-from app.services.import_validators import validate_career_system
 from app.services.prompt_service import PromptService
-
-
-def test_validate_career_system_allow_empty_and_force():
-    empty_payload = {"main_careers": [], "sub_careers": []}
-    # auto 模式允许非升级流题材返回空职业数组
-    validate_career_system(empty_payload, allow_empty=True)
-
-    # force 模式要求至少生成 1 个主职业
-    with pytest.raises(ValueError):
-        validate_career_system(empty_payload, allow_empty=False)
-
-    valid_payload = {
-        "main_careers": [
-            {
-                "name": "剑修",
-                "type": "main",
-                "max_stage": 5,
-                "stages": [{"level": i, "name": f"第{i}境"} for i in range(1, 6)],
-            }
-        ],
-        "sub_careers": [],
-    }
-    validate_career_system(valid_payload, allow_empty=False)
-
-
-def test_strip_empty_career_section_removes_tags_and_rules():
-    sample = (
-        "<chapter_context>\n"
-        "<careers priority=\"P2\">\n"
-        "【本章职业】\n"
-        "暂无职业信息\n"
-        "</careers>\n"
-        "<characters>林默</characters>\n"
-        "</chapter_context>\n"
-        "- 保持人物性格一致\n"
-        "- 角色的能力表现须符合其职业和阶段设定\n"
-        "❌ 角色行为超出其职业阶段的能力范围\n"
-        "❌ 人物性格前后矛盾\n"
-    )
-    cleaned = PromptService.strip_empty_career_section(sample)
-    assert "<careers" not in cleaned
-    assert "【本章职业】" not in cleaned
-    assert "暂无职业信息" not in cleaned
-    assert "角色的能力表现须符合其职业和阶段设定" not in cleaned
-    assert "角色行为超出其职业阶段的能力范围" not in cleaned
-    assert "<characters>林默</characters>" in cleaned
-    assert "- 保持人物性格一致" in cleaned
-    assert "❌ 人物性格前后矛盾" in cleaned
 
 
 def test_relationship_extraction_prompt_backward_compatible_when_known_characters_omitted():
@@ -145,21 +93,3 @@ def test_format_known_characters_and_merge_chapter_note():
 
     merged_3 = _merge_chapter_relationship_note(merged_2, 5, "并肩作战")
     assert merged_3 == "[第3章] 更新：实为伪装试探\n[第5章] 并肩作战"
-
-
-def test_book_import_apply_request_career_system_mode_schema():
-    base = {
-        "project_suggestion": {
-            "title": "测试书",
-            "narrative_perspective": "第三人称",
-            "target_words": 100000,
-        },
-        "chapters": [{"title": "第1章", "content": "正文", "chapter_number": 1}],
-        "outlines": [],
-    }
-    req_default = BookImportApplyRequest(**base)
-    assert req_default.career_system_mode == "auto"
-
-    for mode in ("auto", "skip", "force"):
-        req = BookImportApplyRequest(**base, career_system_mode=mode)
-        assert req.career_system_mode == mode

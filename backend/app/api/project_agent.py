@@ -81,7 +81,6 @@ async def download_agent_export(
             db=db,
             include_generation_history=True,
             include_writing_styles=True,
-            include_careers=True,
             include_memories=True,
             include_plot_analysis=True,
         )
@@ -532,6 +531,13 @@ async def confirm_tool_call(
     try:
         registry.get(tool_call.tool_name)
     except ValueError:
+        is_legacy_career = tool_call.tool_name == "manage_career" or bool(
+            isinstance(tool_call.preview, dict)
+            and tool_call.preview.get("entity_type") == "career"
+        )
+        if is_legacy_career:
+            await _restore_waiting_tool_call(db, tool_call, error="职业体系功能已下架")
+            raise ApiError(code="conflict.agent_tool_unavailable", detail="职业体系功能已下架")
         is_legacy_mcp = bool(
             isinstance(tool_call.preview, dict)
             and tool_call.preview.get("entity_type") == "mcp_tool"

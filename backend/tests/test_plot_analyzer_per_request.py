@@ -6,7 +6,7 @@ model) 取键，于是第一个调用者的身份与被 request 生命周期绑�
 用户复用。
 
 本测试走真实路由 `POST /api/memories/projects/{project_id}/analyze-chapter/{chapter_id}`
-（直接调用路由处理函数 + 真实 db session，沿用 tests/test_careers_delete.py 的约定），
+（直接调用路由处理函数 + 真实 db session，沿用既有 API 级测试约定），
 用两个不同用户各调用一次，断言：
 
 1. 每次请求都构造了新的 PlotAnalyzer（不是复用某个缓存实例）；

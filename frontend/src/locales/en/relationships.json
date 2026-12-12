@@ -11,22 +11,6 @@
     "save": "Save",
     "update": "Update"
   },
-  "careerNode": {
-    "description": "Career nodes show main/sub career groups and their links to characters; no character detail card is displayed.",
-    "title": "Career Node"
-  },
-  "careers": {
-    "main": "Main Career",
-    "mainGroup": "Main Career Group",
-    "notSet": "Not set",
-    "stage": "Stage {{n}}",
-    "stageSuffix": "St. {{n}}",
-    "sub": "Sub Career",
-    "subGroup": "Sub Career Group",
-    "system": "Career System",
-    "unknownMain": "Unknown career",
-    "unknownSub": "Unknown sub career"
-  },
   "category": {
     "family": "Family",
     "hostile": "Hostile",
@@ -78,9 +62,6 @@
     "back": "Back",
     "categoryRelation": "{{category}} relation",
     "edge": {
-      "careerGroup": "Career Class",
-      "careerMain": "Main Career",
-      "careerSub": "Sub Career",
       "default": "Other",
       "family": "Kinship",
       "hostile": "Hostility",

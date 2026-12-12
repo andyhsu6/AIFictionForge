@@ -266,7 +266,7 @@ from app.api import (
     wizard_stream, relationships, organizations,
     auth, users, settings, writing_styles, memories,
     admin, prompt_templates,
-    changelog, careers, foreshadows, book_import,
+    changelog, foreshadows, book_import,
     project_covers, project_agent, tasks, style_consistency,
     volumes, lexicons, lexicon_rules, project_lexicons,
 )
@@ -284,7 +284,6 @@ app.include_router(outlines.router, prefix="/api")
 app.include_router(volumes.router, prefix="/api")  # 分卷（Volume）管理
 app.include_router(outline_transfer.router, prefix="/api")
 app.include_router(characters.router, prefix="/api")
-app.include_router(careers.router, prefix="/api")  # 职业管理API
 app.include_router(chapters.router, prefix="/api")
 app.include_router(relationships.router, prefix="/api")
 app.include_router(organizations.router, prefix="/api")

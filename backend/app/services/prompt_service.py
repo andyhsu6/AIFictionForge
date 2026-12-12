@@ -1,7 +1,6 @@
 """提示词管理服务"""
 from typing import Dict, Any, Optional
 import json
-import re
 from app.services.language_resolver import (
     GenerationLanguage,
     append_language_instruction,
@@ -898,13 +897,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ⚠️ 角色互动须知：
 - 角色之间的对话和行为必须符合其关系设定（如师徒、敌对等）
 - 涉及组织的情节须体现角色在组织中的身份和职位
-- 角色的能力表现须符合其职业和阶段设定
 </characters>
-
-<careers priority="P2">
-【本章职业】
-{chapter_careers}
-</careers>
 
 <foreshadow_reminders priority="P2">
 【🎯 伏笔提醒】
@@ -931,7 +924,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 使用"总之"、"综上所述"等AI常见总结语
 ❌ 在结尾处使用开放式反问
 ❌ 添加作者注释或创作说明
-❌ 角色行为超出其职业阶段的能力范围
 ❌ 原句照抄世界规则/设定参数或非剧情必需反复报年龄、成数、比例、境界
 ❌ 使用震惊体/透视眼报修为、高频机械对话标签（如连续“淡淡道”“冷冷道”）或无依据降智/脸谱化抹黑配角
 ❌ 为凑足字数而注水，或在情节未完时生硬截断
@@ -968,11 +960,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 【本章角色】
 {characters_info}
 </characters>
-
-<careers priority="P2">
-【本章职业】
-{chapter_careers}
-</careers>
 
 <foreshadow_reminders priority="P2">
 【🎯 伏笔提醒】
@@ -1047,11 +1034,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 【本章角色】
 {characters_info}
 </characters>
-
-<careers priority="P2">
-【本章职业】
-{chapter_careers}
-</careers>
 
 <foreshadow_reminders priority="P2">
 【🎯 伏笔提醒】
@@ -1144,13 +1126,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ⚠️ 角色互动须知：
 - 角色之间的对话和行为必须符合其关系设定（如师徒、敌对等）
 - 涉及组织的情节须体现角色在组织中的身份和职位
-- 角色的能力表现须符合其职业和阶段设定
 </characters>
-
-<careers priority="P2">
-【本章职业】
-{chapter_careers}
-</careers>
 
 <foreshadow_reminders priority="P1">
 【🎯 伏笔提醒 - 需关注】
@@ -1185,7 +1161,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 添加作者注释或创作说明
 ❌ 重复叙述上一章已发生的事件（包括环境描写、心理活动）
 ❌ 在开篇使用"接上回"、"书接上文"等套话
-❌ 角色行为超出其职业阶段的能力范围
 ❌ 原句照抄世界规则/设定参数或非剧情必需反复报年龄、成数、比例、境界
 ❌ 使用震惊体/透视眼报修为、高频机械对话标签（如连续“淡淡道”“冷冷道”）或无依据降智/脸谱化抹黑配角
 ❌ 为凑足字数而注水，或在情节未完时生硬截断
@@ -1248,26 +1223,8 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
       "joined_at": "加入时间（可选）",
       "status": "active"
     }}
-  ],
-  "career_info": {{
-    "main_career_name": "从可用主职业列表中选择的职业名称",
-    "main_career_stage": 5,
-    "sub_careers": [
-      {{
-        "career_name": "从可用副职业列表中选择的职业名称",
-        "stage": 3
-      }}
-    ]
-  }}
+  ]
 }}
-
-【职业信息说明】
-如果项目上下文包含职业列表：
-- 主职业：从"可用主职业"列表中选择最符合角色的职业
-- 主职业阶段：根据角色实力设定合理阶段（1到max_stage）
-- 副职业：可选择0-2个副职业
-- ⚠️ 填写职业名称而非ID，系统会自动匹配
-- 职业选择必须与角色背景、能力和定位高度契合
 
 【关系类型参考】
 - 家族：父亲、母亲、兄弟、姐妹、子女、配偶、恋人
@@ -1287,7 +1244,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ✅ 主题关联：背景故事与项目主题关联
 ✅ 立体饱满：性格复杂有矛盾性，不脸谱化
 ✅ 为故事服务：设定要推动剧情发展
-✅ 职业匹配：职业选择与角色高度契合
 
 【角色定位要求】
 ✅ 主角：有成长空间和目标动机
@@ -1495,12 +1451,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
   - 可选值：active(正常)/deceased(死亡)/missing(失踪)/retired(退场)
   - 默认为null（表示无变化），仅当章节中角色明确死亡、失踪或永久退场时才填写
   - 死亡/失踪需要有明确的剧情依据，不可臆测
-- ** 职业变化（可选）**：
-  - 仅当章节明确描述职业进展时填写
-  - main_career_stage_change: 整数(+1晋升/-1退步/0无变化)
-  - sub_career_changes: 副职业变化数组
-  - new_careers: 新获得职业
-  - career_breakthrough: 突破过程描述
 - **🏛️ 组织变化（可选）**：
   - 仅当章节明确描述角色与组织关系变化时填写
   - organization_changes: 组织变动数组
@@ -1648,12 +1598,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
       "psychological_change": "心理变化描述",
       "key_event": "触发事件",
       "relationship_changes": {{"李四": "关系改善"}},
-      "career_changes": {{
-        "main_career_stage_change": 1,
-        "sub_career_changes": [{{"career_name": "炼丹", "stage_change": 1}}],
-        "new_careers": [],
-        "career_breakthrough": "突破描述"
-      }},
       "organization_changes": [
         {{
           "organization_name": "某门派",
@@ -1724,7 +1668,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ✅ keyword字段必填：钩子、伏笔、情节点的keyword不能为空
 ✅ 逐字复制：keyword必须从原文复制，长度8-25字
 ✅ 精确定位：keyword能在原文中精确找到
-✅ 职业变化可选：仅当章节明确描述时填写
 ✅ 组织变化可选：仅当章节明确描述角色与组织关系变动时填写（character_states中的organization_changes）
 ✅ 组织状态可选：仅当章节明确描述组织势力/据点/目标变化时填写（organization_states顶级字段）
 ✅ 存活状态谨慎：survival_status仅当章节有明确死亡/失踪/退场描写时填写，默认null
@@ -1763,7 +1706,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ keyword使用概括或改写的文字
 ❌ 输出markdown标记
 ❌ 遗漏必填的keyword字段
-❌ 无根据地添加职业变化
 ❌ 无根据地添加组织变化或组织状态变化
 ❌ 无确切剧情依据地标记角色死亡或组织覆灭
 ❌ 所有章节都打7-8分的"安全分"
@@ -2148,7 +2090,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 
 <task>
 【生成任务】
-为小说生成新角色的完整设定，包括基本信息、性格背景、关系网络和职业信息。
+为小说生成新角色的完整设定，包括基本信息、性格背景和关系网络。
 </task>
 
 <project priority="P1">
@@ -2187,7 +2129,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 3. 性格、背景要有深度和独特性
 4. 外貌描写要具体生动
 5. 特长和能力要符合角色定位
-6. **如果【已有角色】中包含职业列表，必须为角色设定职业**
 
 【关系建立指导】
 - 仔细审视【已有角色】列表，思考新角色与哪些现有角色有联系
@@ -2196,14 +2137,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 - 关系应该服务于剧情发展
 - 如果新角色是组织成员，记得填写organization_memberships
 
-【职业信息要求】
-如果【已有角色】部分包含"可用主职业列表"或"可用副职业列表"：
-- 仔细查看可用的主职业和副职业列表
-- 根据角色的背景、能力、故事定位，选择最合适的职业
-- 主职业：从"可用主职业列表"中选择一个，填写职业名称
-- 主职业阶段：根据职业的阶段信息和角色实力，设定合理的当前阶段
-- 副职业：可选择0-2个副职业
-- ⚠️ 重要：必须填写职业的名称而非ID
 </requirements>
 
 <output priority="P0">
@@ -2237,18 +2170,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
       "rank": 5,
       "loyalty": 80
     }}
-  ],
-  
-  "career_info": {{
-    "main_career_name": "从可用主职业列表中选择的职业名称",
-    "main_career_stage": 5,
-    "sub_careers": [
-      {{
-        "career_name": "从可用副职业列表中选择的职业名称",
-        "stage": 3
-      }}
-    ]
-  }}
+  ]
 }}
 
 【关系类型参考】
@@ -2266,13 +2188,11 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ✅ relationships数组必填：至少1-3个关系
 ✅ target_character_name必须精确匹配【已有角色】
 ✅ organization_memberships只能引用已存在的组织
-✅ 职业选择必须从可用列表中选择
 
 【禁止事项】
 ❌ 输出markdown标记
 ❌ 在描述中使用特殊符号
 ❌ 引用不存在的角色或组织
-❌ 使用职业ID而非职业名称
 </constraints>"""
 
     # 自动组织引入 - 预测性分析提示词（RTCO框架）
@@ -2514,130 +2434,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 引用不存在的角色或组织
 ❌ 创建功能与现有组织重复的组织
 ❌ 创建对剧情没有实际作用的组织
-</constraints>"""
-
-    # 职业体系生成提示词 V2（RTCO框架）
-    CAREER_SYSTEM_GENERATION = """<system>
-你是专业的职业体系设计师，擅长为不同世界观设计完整的职业体系。
-</system>
-
-<task>
-【设计任务】
-首先判断该作品是否属于需要“明确职业/境界/升级阶梯”的题材（如玄幻、仙侠、西幻冒险、网游系统、异能分级等）。
-- 若作品属于传统武侠、悬疑推理、都市写实、言情、历史权谋等**无职业升级体系**的题材，请直接输出空数组：`{{"main_careers": [], "sub_careers": []}}`。
-- ⚠️ 严禁将门派职责、官府差役（如县衙捕快、护院）、日常生计技能（如撑船、验尸、行商）强行包装成 8-12 阶升级职业。
-- 仅当作品确实存在明确的职业分工与阶段晋升体系时，才根据世界观、简介与原文设计契合的职业体系。
-
-【数量要求】
-- 主职业：0-3 个（无升级体系题材返回 0 个；有体系题材生成 1 到 3 个）
-- 副职业：0-2 个（可生成 0 到 2 个，没有合适的副职业可不生成）
-</task>
-
-<worldview priority="P0">
-【项目信息】
-书名：{title}
-类型：{genre}
-主题：{theme}
-简介：{description}
-
-【世界观设定】
-时间背景：{time_period}
-地理位置：{location}
-氛围基调：{atmosphere}
-世界规则：{rules}
-</worldview>
-
-<full_book_context priority="P1">
-【原文摘录】
-以下为已导入的章节原文（可能为全文、尾章加权节选或摘要链），
-职业体系必须与正文中真实出现的职业、势力、能力体系保持一致，
-如果原文提到特定职业或能力，优先设计相关职业。
-{full_book_context}
-</full_book_context>
-
-<design_requirements priority="P0">
-【设计要求】
-
-**1. 主职业（main_careers）- 生成 0 到 3 个**
-- 若作品无明确职业/境界升级体系，main_careers 与 sub_careers 均必须返回空数组 []
-- 主职业是角色的核心发展方向
-- 必须严格符合世界观规则和简介中的故事背景
-- 每个主职业的阶段数量可以不同（体现职业复杂度差异）
-- 职业设计要能支撑简介中描述的故事情节
-
-**2. 副职业（sub_careers）- 生成 0 到 2 个**
-- 副职业包含生产、辅助、特殊技能类
-- 每个副职业的阶段数量可以不同
-- 不要让所有副职业都是相同的阶段数
-- 副职业要能为主职业提供辅助或增益
-
-**3. 阶段设计（stages）**
-- 每个职业的stages数组长度必须等于max_stage
-- 阶段名称要符合世界观文化背景
-- 阶段描述要体现明确的能力提升路径
-- 确保职业间的阶段数量有差异
-- 主职业阶段数建议：8-12个
-- 副职业阶段数建议：5-8个
-
-**4. 简介契合度**
-- 职业体系必须与项目简介中的故事设定相匹配
-- 如果简介中提到特定职业或能力，优先设计相关职业
-- 职业的能力和特点要能支撑简介中的情节发展
-</design_requirements>
-
-<output priority="P0">
-【输出格式】
-返回纯JSON对象：
-
-{{
-"main_careers": [
-{{
-  "name": "职业名称",
-  "description": "职业描述（100-150字）",
-  "category": "职业分类",
-  "stages": [
-    {{"level": 1, "name": "阶段1名称", "description": "阶段描述"}},
-    {{"level": 2, "name": "阶段2名称", "description": "阶段描述"}}
-  ],
-  "max_stage": 整数,
-  "requirements": "职业要求和前置条件",
-  "special_abilities": "职业特殊能力",
-  "worldview_rules": "与世界观规则的关联",
-  "attribute_bonuses": {{"strength": "+10%"}}
-}}
-],
-"sub_careers": [
-{{
-  "name": "副职业名称",
-  "description": "职业描述（80-120字）",
-  "category": "生产系/辅助系/特殊系",
-  "stages": [
-    {{"level": 1, "name": "阶段1名称", "description": "阶段描述"}}
-  ],
-  "max_stage": 整数,
-  "requirements": "职业要求",
-  "special_abilities": "特殊能力"
-}}
-]
-}}
-</output>
-
-<constraints>
-【必须遵守】
-✅ 主职业数量：1-3 个（1 到 3 个均可，视世界观与剧情需要）
-✅ 副职业数量：0-2 个（没有合适的副职业可以不生成）
-✅ 主职业阶段数建议：8-12个
-✅ 副职业阶段数建议：5-8个
-✅ stages数组长度必须等于max_stage
-✅ 确保职业体系与世界观高度契合
-✅ 职业设计必须支撑项目简介中的故事情节
-✅ 职业体系必须与原文摘录中的内容保持一致
-
-【禁止事项】
-❌ 所有职业使用相同的阶段数
-❌ 输出markdown标记
-❌ 职业设计与世界观或简介脱节
-❌ 忽略简介中提到的职业或能力设定
 </constraints>"""
 
     # 局部重写提示词（RTCO框架）
@@ -3142,6 +2938,9 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
             kwargs["world_context"] = "（暂无世界观设定）"
         if "{previous_context}" in template and "previous_context" not in kwargs:
             kwargs["previous_context"] = "（暂无前文摘要）"
+        # Phase 1b：职业体系已退役，旧自定义模板若残留 {chapter_careers} 占位符补空串，避免 KeyError
+        if "{chapter_careers}" in template and "chapter_careers" not in kwargs:
+            kwargs["chapter_careers"] = ""
         try:
             rendered = template.format(**kwargs)
         except KeyError as e:
@@ -3149,21 +2948,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
         if content_language in ("zh", "en"):
             rendered = append_language_instruction(rendered, content_language)
         return rendered
-
-    @staticmethod
-    def strip_empty_career_section(prompt: str) -> str:
-        """当项目未启用职业体系时，移除章节生成提示词中的空 <careers> 区块及职业阶段约束。"""
-        if not prompt:
-            return prompt
-        cleaned = re.sub(
-            r"\n*<careers(?:\s+[^>]*)?>\s*【本章职业】\s*(?:暂无职业信息)?\s*</careers>\s*",
-            "\n\n",
-            prompt,
-        )
-        cleaned = re.sub(r"^[ \t]*[-•]?\s*角色的能力表现须符合其职业和阶段设定\s*\n?", "", cleaned, flags=re.MULTILINE)
-        cleaned = re.sub(r"^[ \t]*❌\s*角色行为超出其职业阶段的能力范围\s*\n?", "", cleaned, flags=re.MULTILINE)
-        return cleaned
-    
 
     @classmethod
     async def get_chapter_regeneration_prompt(cls, chapter_number: int, title: str, word_count: int, content: str,
@@ -3517,7 +3301,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                 "category": "章节创作",
                 "description": "1-1模式：章节创作（用于第1章，无前置章节）",
                 "parameters": ["project_title", "genre", "chapter_number", "chapter_title", "chapter_outline",
-                             "target_word_count", "narrative_perspective", "characters_info", "chapter_careers"]
+                             "target_word_count", "narrative_perspective", "characters_info"]
             },
             "CHAPTER_GENERATION_ONE_TO_ONE_NEXT": {
                 "name": "章节创作-1-1模式（第2章及以后）",
@@ -3525,7 +3309,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                 "description": "1-1模式：基于上一章内容创作新章节（用于第2章及以后）",
                 "parameters": ["project_title", "genre", "chapter_number", "chapter_title", "chapter_outline",
                              "target_word_count", "narrative_perspective", "previous_chapter_content",
-                             "characters_info", "chapter_careers", "foreshadow_reminders", "relevant_memories"]
+                             "characters_info", "foreshadow_reminders", "relevant_memories"]
             },
             "CHAPTER_REGENERATION_SYSTEM": {
                 "name": "章节重写系统提示",
@@ -3601,12 +3385,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                 "description": "根据剧情需求自动生成新组织的完整设定",
                 "parameters": ["title", "genre", "theme", "time_period", "location", "atmosphere", "rules",
                              "existing_organizations", "existing_characters", "plot_context", "organization_specification", "mcp_references"]
-            },
-            "CAREER_SYSTEM_GENERATION": {
-                "name": "职业体系生成",
-                "category": "世界构建",
-                "description": "根据世界观和项目简介自动生成完整的职业体系，包括主职业和副职业",
-                "parameters": ["title", "genre", "theme", "description", "time_period", "location", "atmosphere", "rules", "full_book_context"]
             }
         }
         

@@ -55,7 +55,7 @@ def _recording_callback(store: list[dict]):
     return cb
 
 
-def _stub_apply_flow(svc: BookImportService, monkeypatch, career_exc: Exception | None = None) -> None:
+def _stub_apply_flow(svc: BookImportService, monkeypatch, characters_exc: Exception | None = None) -> None:
     """把 apply_import_stream 依赖的落库/AI 生成步骤替换为可控桩。"""
     async def fake_prepare_project(**kwargs):
         return SimpleNamespace(id="p1", character_count=8, current_words=0)
@@ -69,12 +69,9 @@ def _stub_apply_flow(svc: BookImportService, monkeypatch, career_exc: Exception 
     async def fake_generate_world(**kwargs):
         return 1
 
-    async def fake_generate_careers(**kwargs):
-        if career_exc is not None:
-            raise career_exc
-        return 2
-
     async def fake_generate_characters(**kwargs):
+        if characters_exc is not None:
+            raise characters_exc
         return 3
 
     async def fake_extract_relationships(**kwargs):
@@ -84,7 +81,6 @@ def _stub_apply_flow(svc: BookImportService, monkeypatch, career_exc: Exception 
     monkeypatch.setattr(svc, "_import_outlines", fake_import_outlines)
     monkeypatch.setattr(svc, "_import_chapters", fake_import_chapters)
     monkeypatch.setattr(svc, "_generate_world_building_from_project", fake_generate_world)
-    monkeypatch.setattr(svc, "_generate_career_system_from_project", fake_generate_careers)
     monkeypatch.setattr(svc, "_generate_characters_and_organizations_from_project", fake_generate_characters)
     monkeypatch.setattr(svc, "_extract_relationships_from_chapters", fake_extract_relationships)
 
@@ -94,7 +90,7 @@ def test_apply_stream_notify_with_code_forwards_structured_channel(monkeypatch):
     svc = BookImportService()
     task = _completed_task("t-i18n-apply")
     svc._tasks[task.task_id] = task
-    _stub_apply_flow(svc, monkeypatch, career_exc=RuntimeError("career boom"))
+    _stub_apply_flow(svc, monkeypatch, characters_exc=RuntimeError("characters boom"))
     db = AsyncMock()
 
     calls: list[dict] = []
@@ -115,10 +111,10 @@ def test_apply_stream_notify_with_code_forwards_structured_channel(monkeypatch):
     # 带 code 的站点：回调收到 code/params，message 保持原文案
     assert calls[0]["message"] == "正在创建项目..."
     assert calls[0]["code"] == "import.progress.creatingProject"
-    assert calls[9]["message"] == "⚠️ 职业体系生成失败：career boom，将继续后续步骤"
+    assert calls[9]["message"] == "⚠️ 角色/组织生成失败：characters boom"
     assert calls[9]["status"] == "warning"
-    assert calls[9]["code"] == "import.progress.careersFailed"
-    assert calls[9]["params"] == {"error": "career boom"}
+    assert calls[9]["code"] == "import.progress.charactersFailed"
+    assert calls[9]["params"] == {"error": "characters boom"}
     chapters_site = next(c for c in calls if c["code"] == "import.progress.chaptersImported")
     assert chapters_site["message"] == "已导入 3 个章节（1000字）"
     assert chapters_site["params"] == {"chapters": 3, "words": 1000}
@@ -136,10 +132,8 @@ def test_apply_stream_notify_with_code_forwards_structured_channel(monkeypatch):
         "import.progress.chaptersImported",
         "import.progress.generatingWorld",
         "import.progress.worldDone",
-        "import.progress.generatingCareers",
-        "import.progress.careersFailed",
         "import.progress.generatingCharacters",
-        "import.progress.charactersDone",
+        "import.progress.charactersFailed",
         "import.progress.extractingRelationships",
         "import.progress.relationshipsDone",
         # issue #254：样本不足时跳过画像抽取（chapters=[]），不产生失败步骤
@@ -162,8 +156,8 @@ def test_apply_stream_notify_with_code_forwards_structured_channel(monkeypatch):
     # issue #33：失败步骤 payload 保留稳定 step_name 键（前端据此本地化标签），
     # step_label 仍随包下发中文原文，仅作未知步骤键兜底。
     failures = json.loads(data_call["message"])["failed_steps"]
-    assert [f["step_name"] for f in failures] == ["career_system"]
-    assert failures[0]["step_label"] == "职业体系生成"
+    assert [f["step_name"] for f in failures] == ["characters"]
+    assert failures[0]["step_label"] == "角色与组织生成"
     # 上游诊断（RuntimeError）无码：error_code 为 None，前端回退原始 error 文本
     assert failures[0]["error_code"] is None
     assert "error_params" in failures[0]

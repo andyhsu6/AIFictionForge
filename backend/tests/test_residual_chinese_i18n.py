@@ -228,7 +228,8 @@ def _emitted_wizard_codes() -> list[str]:
 
 def test_all_wizard_codes_registered_and_localized():
     codes = _emitted_wizard_codes()
-    assert len(codes) >= 35, f"应至少 35 个向导阶段码，实际 {len(codes)}"
+    # Phase 1b 下架职业体系步骤后向导阶段码从 39 收敛为 34，下限随之同步。
+    assert len(codes) >= 34, f"应至少 34 个向导阶段码，实际 {len(codes)}"
 
     zh = _flatten(json.loads((FRONTEND_LOCALES / "zh" / "errors.json").read_text(encoding="utf-8")))
     en = _flatten(json.loads((FRONTEND_LOCALES / "en" / "errors.json").read_text(encoding="utf-8")))
@@ -294,7 +295,7 @@ def test_apply_stream_step_failure_carries_api_error_code(monkeypatch):
     svc = BookImportService()
     task = _new_task("t-step-api-code", status="completed")
     svc._tasks[task.task_id] = task
-    _stub_apply_flow(svc, monkeypatch, career_exc=ApiError(code="validation.ai_model_not_configured"))
+    _stub_apply_flow(svc, monkeypatch, characters_exc=ApiError(code="validation.ai_model_not_configured"))
 
     calls: list[dict] = []
     asyncio.run(svc.apply_import_stream(
@@ -307,7 +308,7 @@ def test_apply_stream_step_failure_carries_api_error_code(monkeypatch):
     ))
 
     failures = json.loads(calls[-1]["message"])["failed_steps"]
-    assert failures[0]["step_name"] == "career_system"
-    assert failures[0]["step_label"] == "职业体系生成"
+    assert failures[0]["step_name"] == "characters"
+    assert failures[0]["step_label"] == "角色与组织生成"
     assert failures[0]["error_code"] == "validation.ai_model_not_configured"
     assert failures[0]["error_params"] is None
