@@ -14,6 +14,7 @@ from app.services.relationship_service import (
 from app.models.project import Project
 from app.services.ai_service import AIService
 from app.services.prompt_service import PromptService
+from app.services.outline_entity_extraction import collect_outline_entity_names
 from app.logger import get_logger
 
 logger = get_logger(__name__)
@@ -75,7 +76,6 @@ class AutoCharacterService:
             existing_characters=existing_chars_summary,
             plot_context="根据剧情需要引入的新角色",
             character_specification=json.dumps(spec, ensure_ascii=False, indent=2),
-            mcp_references=""  # MCP工具通过AI服务自动加载
         )
         
         # 调用AI生成
@@ -218,6 +218,26 @@ class AutoCharacterService:
         return relationships
 
 
+    async def detect_missing_characters(
+        self,
+        project_id: str,
+        outline_data_list: list,
+        db: AsyncSession,
+    ) -> list:
+        """只读检测：返回大纲中提到但项目里尚未建档的角色名（不写库、不调模型）。
+
+        默认关闭自动建实体时，调用方用它给出候选名提示。
+        """
+        names, _context = collect_outline_entity_names(
+            outline_data_list, entity_type="character"
+        )
+        if not names:
+            return []
+        existing = (
+            await db.execute(select(Character.name).where(Character.project_id == project_id))
+        ).scalars().all()
+        return sorted(names - set(existing))
+
     async def check_and_create_missing_characters(
         self,
         project_id: str,
@@ -248,36 +268,9 @@ class AutoCharacterService:
         logger.info(f"🔍 【角色校验】开始校验大纲中提到的角色是否存在...")
         
         # 1. 从所有大纲的structure中提取角色名称（兼容新旧格式）
-        all_character_names = set()
-        character_context = {}  # 记录角色出现的上下文（大纲摘要）
-        
-        for outline_item in outline_data_list:
-            if isinstance(outline_item, dict):
-                characters = outline_item.get("characters", [])
-                summary = outline_item.get("summary", "") or outline_item.get("content", "")
-                title = outline_item.get("title", "")
-                
-                if isinstance(characters, list):
-                    for char_entry in characters:
-                        # 新格式：{"name": "xxx", "type": "character"/"organization"}
-                        if isinstance(char_entry, dict):
-                            entry_type = char_entry.get("type", "character")
-                            entry_name = char_entry.get("name", "")
-                            # 只处理 character 类型，跳过 organization
-                            if entry_type == "organization" or not entry_name.strip():
-                                continue
-                            name = entry_name.strip()
-                        # 旧格式：纯字符串
-                        elif isinstance(char_entry, str) and char_entry.strip():
-                            name = char_entry.strip()
-                        else:
-                            continue
-                        
-                        all_character_names.add(name)
-                        # 收集角色出现的上下文
-                        if name not in character_context:
-                            character_context[name] = []
-                        character_context[name].append(f"《{title}》: {summary[:200]}")
+        all_character_names, character_context = collect_outline_entity_names(
+            outline_data_list, entity_type="character"
+        )
         
         if not all_character_names:
             logger.info("🔍 【角色校验】大纲中未提到任何角色，跳过校验")

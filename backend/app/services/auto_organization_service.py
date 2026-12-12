@@ -9,6 +9,7 @@ from app.models.relationship import Organization, OrganizationMember
 from app.models.project import Project
 from app.services.ai_service import AIService
 from app.services.prompt_service import PromptService
+from app.services.outline_entity_extraction import collect_outline_entity_names
 from app.logger import get_logger
 
 logger = get_logger(__name__)
@@ -83,7 +84,6 @@ class AutoOrganizationService:
             existing_characters=existing_chars_summary,
             plot_context="根据剧情需要引入的新组织",
             organization_specification=json.dumps(spec, ensure_ascii=False, indent=2),
-            mcp_references=""  # 暂时不使用MCP增强
         )
         
         # 调用AI生成（使用统一的JSON调用方法）
@@ -226,6 +226,28 @@ class AutoOrganizationService:
         return members
 
 
+    async def detect_missing_organizations(
+        self,
+        project_id: str,
+        outline_data_list: list,
+        db: AsyncSession,
+    ) -> list:
+        """只读检测：返回大纲中提到但项目里尚未建档的组织名（不写库、不调模型）。"""
+        names, _context = collect_outline_entity_names(
+            outline_data_list, entity_type="organization"
+        )
+        if not names:
+            return []
+        existing = (
+            await db.execute(
+                select(Character.name).where(
+                    Character.project_id == project_id,
+                    Character.is_organization == True,  # noqa: E712
+                )
+            )
+        ).scalars().all()
+        return sorted(names - set(existing))
+
     async def check_and_create_missing_organizations(
         self,
         project_id: str,
@@ -256,30 +278,9 @@ class AutoOrganizationService:
         logger.info(f"🔍 【组织校验】开始校验大纲中提到的组织是否存在...")
         
         # 1. 从所有大纲的structure中提取组织名称（兼容新旧格式）
-        all_organization_names = set()
-        organization_context = {}  # 记录组织出现的上下文（大纲摘要）
-        
-        for outline_item in outline_data_list:
-            if isinstance(outline_item, dict):
-                characters = outline_item.get("characters", [])
-                summary = outline_item.get("summary", "") or outline_item.get("content", "")
-                title = outline_item.get("title", "")
-                
-                if isinstance(characters, list):
-                    for char_entry in characters:
-                        # 新格式：{"name": "xxx", "type": "character"/"organization"}
-                        if isinstance(char_entry, dict):
-                            entry_type = char_entry.get("type", "character")
-                            entry_name = char_entry.get("name", "")
-                            # 只处理 organization 类型
-                            if entry_type != "organization" or not entry_name.strip():
-                                continue
-                            name = entry_name.strip()
-                            all_organization_names.add(name)
-                            if name not in organization_context:
-                                organization_context[name] = []
-                            organization_context[name].append(f"《{title}》: {summary[:200]}")
-                        # 旧格式：纯字符串，无法区分类型，跳过
+        all_organization_names, organization_context = collect_outline_entity_names(
+            outline_data_list, entity_type="organization"
+        )
         
         if not all_organization_names:
             logger.info("🔍 【组织校验】大纲中未提到任何组织，跳过校验")

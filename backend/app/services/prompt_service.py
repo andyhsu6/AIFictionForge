@@ -669,9 +669,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 {characters_info}
 </characters>
 
-<mcp_context priority="P2">
-{mcp_references}
-</mcp_context>
 
 <requirements priority="P1">
 【其他要求】
@@ -802,9 +799,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 其他要求：{requirements}
 </user_input>
 
-<mcp_context priority="P2">
-{mcp_references}
-</mcp_context>
 
 <output priority="P0">
 【输出格式】
@@ -1750,116 +1744,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
         PROSE_STYLE_AND_RULE_GUARDRAILS, REWRITE_NATURALIZATION_GUARDRAILS
     )
 
-    # 自动角色引入 - 预测性分析提示词 V2（RTCO框架）
-    AUTO_CHARACTER_ANALYSIS = """<system>
-你是专业的小说角色设计顾问，擅长预测剧情发展对角色的需求。
-</system>
-
-<task>
-【分析任务】
-预测在接下来的{chapter_count}章续写中，根据剧情发展方向和阶段，是否需要引入新角色。
-
-【重要说明】
-这是预测性分析，而非基于已生成内容的事后分析。
-</task>
-
-<project priority="P1">
-【项目信息】
-书名：{title}
-类型：{genre}
-主题：{theme}
-
-【世界观】
-时间背景：{time_period}
-地理位置：{location}
-氛围基调：{atmosphere}
-</project>
-
-<context priority="P0">
-【已有角色】
-{existing_characters}
-
-【已有章节概览】
-{all_chapters_brief}
-
-【续写计划】
-- 起始章节：第{start_chapter}章
-- 续写数量：{chapter_count}章
-- 剧情阶段：{plot_stage}
-- 发展方向：{story_direction}
-</context>
-
-<analysis_framework priority="P0">
-【预测分析维度】
-
-**1. 剧情需求预测**
-根据发展方向，哪些场景、冲突需要新角色参与？
-
-**2. 角色充分性**
-现有角色是否足以支撑即将发生的剧情？
-
-**3. 引入时机**
-新角色应该在哪个章节登场最合适？
-
-**4. 重要性判断**
-新角色对后续剧情的影响程度如何？
-
-【预测依据】
-- 剧情阶段的典型角色需求（如：高潮阶段可能需要强力对手）
-- 故事发展方向的逻辑需要（如：进入新地点需要当地角色）
-- 冲突升级的角色需求（如：更强的反派、意外的盟友）
-- 世界观扩展的需要（如：新组织、新势力的代表）
-</analysis_framework>
-
-<output priority="P0">
-【输出格式】
-返回纯JSON对象（两种情况之一）：
-
-**情况A：需要新角色**
-{{
-  "needs_new_characters": true,
-  "reason": "预测分析原因（150-200字），说明为什么即将的剧情需要新角色",
-  "character_count": 2,
-  "character_specifications": [
-    {{
-      "name": "建议的角色名字（可选）",
-      "role_description": "角色在剧情中的定位和作用（100-150字）",
-      "suggested_role_type": "supporting/antagonist/protagonist",
-      "importance": "high/medium/low",
-      "appearance_chapter": {start_chapter},
-      "key_abilities": ["能力1", "能力2"],
-      "plot_function": "在剧情中的具体功能",
-      "relationship_suggestions": [
-        {{
-          "target_character": "现有角色名",
-          "relationship_type": "建议的关系类型",
-          "reason": "为什么建立这种关系"
-        }}
-      ]
-    }}
-  ]
-}}
-
-**情况B：不需要新角色**
-{{
-  "needs_new_characters": false,
-  "reason": "现有角色足以支撑即将的剧情发展，说明理由"
-}}
-</output>
-
-<constraints>
-【必须遵守】
-✅ 这是预测性分析，面向未来剧情
-✅ 考虑剧情的自然发展和节奏
-✅ 确保引入必要性，不为引入而引入
-✅ 优先考虑角色的长期作用
-
-【禁止事项】
-❌ 输出markdown标记
-❌ 基于已生成内容做事后分析
-❌ 为了引入角色而强行引入
-❌ 设计一次性功能角色
-</constraints>"""
 
     # 自动角色引入 - 生成提示词 V2（RTCO框架）
     AUTO_CHARACTER_GENERATION = """<system>
@@ -1895,10 +1779,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 {character_specification}
 </context>
 
-<mcp_context priority="P2">
-【MCP工具参考】
-{mcp_references}
-</mcp_context>
 
 <requirements priority="P0">
 【核心要求】
@@ -1973,134 +1853,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 引用不存在的角色或组织
 </constraints>"""
 
-    # 自动组织引入 - 预测性分析提示词（RTCO框架）
-    AUTO_ORGANIZATION_ANALYSIS = """<system>
-你是专业的小说世界构建顾问，擅长预测剧情发展对组织/势力的需求。
-</system>
-
-<task>
-【分析任务】
-预测在接下来的{chapter_count}章续写中，根据剧情发展方向和阶段，是否需要引入新的组织或势力。
-
-【重要说明】
-这是预测性分析，而非基于已生成内容的事后分析。
-组织包括：帮派、门派、公司、政府机构、神秘组织、家族等。
-</task>
-
-<project priority="P1">
-【项目信息】
-书名：{title}
-类型：{genre}
-主题：{theme}
-
-【世界观】
-时间背景：{time_period}
-地理位置：{location}
-氛围基调：{atmosphere}
-</project>
-
-<context priority="P0">
-【已有组织】
-{existing_organizations}
-
-【已有角色】
-{existing_characters}
-
-【已有章节概览】
-{all_chapters_brief}
-
-【续写计划】
-- 起始章节：第{start_chapter}章
-- 续写数量：{chapter_count}章
-- 剧情阶段：{plot_stage}
-- 发展方向：{story_direction}
-</context>
-
-<analysis_framework priority="P0">
-【预测分析维度】
-
-**1. 世界观扩展需求**
-根据发展方向，是否需要新的势力或组织来丰富世界观？
-
-**2. 冲突升级需求**
-剧情是否需要新的对立势力、竞争组织或神秘集团？
-
-**3. 角色归属需求**
-现有角色是否需要加入或对抗某个新组织？
-
-**4. 剧情推动需求**
-新组织能否成为推动剧情的关键力量？
-
-**5. 引入时机**
-新组织应该在哪个章节出现最合适？
-
-【预测依据】
-- 剧情阶段的典型组织需求（如：高潮阶段可能需要强大的敌对势力）
-- 故事发展方向的逻辑需要（如：进入新地点需要当地势力）
-- 世界观完整性需要（如：权力格局需要多方势力）
-- 角色成长需要（如：主角需要加入或创建组织）
-</analysis_framework>
-
-<output priority="P0">
-【输出格式】
-返回纯JSON对象（两种情况之一）：
-
-**情况A：需要新组织**
-{{
-"needs_new_organizations": true,
-"reason": "预测分析原因（150-200字），说明为什么即将的剧情需要新组织",
-"organization_count": 1,
-"organization_specifications": [
-{{
-  "name": "建议的组织名字（可选）",
-  "organization_description": "组织在剧情中的定位和作用（100-150字）",
-  "organization_type": "帮派/门派/公司/政府/家族/神秘组织等",
-  "importance": "high/medium/low",
-  "appearance_chapter": {start_chapter},
-  "power_level": 70,
-  "plot_function": "在剧情中的具体功能",
-  "location": "组织所在地或活动区域",
-  "motto": "组织口号或宗旨（可选）",
-  "initial_members": [
-    {{
-      "character_name": "现有角色名（如需加入）",
-      "position": "职位",
-      "reason": "为什么加入"
-    }}
-  ],
-  "relationship_suggestions": [
-    {{
-      "target_organization": "已有组织名",
-      "relationship_type": "建议的关系类型（盟友/敌对/竞争/合作等）",
-      "reason": "为什么建立这种关系"
-    }}
-  ]
-}}
-]
-}}
-
-**情况B：不需要新组织**
-{{
-"needs_new_organizations": false,
-"reason": "现有组织足以支撑即将的剧情发展，说明理由"
-}}
-</output>
-
-<constraints>
-【必须遵守】
-✅ 这是预测性分析，面向未来剧情
-✅ 考虑世界观的丰富性和完整性
-✅ 确保引入必要性，不为引入而引入
-✅ 优先考虑组织的长期作用
-✅ 组织应该是推动剧情的关键力量
-
-【禁止事项】
-❌ 输出markdown标记
-❌ 基于已生成内容做事后分析
-❌ 为了引入组织而强行引入
-❌ 设计一次性功能组织
-❌ 创建与现有组织功能重复的组织
-</constraints>"""
 
     # 自动组织引入 - 生成提示词（RTCO框架）
     AUTO_ORGANIZATION_GENERATION = """<system>
@@ -2139,10 +1891,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 {organization_specification}
 </context>
 
-<mcp_context priority="P2">
-【MCP工具参考】
-{mcp_references}
-</mcp_context>
 
 <requirements priority="P0">
 【核心要求】
@@ -2548,52 +2296,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 </constraints>"""
 
     # 拆书导入专用：从分层抽样原文归纳"可量化的文笔画像"（只归纳不创作，禁止引文与专名）。
-    # 输出由 style_profile.validate_style_profile 校验、render_style_profile 确定性渲染。
-    BOOK_IMPORT_STYLE_PROFILE = """<system>
-你是资深的小说文笔分析师。你的任务是从样本原文中归纳可量化的文笔特征，只归纳、不创作。
-</system>
-
-<task>
-阅读下方样本，为这本书生成一份结构化文笔画像，供后续章节生成时模仿语感。
-</task>
-
-<rules>
-1. 只归纳样本中反复出现的特征：不评价好坏、不设计情节、不补全样本里没有出现过的写法。
-2. 严禁输出原文引文、角色名、书名、地名或任何专有名词；证据只允许写章号。
-3. do/dont **各必须 3-6 条（少于 3 条视为不合格）**，每条不超过 40 字，必须可观察可执行（含数字、比例或明确操作）；禁止只写「优美/生动/流畅/细腻/华丽」这类空泛形容词。
-4. rhetoric 0-8 条，每条 8 字以内，只写修辞手法的名称与用法。
-5. 比例字段用 0-1 的小数；句长与段落长度用字符数；不确定的数值按样本统计估计，不要填 0。
-6. 用 confidence（0-1）反映样本对全书的代表性。
-7. 整个 JSON 不超过 1500 字；不要输出 markdown、代码块或任何解释文字，只输出一个 JSON 对象。
-</rules>
-
-<input>
-【项目信息】
-书名：{title}
-类型：{genre}
-主题：{theme}
-叙事视角：{narrative_perspective}
-【样本范围】
-{sample_meta}
-【原文样本】
-{sampled_text}
-</input>
-
-<output>
-只输出下面的 JSON 对象，字段名与结构必须完全一致，不得增删字段：
-{{
-  "version": 1,
-  "confidence": 0.0,
-  "metrics": {{"avg_sentence_chars": 0, "median_sentence_chars": 0, "short_sentence_ratio": 0.0, "dialogue_ratio": 0.0, "paragraph_chars_p50": 0}},
-  "narrative": {{"pov": "视角与人称", "tense": "时态", "distance": "叙述距离（贴近人物/冷静旁观）"}},
-  "diction": {{"register": "语体（书面/口语/文白夹杂）", "concreteness": "具象程度", "idiom_density": "成语与套语密度"}},
-  "dialogue": {{"attribution": "说话人标注方式", "tag_density": "对话标签密度"}},
-  "rhetoric": ["修辞手法"],
-  "do": ["平均句长控制在 12-18 字", "对话占比约 30%", "每段不超过 150 字"],
-  "dont": ["避免连续 3 句以上超过 40 字", "避免全知视角插入评论", "避免成语堆砌"],
-  "evidence_chapters": [1]
-}}
-</output>"""
 
     # 拆书导入 v2 Map 阶段：多场景单批文笔观察（只归纳该批样本在不同场景下的写法，不输出全书总评）
     BOOK_IMPORT_STYLE_PROFILE_BATCH = """<system>
@@ -2909,6 +2611,9 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
         # Phase 1b：职业体系已退役，旧自定义模板若残留 {chapter_careers} 占位符补空串，避免 KeyError
         if "{chapter_careers}" in template and "chapter_careers" not in kwargs:
             kwargs["chapter_careers"] = ""
+        # Phase 2：MCP Client 已下架，旧自定义模板残留 {mcp_references} 时补空串
+        if "{mcp_references}" in template and "mcp_references" not in kwargs:
+            kwargs["mcp_references"] = ""
         # Phase 2：章节生成条件区块与旧模板占位符兜底（预览只传部分参数时也不能渲染失败）
         for optional_placeholder in (
             "previous_context_block",
@@ -3204,15 +2909,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                     "start_chapter", "end_chapter", "expected_count", "chapters_text"
                 ]
             },
-            "BOOK_IMPORT_STYLE_PROFILE": {
-                "name": "拆书导入-文笔画像抽取（v1兼容）",
-                "category": "拆书导入",
-                "description": "从分层抽样的原文样本归纳可量化的文笔画像（只归纳不创作，禁止引文与专名）",
-                "parameters": [
-                    "title", "genre", "theme", "narrative_perspective",
-                    "sampled_text", "sample_meta"
-                ]
-            },
             "BOOK_IMPORT_STYLE_PROFILE_BATCH": {
                 "name": "拆书导入-多场景批次文笔观察",
                 "category": "拆书导入",
@@ -3254,7 +2950,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                 "category": "大纲生成",
                 "description": "根据项目信息生成完整的章节大纲",
                 "parameters": ["title", "theme", "genre", "chapter_count", "narrative_perspective", "target_words", 
-                             "time_period", "location", "atmosphere", "rules", "characters_info", "requirements", "mcp_references"]
+                             "time_period", "location", "atmosphere", "rules", "characters_info", "requirements"]
             },
             "OUTLINE_CONTINUE": {
                 "name": "大纲续写",
@@ -3262,7 +2958,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                 "description": "基于已有章节续写大纲",
                 "parameters": ["title", "theme", "genre", "narrative_perspective", "chapter_count", "time_period", 
                              "location", "atmosphere", "rules", "characters_info", "current_chapter_count", 
-                             "all_chapters_brief", "recent_plot", "memory_context", "mcp_references", 
+                             "all_chapters_brief", "recent_plot", "memory_context", 
                              "plot_stage_instruction", "start_chapter", "end_chapter", "story_direction", "requirements"]
             },
             "CHAPTER_GENERATION": {
@@ -3320,33 +3016,19 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                              "context_info", "previous_context", "strategy_instruction", "start_index", 
                              "end_index", "target_chapter_count", "scene_instruction", "scene_field"]
             },
-            "AUTO_CHARACTER_ANALYSIS": {
-                "name": "自动角色分析",
-                "category": "自动角色引入",
-                "description": "分析新生成的大纲，判断是否需要引入新角色",
-                "parameters": ["title", "genre", "theme", "time_period", "location", "atmosphere",
-                             "existing_characters", "new_outlines", "start_chapter", "end_chapter"]
-            },
             "AUTO_CHARACTER_GENERATION": {
                 "name": "自动角色生成",
                 "category": "自动角色引入",
                 "description": "根据剧情需求自动生成新角色的完整设定",
                 "parameters": ["title", "genre", "theme", "time_period", "location", "atmosphere", "rules",
-                             "existing_characters", "plot_context", "character_specification", "mcp_references"]
-            },
-            "AUTO_ORGANIZATION_ANALYSIS": {
-                "name": "自动组织分析",
-                "category": "自动组织引入",
-                "description": "分析新生成的大纲，判断是否需要引入新组织",
-                "parameters": ["title", "genre", "theme", "time_period", "location", "atmosphere",
-                             "existing_organizations", "existing_characters", "all_chapters_brief", "start_chapter", "chapter_count", "plot_stage", "story_direction"]
+                             "existing_characters", "plot_context", "character_specification"]
             },
             "AUTO_ORGANIZATION_GENERATION": {
                 "name": "自动组织生成",
                 "category": "自动组织引入",
                 "description": "根据剧情需求自动生成新组织的完整设定",
                 "parameters": ["title", "genre", "theme", "time_period", "location", "atmosphere", "rules",
-                             "existing_organizations", "existing_characters", "plot_context", "organization_specification", "mcp_references"]
+                             "existing_organizations", "existing_characters", "plot_context", "organization_specification"]
             }
         }
         
