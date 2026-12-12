@@ -43,14 +43,14 @@ def test_strip_anchor_block_removes_anchors_and_preserves_style_body():
 
 def test_build_generation_system_prompt_omits_anchors_and_guards_anchor_only_style():
     # 同时有风格与锚点：System Prompt 保留风格正文，不重复包含 ANCHOR_HEADER
-    sys_prompt = _build_generation_system_prompt(STYLE_WITH_ANCHORS, None)
+    sys_prompt = _build_generation_system_prompt(STYLE_WITH_ANCHORS)
     assert sys_prompt is not None
     assert "【🎨 本书写作风格要求 - 最高优先级】" in sys_prompt
     assert SAMPLE_STYLE_BODY in sys_prompt
     assert ANCHOR_HEADER not in sys_prompt
 
     # 无风格仅锚点：不得输出空的【🎨 本书写作风格要求 - 最高优先级】块
-    anchor_only_sys = _build_generation_system_prompt(SAMPLE_ANCHOR_BLOCK, None)
+    anchor_only_sys = _build_generation_system_prompt(SAMPLE_ANCHOR_BLOCK)
     assert anchor_only_sys is None
 
 
