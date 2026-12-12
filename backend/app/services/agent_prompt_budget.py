@@ -18,6 +18,7 @@ MCP 工具与 `as_model_tool()` 包裹层）+ 每轮输出余量。剩下的才�
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -33,6 +34,21 @@ logger = get_logger(__name__)
 #: 近似，依据是 `ai_service.py` 里既有同类注释及其记录的"单位错配"历史（B 需求 #55
 #: 步骤 2/3 就是为根除单位错配而生）。禁止在第二个文件里再出现这个系数。
 CHARS_PER_TOKEN: float = 1.0
+
+
+def estimate_tokens_for_chars(char_count: int) -> int:
+    """唯一 token 估算入口（按字符数）：使用上面的 `CHARS_PER_TOKEN` 折算。
+
+    Phase 4 透视台只持有块字符数、没有块原文，因此这里直接接受字符数；
+    `estimate_tokens` 是同一换算的文本入口。除此之外任何地方都不得再出现
+    字符↔token 系数。
+    """
+    return math.ceil(max(0, int(char_count)) / CHARS_PER_TOKEN)
+
+
+def estimate_tokens(text: "str | None") -> int:
+    """唯一 token 估算入口（按文本）：空串/None → 0。"""
+    return estimate_tokens_for_chars(len(text or ""))
 
 #: 与现状硬编码值一致的保守下界（见模块 docstring 的来历备忘）。
 HISTORY_BUDGET_MIN_CHARS: int = 60_000

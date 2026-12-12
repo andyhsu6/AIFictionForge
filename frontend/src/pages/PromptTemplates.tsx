@@ -36,11 +36,12 @@ import { Trans, useTranslation } from 'react-i18next';
 import TemplateDiffModal from '../components/promptTemplates/TemplateDiffModal';
 import TemplatePreviewPanel from '../components/promptTemplates/TemplatePreviewPanel';
 import ProjectOverlaysTab from '../components/promptTemplates/ProjectOverlaysTab';
+import PromptInspectorTab from '../components/promptTemplates/PromptInspectorTab';
 
 const { TextArea } = Input;
 const { Title, Text, Paragraph } = Typography;
 
-type MainTab = 'system' | 'overlays';
+type MainTab = 'system' | 'overlays' | 'inspector';
 type EditorTab = 'edit' | 'preview';
 
 interface PromptTemplate {
@@ -105,9 +106,18 @@ function extractPlaceholders(content: string): Set<string> {
 
 function initialMainTab(): MainTab {
   if (typeof window === 'undefined') return 'system';
-  return new URLSearchParams(window.location.search).get('tab') === 'overlays'
-    ? 'overlays'
-    : 'system';
+  const tab = new URLSearchParams(window.location.search).get('tab');
+  if (tab === 'overlays') return 'overlays';
+  if (tab === 'inspector') return 'inspector';
+  return 'system';
+}
+
+function initialInspectorSelection() {
+  if (typeof window === 'undefined') {
+    return { chapterId: null as string | null, scene: null as string | null };
+  }
+  const params = new URLSearchParams(window.location.search);
+  return { chapterId: params.get('chapterId'), scene: params.get('scene') };
 }
 
 export default function PromptTemplates() {
@@ -134,17 +144,50 @@ export default function PromptTemplates() {
     typeof window !== 'undefined'
       ? new URLSearchParams(window.location.search).get('projectId')
       : null;
+  const initialInspector = initialInspectorSelection();
 
-  // 顶层 Tab 同步到 URL，便于从项目页深链到项目级增量规则
+  // 顶层 Tab 同步到 URL，便于从项目页 / 章节页深链到项目级规则或实发透视
   useEffect(() => {
     const url = new URL(window.location.href);
     if (mainTab === 'overlays') {
       url.searchParams.set('tab', 'overlays');
+      url.searchParams.delete('chapterId');
+      url.searchParams.delete('scene');
+    } else if (mainTab === 'inspector') {
+      url.searchParams.set('tab', 'inspector');
     } else {
       url.searchParams.delete('tab');
+      url.searchParams.delete('projectId');
+      url.searchParams.delete('chapterId');
+      url.searchParams.delete('scene');
     }
     window.history.replaceState({}, '', url);
   }, [mainTab]);
+
+  const handleInspectorSelection = useCallback(
+    (selection: {
+      projectId: string | null;
+      chapterId: string | null;
+      scene: string;
+    }) => {
+      if (mainTab !== 'inspector') return;
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', 'inspector');
+      if (selection.projectId) {
+        url.searchParams.set('projectId', selection.projectId);
+      } else {
+        url.searchParams.delete('projectId');
+      }
+      if (selection.chapterId) {
+        url.searchParams.set('chapterId', selection.chapterId);
+      } else {
+        url.searchParams.delete('chapterId');
+      }
+      url.searchParams.set('scene', selection.scene);
+      window.history.replaceState({}, '', url);
+    },
+    [mainTab]
+  );
 
   const loadTemplates = useCallback(async () => {
     try {
@@ -762,6 +805,18 @@ export default function PromptTemplates() {
                           url.searchParams.set('projectId', projectId);
                           window.history.replaceState({}, '', url);
                         }}
+                      />
+                    )
+                  },
+                  {
+                    key: 'inspector',
+                    label: t('mainTabs.inspector'),
+                    children: (
+                      <PromptInspectorTab
+                        initialProjectId={initialProjectId}
+                        initialChapterId={initialInspector.chapterId}
+                        initialScene={initialInspector.scene}
+                        onSelectionChange={handleInspectorSelection}
                       />
                     )
                   }

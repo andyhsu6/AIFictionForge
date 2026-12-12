@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { List, Button, Modal, Form, Input, Select, App, Empty, Space, Badge, Tag, Card, InputNumber, Alert, Radio, Descriptions, Collapse, Popconfirm, Pagination, Switch, theme } from 'antd';
-import { EditOutlined, FileTextOutlined, ThunderboltOutlined, LockOutlined, DownloadOutlined, SettingOutlined, FundOutlined, SyncOutlined, CheckCircleOutlined, CloseCircleOutlined, RocketOutlined, StopOutlined, InfoCircleOutlined, CaretRightOutlined, DeleteOutlined, BookOutlined, FormOutlined, PlusOutlined, ReadOutlined } from '@ant-design/icons';
+import { EditOutlined, FileTextOutlined, ThunderboltOutlined, LockOutlined, DownloadOutlined, SettingOutlined, FundOutlined, SyncOutlined, CheckCircleOutlined, CloseCircleOutlined, RocketOutlined, StopOutlined, InfoCircleOutlined, CaretRightOutlined, DeleteOutlined, BookOutlined, FormOutlined, PlusOutlined, ReadOutlined, FileSearchOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
 import { useStore } from '../store';
 import { eventBus, EventNames } from '../store/eventBus';
 import { useChapterSync, useVolumeSync } from '../store/hooks';
@@ -56,6 +57,7 @@ const setCachedWordCount = (value: number): void => {
 };
 
 export default function Chapters() {
+  const navigate = useNavigate();
   const { message } = App.useApp();
   const { currentProject, chapters, outlines, setCurrentChapter, setCurrentProject, volumes } = useStore();
   const { refreshVolumes } = useVolumeSync();
@@ -2882,6 +2884,20 @@ export default function Chapters() {
                     title={!canGenerate ? disabledReason : t('editor.bgTooltip')}
                   >
                     {isMobile ? t('editor.bgShort') : t('editor.bgGenerate')}
+                  </Button>
+                  <Button
+                    icon={<FileSearchOutlined />}
+                    onClick={() => {
+                      if (!currentProject || !currentChapter) return;
+                      navigate(
+                        `/prompt-templates?tab=inspector&projectId=${currentProject.id}` +
+                          `&chapterId=${currentChapter.id}&scene=chapter_generation`
+                      );
+                    }}
+                    style={{ fontWeight: 'bold' }}
+                    title={t('editor.inspectTooltip')}
+                  >
+                    {isMobile ? t('editor.inspectShort') : t('editor.inspectPrompt')}
                   </Button>
                   </>
                 );

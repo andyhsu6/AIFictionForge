@@ -1,0 +1,169 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ThemeProvider } from '../../../theme/ThemeProvider';
+import i18n from '../../../i18n';
+
+const axiosMock = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  put: vi.fn(),
+  delete: vi.fn(),
+}));
+
+vi.mock('axios', () => ({ default: axiosMock }));
+
+import PromptInspectorTab from '../PromptInspectorTab';
+
+const inspectResponse = {
+  scene: 'chapter_generation',
+  resolved_template_key: 'CHAPTER_GENERATION',
+  system_prompt: 'system-占位',
+  user_prompt: 'user-占位',
+  blocks: [
+    {
+      key: 'base_template',
+      target: 'user',
+      char_count: 120,
+      estimated_tokens: 120,
+      ratio: 0.4,
+      is_empty: false,
+      is_reserved: false,
+    },
+    {
+      key: 'reference_knowledge',
+      target: 'user',
+      char_count: 0,
+      estimated_tokens: 0,
+      ratio: 0,
+      is_empty: true,
+      is_reserved: true,
+    },
+  ],
+  anomalies: [
+    { code: 'empty_block', severity: 'info', block_keys: ['characters'], detail: '0' },
+    { code: 'over_budget_block', severity: 'warning', block_keys: ['outline'], detail: '60000/100000' },
+    { code: 'duplicate_content', severity: 'warning', block_keys: ['characters', 'outline'], detail: '1' },
+    { code: 'source_not_injected', severity: 'info', block_keys: ['memories'], detail: '0' },
+    { code: 'full_book_budget_usage', severity: 'info', block_keys: ['full_book_context'], detail: '95000/100000' },
+  ],
+  system_chars: 300,
+  user_chars: 3200,
+  total_chars: 3500,
+  total_estimated_tokens: 3500,
+  full_book_budget_chars: 540000,
+  budget_source: 'assumed_min_window',
+  window_tokens: null,
+  notes: ['memory_service_disabled'],
+};
+
+function mockBaseRequests() {
+  axiosMock.get.mockImplementation((url: string) => {
+    if (url === '/api/projects') {
+      return Promise.resolve({ data: [{ id: 'p1', title: '项目甲' }] });
+    }
+    if (url === '/api/chapters/project/p1') {
+      return Promise.resolve({
+        data: { items: [{ id: 'c1', chapter_number: 1, title: '第1章' }] },
+      });
+    }
+    if (url === '/api/writing-styles/project/p1') {
+      return Promise.resolve({
+        data: { styles: [{ id: 1, name: '风格甲', is_default: true }] },
+      });
+    }
+    return Promise.resolve({ data: {} });
+  });
+}
+
+describe('PromptInspectorTab', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('zh');
+    axiosMock.get.mockReset();
+    axiosMock.post.mockReset();
+    axiosMock.put.mockReset();
+    axiosMock.delete.mockReset();
+    mockBaseRequests();
+    axiosMock.post.mockResolvedValue({ data: inspectResponse });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('loads projects lazily and renders block stats with reserved slot', async () => {
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText('项目甲')).toBeInTheDocument();
+    expect(await screen.findByText('1. 第1章')).toBeInTheDocument();
+    expect(axiosMock.get).toHaveBeenCalledWith('/api/projects');
+
+    fireEvent.click(screen.getByRole('button', { name: /开始透视/ }));
+
+    expect(await screen.findByText('模板骨架 / 固定指令')).toBeInTheDocument();
+    expect(screen.getByText('预留槽位')).toBeInTheDocument();
+    expect(screen.getByText(/按 900k 窗口下限估算/)).toBeInTheDocument();
+    expect(axiosMock.post).toHaveBeenCalledWith(
+      '/api/prompt-inspector/inspect',
+      expect.objectContaining({
+        scene: 'chapter_generation',
+        project_id: 'p1',
+        chapter_id: 'c1',
+        style_id: 1,
+      }),
+    );
+  }, 20000);
+
+  it('renders all anomaly codes and switches to outline scene without chapter', async () => {
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab initialScene="outline_continue" />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText('项目甲')).toBeInTheDocument();
+    expect(await screen.findByText('风格甲 (项目默认)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /开始透视/ }));
+
+    expect(await screen.findByText('告警（5）')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('告警（5）'));
+
+    expect(await screen.findByText('关键块为空')).toBeInTheDocument();
+    expect(screen.getByText('单块占比过高')).toBeInTheDocument();
+    expect(screen.getByText('跨块内容重复')).toBeInTheDocument();
+    expect(screen.getByText('来源未注入')).toBeInTheDocument();
+    expect(screen.getByText('全书块已顶到预算')).toBeInTheDocument();
+
+    await waitFor(() => {
+      const payload = axiosMock.post.mock.calls[0][1] as Record<string, unknown>;
+      expect(payload.scene).toBe('outline_continue');
+      expect(payload).not.toHaveProperty('chapter_id');
+    });
+  }, 20000);
+
+  it('copies the full prompt text', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText('项目甲')).toBeInTheDocument();
+    expect(await screen.findByText('1. 第1章')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /开始透视/ }));
+    expect(await screen.findByText('User 全文')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('User 全文'));
+    fireEvent.click(screen.getByRole('button', { name: '复制全文' }));
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('user-占位');
+    });
+  }, 20000);
+});

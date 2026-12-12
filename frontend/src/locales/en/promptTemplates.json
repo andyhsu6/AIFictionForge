@@ -71,7 +71,104 @@
     "rejectedListTitle": "The following templates failed variable validation and were skipped:",
     "successPrefix": "Import successful!"
   },
+  "inspector": {
+    "advanced": "Advanced parameters",
+    "anomalies": {
+      "duplicate_content": "Cross-block duplicate content",
+      "empty_block": "Empty key block",
+      "full_book_budget_usage": "Full-book block at budget",
+      "over_budget_block": "Single block dominates",
+      "source_not_injected": "Source not injected"
+    },
+    "blocks": {
+      "analysis_body": "Analysis body (truncated)",
+      "base_template": "Template skeleton / fixed instructions",
+      "characters": "Characters",
+      "context_after": "Following context",
+      "context_before": "Preceding context",
+      "continuity_anchor": "Continuity anchor tail",
+      "established_names": "Established names",
+      "foreshadows": "Foreshadow reminders",
+      "full_book_context": "Full-book story context",
+      "memories": "Relevant memories",
+      "original_content": "Original chapter content",
+      "outline": "Chapter outline",
+      "previous_context": "Previous context block",
+      "project_overlays": "Project overlays",
+      "recent_outlines": "Recent outlines",
+      "reference_knowledge": "Reference knowledge",
+      "selected_text": "Continuation anchor",
+      "style_anchors": "Style anchors",
+      "style_content": "Writing style body",
+      "style_tail": "Style / length tail",
+      "volume_context": "Volume context",
+      "world_context": "World rules",
+      "world_hard_limits": "World hard limits"
+    },
+    "budget": {
+      "assumedMinWindow": "Estimated from the 900k window floor; override in advanced parameters. Real generation fails when no qualified cached window exists.",
+      "cachedWindow": "Estimated from cached window of {{tokens}} tokens",
+      "request": "Budget provided by request"
+    },
+    "budgetChars": "Full-book budget (chars)",
+    "budgetCharsValue": "Full-book budget: {{n}} chars",
+    "chapter": "Chapter",
+    "chapterRequired": "This scene requires a chapter",
+    "columns": {
+      "block": "Block",
+      "chars": "Chars",
+      "ratio": "Share",
+      "tokens": "Est. tokens"
+    },
+    "contentLanguage": "Generation language",
+    "copied": "Copied",
+    "copy": "Copy full text",
+    "copyFailed": "Copy failed; select the text manually",
+    "defaultStyle": "project default",
+    "empty": "Empty",
+    "emptyPrompt": "This target has no content",
+    "emptyState": "Pick a project and scene, then run the inspector. No model calls and no token usage.",
+    "language": {
+      "en": "English",
+      "zh": "Chinese"
+    },
+    "loadFailed": "Failed to load inspector data",
+    "modificationInstructions": "Modification instructions (rewrite)",
+    "noAnomalies": "No anomalies found",
+    "overview": "Overview",
+    "project": "Project",
+    "projectRequired": "Select a project first",
+    "reserved": "Reserved slot",
+    "run": "Inspect (0 tokens)",
+    "runFailed": "Inspection failed",
+    "scenes": {
+      "chapter_generation": "Chapter generation",
+      "chapter_rewrite": "Chapter rewrite",
+      "outline_continue": "Outline continuation",
+      "partial_continue": "Partial continuation",
+      "plot_analysis": "Plot analysis"
+    },
+    "selectedText": "Continuation anchor (defaults to the last 300 chars)",
+    "style": "Writing style",
+    "systemChars": "System: {{n}} chars",
+    "tabs": {
+      "anomalies": "Anomalies ({{n}})",
+      "blocks": "Blocks ({{n}})",
+      "system": "System text",
+      "user": "User text"
+    },
+    "target": {
+      "system": "System"
+    },
+    "targetChars": "Segment target chars",
+    "targetWordCount": "Chapter target chars",
+    "tokenHint": "Estimated tokens use the single repo-wide ratio of 1 char ≈ 1 token; Chinese text is usually overestimated. Use it for relative shares only.",
+    "totalChars": "Total: {{n}} chars",
+    "totalTokens": "Estimated total: {{n}} tokens",
+    "userChars": "User: {{n}} chars"
+  },
   "mainTabs": {
+    "inspector": "Live prompt",
     "overlays": "Project overlays",
     "system": "System prompt templates"
   },

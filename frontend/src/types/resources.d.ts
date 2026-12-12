@@ -609,6 +609,9 @@ export default interface Resources {
       "cancel": "取消",
       "contentPlaceholder": "开始写作...",
       "defaultTag": " (默认)",
+      "inspectPrompt": "透视 Prompt",
+      "inspectShort": "透视",
+      "inspectTooltip": "查看本章实际发送给模型的 system/user prompt（不调用模型、不消耗 Token）",
       "labelContent": "章节内容",
       "labelModel": "AI模型",
       "labelPerspective": "叙事角度",
@@ -1569,6 +1572,7 @@ export default interface Resources {
       "import_json_invalid": "JSON格式错误: {{error}}",
       "import_retry_steps_invalid": "以下步骤不在失败列表中，无法重试: {{steps}}",
       "import_target_project_missing": "缺少目标项目ID",
+      "inspector_chapter_required": "该透视场景需要指定章节",
       "int_parsing": "参数格式不正确",
       "json_only": "只支持 JSON 格式文件",
       "last_admin_required": "无法撤销管理员权限，至少需要保留一个管理员",
@@ -3323,7 +3327,104 @@ export default interface Resources {
       "rejectedListTitle": "以下模板未通过变量校验，已跳过：",
       "successPrefix": "导入成功！"
     },
+    "inspector": {
+      "advanced": "高级参数",
+      "anomalies": {
+        "duplicate_content": "跨块内容重复",
+        "empty_block": "关键块为空",
+        "full_book_budget_usage": "全书块已顶到预算",
+        "over_budget_block": "单块占比过高",
+        "source_not_injected": "来源未注入"
+      },
+      "blocks": {
+        "analysis_body": "分析正文（截断后）",
+        "base_template": "模板骨架 / 固定指令",
+        "characters": "角色信息",
+        "context_after": "后文窗口",
+        "context_before": "前文窗口",
+        "continuity_anchor": "衔接锚点尾块",
+        "established_names": "已确立专名",
+        "foreshadows": "伏笔提醒",
+        "full_book_context": "全书剧情上下文",
+        "memories": "相关记忆",
+        "original_content": "原始章节正文",
+        "outline": "本章大纲",
+        "previous_context": "前文承接块",
+        "project_overlays": "项目级增量规则",
+        "recent_outlines": "最近章节大纲",
+        "reference_knowledge": "外部参考资料",
+        "selected_text": "续写锚点",
+        "style_anchors": "语感锚点",
+        "style_content": "写作风格正文",
+        "style_tail": "风格 / 篇幅近因尾块",
+        "volume_context": "分卷上下文",
+        "world_context": "世界观规则",
+        "world_hard_limits": "世界规则硬红线"
+      },
+      "budget": {
+        "assumedMinWindow": "按 900k 窗口下限估算，可在高级参数覆盖；真实生成在无合格缓存窗口时会直接报错",
+        "cachedWindow": "按缓存窗口 {{tokens}} tokens 估算",
+        "request": "请求指定预算"
+      },
+      "budgetChars": "全书预算（字符）",
+      "budgetCharsValue": "全书预算：{{n}} 字符",
+      "chapter": "章节",
+      "chapterRequired": "该场景需要选择章节",
+      "columns": {
+        "block": "区块",
+        "chars": "字符",
+        "ratio": "占比",
+        "tokens": "估算 Token"
+      },
+      "contentLanguage": "生成语言",
+      "copied": "已复制",
+      "copy": "复制全文",
+      "copyFailed": "复制失败，请手动选择文本",
+      "defaultStyle": "项目默认",
+      "empty": "空",
+      "emptyPrompt": "该 target 没有内容",
+      "emptyState": "选择项目与场景后点击「开始透视」，不会调用模型、不消耗 Token。",
+      "language": {
+        "en": "English",
+        "zh": "中文"
+      },
+      "loadFailed": "加载透视数据失败",
+      "modificationInstructions": "修改指令（重写场景）",
+      "noAnomalies": "未发现异常",
+      "overview": "透视概览",
+      "project": "项目",
+      "projectRequired": "请先选择项目",
+      "reserved": "预留槽位",
+      "run": "开始透视（0 Token）",
+      "runFailed": "透视失败",
+      "scenes": {
+        "chapter_generation": "章节生成",
+        "chapter_rewrite": "章节重写",
+        "outline_continue": "大纲续写",
+        "partial_continue": "局部续写",
+        "plot_analysis": "情节分析"
+      },
+      "selectedText": "续写锚点文本（缺省取章节尾部 300 字）",
+      "style": "写作风格",
+      "systemChars": "System：{{n}} 字符",
+      "tabs": {
+        "anomalies": "告警（{{n}}）",
+        "blocks": "按块（{{n}}）",
+        "system": "System 全文",
+        "user": "User 全文"
+      },
+      "target": {
+        "system": "System"
+      },
+      "targetChars": "单段目标字数",
+      "targetWordCount": "整章目标字数",
+      "tokenHint": "估算 Token 按全仓唯一系数 1 字符 ≈ 1 token 折算，中文场景通常偏高，仅用于占比比较。",
+      "totalChars": "合计：{{n}} 字符",
+      "totalTokens": "估算合计：{{n}} Token",
+      "userChars": "User：{{n}} 字符"
+    },
     "mainTabs": {
+      "inspector": "实发透视",
       "overlays": "项目级增量规则",
       "system": "系统提示词模板"
     },
