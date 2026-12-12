@@ -63,8 +63,8 @@
 - 🔎 **Chapter analysis & constraint check (`/chapter-analysis`)**: upgraded hard-audit dimensions combining `cfl` scans, read-only world-rule `<hard_limits>` checks, and plot analysis.
 
 ### World Entities, Book Import & Story Memory
-- 👥 **Characters, organizations & careers**: unified character/organization management with evidence-grounded profile facts (provenance), incremental profile sync, persistent read-only survival-status badges & two-tier calibration, first-class character preferences, relationship tables & visual relationship graph, and customizable career/rank systems.
-- 📚 **Book deconstruction & foreshadowing**: import existing manuscripts for chapter-by-chapter analysis (with on-demand career/rank extraction), and track plot threads with unrecovered reminders and a foreshadowing timeline.
+- 👥 **Characters & organizations**: unified character/organization management with evidence-grounded profile facts (provenance), incremental profile sync, persistent read-only survival-status badges & two-tier calibration, first-class character preferences, relationship tables & visual relationship graph.
+- 📚 **Book deconstruction & foreshadowing**: import existing manuscripts for chapter-by-chapter analysis, and track plot threads with unrecovered reminders and a foreshadowing timeline.
 - 🧠 **Story memory & semantic search**: per-project long-term memory backed by ChromaDB and local ONNX embeddings, with semantic search and data-consistency check/repair.
 
 ### Project Agent, Extensibility & Deployment
@@ -194,7 +194,7 @@ AIFictionForge/
 
 1. **Sign in & configure model**: sign in with a local, email, or LinuxDO account, then add a >=900,000-token model in **Settings** (probed against your endpoint on save).
 2. **Create or import a project**: use **Create with Wizard** to draft initial settings (with optional custom cover), or use **Book Deconstruction** to import and analyze an existing manuscript.
-3. **Plan volumes, outlines & worldbuilding**: organize outlines and chapters into volumes (1-to-1 or 1-to-many), refine characters (survival status, preferences), organizations, relationships, careers/ranks, and world rules (`<hard_limits>`).
+3. **Plan volumes, outlines & worldbuilding**: organize outlines and chapters into volumes (1-to-1 or 1-to-many), refine characters (survival status, preferences), organizations, relationships, and world rules (`<hard_limits>`).
 4. **Configure writing style & lexicons**: extract a **Writing Style Profile v2** with literary anchors, and customize lexicons, ban rules, exemptions, and script-purity settings under **Lexicons** or project **Lexicon Config**.
 5. **Generate, batch-write & read**: generate single chapters or run batch generation with target length and reasoning-budget controls, then review in the built-in chapter reader.
 6. **Audit & iterate**: inspect **Chapter Analysis**, zero-token `cfl` scans, and `ChapterVerifyGate` L1 reports (ban hits, cliche density, cross-chapter repetitions), track foreshadowing, or collaborate via **Project Agent** and external MCP clients.
