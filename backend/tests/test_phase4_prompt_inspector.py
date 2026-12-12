@@ -1,0 +1,552 @@
+"""Phase 4：实发 Prompt 透视台（Prompt Inspector）测试。
+
+覆盖：Token 唯一换算、分块等式、预算三态、5 场景组装、告警正反例与零网络。
+测试数据全部为中性占位（AGENTS.md 脱敏硬约束）。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from contextlib import asynccontextmanager
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+os.environ.setdefault("ONNX_EMBEDDING_OFFLINE", "1")
+
+from app.core.errors import ApiError
+from app.database import Base
+from app.models.chapter import Chapter
+from app.models.character import Character
+from app.models.outline import Outline
+from app.models.project import Project
+from app.models.project_default_style import ProjectDefaultStyle
+from app.models.project_prompt_overlay import ProjectPromptOverlay
+from app.models.project_style_anchor import ProjectStyleAnchor
+from app.models.prompt_template import PromptTemplate
+from app.models.settings import Settings
+from app.models.writing_style import WritingStyle
+from app.schemas.prompt_inspector import (
+    PromptAnomaly,
+    PromptBlockStat,
+    PromptInspectRequest,
+)
+from app.services.agent_prompt_budget import CHARS_PER_TOKEN, estimate_tokens
+from app.services.prompt_inspector_service import (
+    DEFAULT_INSPECTOR_FULL_BOOK_BUDGET_CHARS,
+    detect_prompt_anomalies,
+    inspect_prompt,
+)
+
+USER_ID = "user-phase4-inspector"
+PROJECT_ID = "proj-phase4-inspector"
+
+STYLE_TEXT = "文笔克制，多用短句与动作推进；避免华丽形容词与长段抒情。"
+HARD_LIMIT = "【硬红线】\n不得出现现代火器与电子设备。"
+CHAPTER1_CONTENT = "开端段落。" + "他沿着长街向北走。" * 80
+ANCHOR_TEXT = CHAPTER1_CONTENT[:60]
+CHAPTER2_CONTENT = ""
+OUTLINE2_CONTENT = "第2章：人物甲在长街尽头发现线索。"
+
+
+@asynccontextmanager
+async def _db(tmp_path):
+    db_path = tmp_path / "phase4_inspector.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        Session = async_sessionmaker(bind=engine, expire_on_commit=False)
+        async with Session() as session:
+            yield session
+    finally:
+        await engine.dispose()
+
+
+async def _seed_project(db, *, with_outlines: bool = True, with_style: bool = True):
+    db.add(
+        Project(
+            id=PROJECT_ID,
+            user_id=USER_ID,
+            title="占位项目",
+            genre="通用",
+            theme="占位主题",
+            narrative_perspective="third_person",
+            world_rules=HARD_LIMIT,
+            outline_mode="one-to-many",
+        )
+    )
+    ch1 = Chapter(
+        id="chap-1",
+        project_id=PROJECT_ID,
+        chapter_number=1,
+        title="第1章",
+        content=CHAPTER1_CONTENT,
+        word_count=len(CHAPTER1_CONTENT),
+        summary="第1章概要",
+    )
+    ch2 = Chapter(
+        id="chap-2",
+        project_id=PROJECT_ID,
+        chapter_number=2,
+        title="第2章",
+        content=CHAPTER2_CONTENT,
+        word_count=0,
+        expansion_plan=json.dumps(
+            {"character_focus": ["人物甲"], "key_events": ["发现线索"]},
+            ensure_ascii=False,
+        ),
+    )
+    db.add_all([ch1, ch2])
+    db.add(
+        Character(
+            id="char-1",
+            project_id=PROJECT_ID,
+            name="人物甲",
+            role_type="主角",
+            personality="谨慎",
+        )
+    )
+
+    if with_outlines:
+        db.add_all(
+            [
+                Outline(
+                    id="outline-1",
+                    project_id=PROJECT_ID,
+                    order_index=1,
+                    title="第1章",
+                    content="第1章：人物甲出场。",
+                ),
+                Outline(
+                    id="outline-2",
+                    project_id=PROJECT_ID,
+                    order_index=2,
+                    title="第2章",
+                    content=OUTLINE2_CONTENT,
+                ),
+            ]
+        )
+
+    if with_style:
+        db.add(
+            WritingStyle(
+                id=1,
+                user_id=USER_ID,
+                name="占位风格",
+                style_type="custom",
+                prompt_content=STYLE_TEXT,
+            )
+        )
+        db.add(ProjectDefaultStyle(project_id=PROJECT_ID, style_id=1))
+
+    db.add(
+        ProjectStyleAnchor(
+            project_id=PROJECT_ID,
+            chapter_id="chap-1",
+            start_offset=0,
+            end_offset=len(ANCHOR_TEXT),
+            text_hash=hashlib.sha256(ANCHOR_TEXT.encode("utf-8")).hexdigest(),
+            order_index=0,
+        )
+    )
+    for scope, title in (
+        ("chapter_generation", "占位规则"),
+        ("chapter_rewrite", "重写占位规则"),
+        ("plot_analysis", "分析占位规则"),
+        ("outline", "大纲占位规则"),
+    ):
+        db.add(
+            ProjectPromptOverlay(
+                project_id=PROJECT_ID,
+                user_id=USER_ID,
+                scope=scope,
+                title=title,
+                content="保持章节内的空间位置一致。",
+            )
+        )
+    await db.commit()
+
+
+def _blocks(response, target=None):
+    return [b for b in response.blocks if target is None or b.target == target]
+
+
+def _assert_blocks_close(response):
+    for target, prompt in (
+        ("system", response.system_prompt),
+        ("user", response.user_prompt),
+    ):
+        assert sum(b.char_count for b in _blocks(response, target)) == len(prompt)
+
+
+# ============================ 纯函数 ============================
+
+
+def test_estimate_tokens_uses_single_source_constant():
+    assert estimate_tokens(None) == 0
+    assert estimate_tokens("") == 0
+    assert estimate_tokens("a" * 1900) == int(1900 / CHARS_PER_TOKEN) + (
+        1 if 1900 % CHARS_PER_TOKEN else 0
+    )
+    assert estimate_tokens("a" * 1900) == 1900
+
+
+def test_detect_anomalies_over_budget_and_duplicate_rules():
+    duplicate_line = (
+        "这是一段长度超过四十个字符并且在不同块中重复出现的占位文本内容，"
+        "用于验证跨块重复检测能够命中同一条非空白行。"
+    )
+    blocks = [
+        PromptBlockStat(key="base_template", target="user", char_count=20_000, estimated_tokens=20_000, ratio=0.2),
+        PromptBlockStat(key="characters", target="user", char_count=60_000, estimated_tokens=60_000, ratio=0.6),
+        PromptBlockStat(key="outline", target="user", char_count=20_000, estimated_tokens=20_000, ratio=0.2),
+        PromptBlockStat(key="full_book_context", target="user", char_count=95_000, estimated_tokens=95_000, ratio=0.94),
+        PromptBlockStat(key="style_content", target="user", char_count=1_000, estimated_tokens=1_000, ratio=0.01),
+        PromptBlockStat(key="style_tail", target="user", char_count=1_000, estimated_tokens=1_000, ratio=0.01),
+        PromptBlockStat(key="previous_context", target="user", char_count=1_000, estimated_tokens=1_000, ratio=0.01),
+        PromptBlockStat(key="continuity_anchor", target="user", char_count=1_000, estimated_tokens=1_000, ratio=0.01),
+        PromptBlockStat(key="world_context", target="user", char_count=1_000, estimated_tokens=1_000, ratio=0.01),
+        PromptBlockStat(key="world_hard_limits", target="user", char_count=1_000, estimated_tokens=1_000, ratio=0.01),
+    ]
+    texts = {
+        "characters": duplicate_line,
+        "outline": duplicate_line,
+        "style_content": duplicate_line,
+        "style_tail": duplicate_line,
+        "previous_context": duplicate_line,
+        "continuity_anchor": duplicate_line,
+        "world_context": duplicate_line,
+        "world_hard_limits": duplicate_line,
+    }
+    anomalies = detect_prompt_anomalies(
+        scene="chapter_generation",
+        blocks=blocks,
+        block_texts=texts,
+        system_prompt="",
+        user_prompt="x" * 100_000,
+        budget_chars=100_000,
+    )
+    codes = {a.code for a in anomalies}
+    assert "over_budget_block" in codes
+    assert "full_book_budget_usage" in codes
+    assert "total_prompt_large" not in codes
+    duplicate_pairs = {
+        tuple(sorted(a.block_keys)) for a in anomalies if a.code == "duplicate_content"
+    }
+    assert ("characters", "outline") in duplicate_pairs
+    assert ("style_content", "style_tail") not in duplicate_pairs
+    assert ("previous_context", "continuity_anchor") not in duplicate_pairs
+    assert ("world_context", "world_hard_limits") not in duplicate_pairs
+
+
+def test_duplicate_ignores_separator_lines():
+    long_dashes = "-" * 60
+    blocks = [
+        PromptBlockStat(key="characters", target="user", char_count=100, estimated_tokens=100, ratio=0.5),
+        PromptBlockStat(key="outline", target="user", char_count=100, estimated_tokens=100, ratio=0.5),
+    ]
+    anomalies = detect_prompt_anomalies(
+        scene="chapter_generation",
+        blocks=blocks,
+        block_texts={"characters": long_dashes, "outline": long_dashes},
+        system_prompt="",
+        user_prompt="x" * 200,
+        budget_chars=1_000,
+    )
+    assert not [a for a in anomalies if a.code == "duplicate_content"]
+
+
+# ============================ 章节生成 ============================
+
+
+@pytest.mark.anyio
+async def test_inspect_chapter_generation_reuses_real_blocks_and_counts_match(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_generation",
+                project_id=PROJECT_ID,
+                chapter_id="chap-2",
+                style_id=1,
+            ),
+        )
+
+    assert response.resolved_template_key == "CHAPTER_GENERATION"
+    assert response.system_prompt
+    assert STYLE_TEXT in response.system_prompt
+    assert response.user_prompt.count(STYLE_TEXT) == 0
+    assert "<project_overlays" in response.user_prompt
+    assert ANCHOR_TEXT in response.user_prompt
+    assert HARD_LIMIT.splitlines()[-1] in response.user_prompt
+
+    user_keys = {b.key for b in _blocks(response, "user")}
+    assert "previous_context" in user_keys
+    assert "reference_knowledge" in user_keys
+    assert "base_template" in user_keys
+    assert "style_content" not in user_keys
+    assert "recent_chapters_context" not in user_keys
+    reference = next(b for b in _blocks(response, "user") if b.key == "reference_knowledge")
+    assert reference.is_reserved and reference.is_empty and reference.char_count == 0
+    assert "style_content" in {b.key for b in _blocks(response, "system")}
+
+    _assert_blocks_close(response)
+    assert response.budget_source == "assumed_min_window"
+    assert response.full_book_budget_chars == DEFAULT_INSPECTOR_FULL_BOOK_BUDGET_CHARS
+    assert response.window_tokens is None
+
+
+@pytest.mark.anyio
+async def test_generation_never_touches_ai_or_memory(tmp_path, monkeypatch):
+    from app.services import ai_service as ai_module
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("inspector must not call AI")
+
+    monkeypatch.setattr(ai_module.AIService, "generate_text_stream", _boom)
+
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_generation",
+                project_id=PROJECT_ID,
+                chapter_id="chap-2",
+                style_id=1,
+            ),
+        )
+    assert response.user_prompt
+
+
+@pytest.mark.anyio
+async def test_source_not_injected_when_custom_template_misses_placeholder(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        db.add(
+            PromptTemplate(
+                user_id=USER_ID,
+                template_key="CHAPTER_GENERATION",
+                template_name="占位模板",
+                template_content=(
+                    "# 占位\n{project_title}\n{chapter_outline}\n"
+                    "{previous_context_block}\n{reference_knowledge_block}"
+                ),
+                is_active=True,
+            )
+        )
+        await db.commit()
+
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_generation",
+                project_id=PROJECT_ID,
+                chapter_id="chap-2",
+                style_id=1,
+            ),
+        )
+
+    characters = [b for b in response.blocks if b.key == "characters"]
+    assert characters and characters[0].char_count == 0
+    assert any(a.code == "source_not_injected" and "characters" in a.block_keys for a in response.anomalies)
+
+
+@pytest.mark.anyio
+async def test_budget_prefers_cached_window_when_available(tmp_path):
+    key = "openai|https://example.invalid|deepseek-v4"
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        db.add(
+            Settings(
+                user_id=USER_ID,
+                llm_model="deepseek-v4",
+                preferences=json.dumps(
+                    {
+                        "model_context_windows": {
+                            key: {
+                                "result": "qualified",
+                                "source": "probe",
+                                "context_window_tokens": 1_000_000,
+                            }
+                        }
+                    }
+                ),
+            )
+        )
+        await db.commit()
+
+        cached = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="partial_continue",
+                project_id=PROJECT_ID,
+                chapter_id="chap-1",
+                selected_text="他沿着长街向北走。",
+            ),
+        )
+
+        settings = (await db.execute(select(Settings))).scalar_one()
+        settings.preferences = json.dumps(
+            {
+                "model_context_windows": {
+                    key: {"result": "inconclusive", "source": "probe"}
+                }
+            }
+        )
+        await db.commit()
+
+        fallback = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="partial_continue",
+                project_id=PROJECT_ID,
+                chapter_id="chap-1",
+                selected_text="他沿着长街向北走。",
+            ),
+        )
+
+    assert cached.budget_source == "cached_window"
+    assert cached.window_tokens == 1_000_000
+    assert cached.full_book_budget_chars == 600_000
+    assert fallback.budget_source == "assumed_min_window"
+    assert fallback.window_tokens is None
+    assert fallback.full_book_budget_chars == DEFAULT_INSPECTOR_FULL_BOOK_BUDGET_CHARS
+
+
+# ============================ 其余场景 ============================
+
+
+@pytest.mark.anyio
+async def test_inspect_chapter_rewrite(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_rewrite",
+                project_id=PROJECT_ID,
+                chapter_id="chap-1",
+                modification_instructions="把开头改得更紧凑。",
+            ),
+        )
+        empty = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_rewrite",
+                project_id=PROJECT_ID,
+                chapter_id="chap-2",
+            ),
+        )
+
+    assert response.user_prompt.startswith("<system>")
+    assert "【重写任务】" in response.user_prompt
+    assert STYLE_TEXT in response.system_prompt
+    assert "## 📖 原始章节信息" in response.user_prompt
+    assert "## 🌍 项目背景信息" in response.user_prompt
+    assert "## 🎨 写作风格要求" in response.user_prompt
+    _assert_blocks_close(response)
+    original = next(b for b in _blocks(response, "user") if b.key == "original_content")
+    assert original.char_count == len(CHAPTER1_CONTENT)
+
+    assert empty.system_prompt
+    empty_original = next(b for b in empty.blocks if b.key == "original_content")
+    assert empty_original.is_empty
+    assert any(a.code == "empty_block" and a.block_keys == ["original_content"] for a in empty.anomalies)
+
+
+@pytest.mark.anyio
+async def test_inspect_partial_continue(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="partial_continue",
+                project_id=PROJECT_ID,
+                chapter_id="chap-1",
+                target_chars=800,
+            ),
+        )
+
+    assert "<system>" in response.user_prompt
+    assert "【续写任务】" in response.user_prompt
+    assert "selection_defaulted_to_tail_300" in response.notes
+    assert "segment_budget_assumed" in response.notes
+    keys = {b.key for b in response.blocks}
+    assert {"selected_text", "context_before", "context_after", "style_content", "style_tail"} <= keys
+    _assert_blocks_close(response)
+
+
+@pytest.mark.anyio
+async def test_inspect_plot_analysis_truncates_and_derives_characters(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        chapter = (await db.execute(select(Chapter).where(Chapter.id == "chap-2"))).scalar_one()
+        chapter.content = "段落。" * 3000
+        chapter.word_count = len(chapter.content)
+        await db.commit()
+
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="plot_analysis",
+                project_id=PROJECT_ID,
+                chapter_id="chap-2",
+            ),
+        )
+
+    assert response.system_prompt == ""
+    body = next(b for b in response.blocks if b.key == "analysis_body")
+    assert body.char_count == 8000
+    assert "人物甲" in response.user_prompt
+    assert "<project_overlays" in response.user_prompt
+    assert response.user_prompt.index("<project_overlays") < response.user_prompt.index("<output")
+    _assert_blocks_close(response)
+
+
+@pytest.mark.anyio
+async def test_inspect_outline_continue_and_zero_outline_guard(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="outline_continue",
+                project_id=PROJECT_ID,
+                outline_chapter_count=3,
+            ),
+        )
+
+    assert response.system_prompt == ""
+    assert "【最近2章大纲详情】" in response.user_prompt
+    assert any(b.key == "recent_outlines" and b.char_count > 0 for b in response.blocks)
+    _assert_blocks_close(response)
+
+    async with _db(tmp_path / "empty") as db:
+        await _seed_project(db, with_outlines=False)
+        with pytest.raises(ApiError) as exc:
+            await inspect_prompt(
+                db,
+                user_id=USER_ID,
+                req=PromptInspectRequest(
+                    scene="outline_continue",
+                    project_id=PROJECT_ID,
+                ),
+            )
+    assert exc.value.code == "validation.outline_continue_requires_existing"
