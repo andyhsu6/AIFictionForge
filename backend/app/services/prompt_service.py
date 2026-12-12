@@ -1,6 +1,7 @@
 """提示词管理服务"""
 from typing import Dict, Any, Optional
 import json
+import string
 from app.services.language_resolver import (
     GenerationLanguage,
     append_language_instruction,
@@ -2859,6 +2860,128 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
         
         return template_content
     
+    # Phase 3：模板分层与占位符校验口径。
+    # core = 高频创作/审校节点（主视图直接展示）；contract = 其余管道/导入/展开模板。
+    # output_contract 仅对 core 标注；contract 由 tier 本身触发折叠与风险提示。
+    CORE_TEMPLATE_KEYS = frozenset(
+        {
+            "CHAPTER_GENERATION",
+            "CHAPTER_REGENERATION_SYSTEM",
+            "PARTIAL_REGENERATE",
+            "PARTIAL_CONTINUE",
+            "PLOT_ANALYSIS",
+            "OUTLINE_CREATE",
+            "OUTLINE_CONTINUE",
+        }
+    )
+    JSON_CORE_TEMPLATE_KEYS = frozenset(
+        {"PLOT_ANALYSIS", "OUTLINE_CREATE", "OUTLINE_CONTINUE"}
+    )
+    # format_prompt 会兜底注入的占位符：用户即使显式写入也不应被判为 unknown。
+    OPTIONAL_TEMPLATE_PLACEHOLDERS = frozenset(
+        {
+            "previous_context_block",
+            "reference_knowledge_block",
+            "continuity_guardrails_block",
+            "previous_chapter_content",
+            "previous_chapter_summary",
+            "recent_chapters_context",
+            "continuation_point",
+            "chapter_careers",
+            "mcp_references",
+            "content_language",
+            "known_characters",
+            "world_context",
+            "previous_context",
+            "project_world_rules",
+        }
+    )
+    # 不经 .format 渲染的模板：正文里的花括号是字面量，只校验语法合法性。
+    NON_FORMATTED_TEMPLATE_KEYS = frozenset({"CHAPTER_REGENERATION_SYSTEM"})
+
+    @staticmethod
+    def extract_template_placeholders(template_content: str) -> set[str]:
+        """用 `string.Formatter().parse()` 精确提取占位符名。
+
+        天然忽略 JSON 示例中的 `{{...}}` 转义；遇到未闭合花括号抛 `ValueError`。
+        字段名按 `.` / `[` / `!` / `:` 截断，兼容属性/索引访问与格式说明符。
+        """
+        placeholders: set[str] = set()
+        for _literal, field_name, _format_spec, _conversion in string.Formatter().parse(
+            template_content
+        ):
+            if not field_name:
+                continue
+            base = field_name
+            for separator in (".", "[", "!", ":"):
+                base = base.split(separator, 1)[0]
+            if base:
+                placeholders.add(base)
+        return placeholders
+
+    @classmethod
+    def required_placeholders_for(
+        cls, template_key: str, template_content: Optional[str] = None
+    ) -> list[str]:
+        """必需占位符 = 系统默认正文占位符 − 可选兜底项。
+
+        `template_content` 仅为调用方便保留，始终以系统默认正文为基准，
+        避免用户内容反向定义“必需集合”。
+        """
+        info = cls.get_system_template_info(template_key)
+        if not info or template_key in cls.NON_FORMATTED_TEMPLATE_KEYS:
+            return []
+        try:
+            placeholders = cls.extract_template_placeholders(info.get("content") or "")
+        except ValueError:
+            return []
+        return sorted(placeholders - cls.OPTIONAL_TEMPLATE_PLACEHOLDERS)
+
+    @classmethod
+    def validate_template_placeholders(
+        cls, template_key: str, template_content: str
+    ) -> dict:
+        """校验模板占位符：语法错误 / 缺失必需 / 新增未知。
+
+        非系统 key 与 `NON_FORMATTED_TEMPLATE_KEYS` 只校验语法合法性。
+        """
+        result = {
+            "valid": True,
+            "missing_required": [],
+            "unknown_placeholders": [],
+            "syntax_error": None,
+            "required_placeholders": [],
+        }
+        try:
+            used = cls.extract_template_placeholders(template_content)
+        except ValueError as exc:
+            result["valid"] = False
+            result["syntax_error"] = str(exc)
+            result["required_placeholders"] = cls.required_placeholders_for(template_key)
+            return result
+
+        info = cls.get_system_template_info(template_key)
+        required = cls.required_placeholders_for(template_key)
+        result["required_placeholders"] = required
+        if not info or template_key in cls.NON_FORMATTED_TEMPLATE_KEYS:
+            return result
+
+        try:
+            default_placeholders = cls.extract_template_placeholders(
+                info.get("content") or ""
+            )
+        except ValueError:
+            default_placeholders = set()
+
+        missing = sorted(set(required) - used)
+        unknown = sorted(
+            used - default_placeholders - cls.OPTIONAL_TEMPLATE_PLACEHOLDERS
+        )
+        result["missing_required"] = missing
+        result["unknown_placeholders"] = unknown
+        result["valid"] = not missing and not unknown
+        return result
+
     @classmethod
     def get_all_system_templates(cls) -> list:
         """
@@ -3042,7 +3165,13 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                     "category": info["category"],
                     "description": info["description"],
                     "parameters": info["parameters"],
-                    "content": template_content
+                    "content": template_content,
+                    "tier": "core" if key in cls.CORE_TEMPLATE_KEYS else "contract",
+                    "output_contract": (
+                        ("json" if key in cls.JSON_CORE_TEMPLATE_KEYS else "prose")
+                        if key in cls.CORE_TEMPLATE_KEYS
+                        else None
+                    ),
                 })
         
         return templates

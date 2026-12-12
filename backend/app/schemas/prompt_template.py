@@ -38,6 +38,27 @@ class PromptTemplateResponse(PromptTemplateBase):
     is_system_default: bool
     created_at: datetime
     updated_at: datetime
+    tier: str = "contract"
+    output_contract: Optional[str] = None
+    base_content_hash: Optional[str] = None
+    system_content_hash: Optional[str] = None
+    is_drifted: bool = False
+    base_hash_missing: bool = False
+    is_legacy: bool = False
+    required_placeholders: List[str] = Field(default_factory=list)
+
+
+class PromptTemplateDiffResponse(BaseModel):
+    """模板 Diff 响应：系统最新基座 vs 用户自定义版。"""
+    template_key: str
+    template_name: str
+    user_content: str
+    system_content: Optional[str] = None
+    base_content_hash: Optional[str] = None
+    system_content_hash: Optional[str] = None
+    is_drifted: bool = False
+    base_hash_missing: bool = False
+    output_contract: Optional[str] = None
 
 
 class PromptTemplateListResponse(BaseModel):
@@ -80,6 +101,7 @@ class PromptTemplateImportResult(BaseModel):
     message: str
     statistics: dict = Field(..., description="导入统计信息")
     converted_templates: List[dict] = Field(default_factory=list, description="被转换为自定义的模板列表")
+    rejected_templates: List[dict] = Field(default_factory=list, description="校验未通过、被跳过的模板及原因")
 
 
 class PromptTemplatePreviewRequest(BaseModel):
