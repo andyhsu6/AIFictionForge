@@ -455,7 +455,7 @@ def test_state_update_restores_missing_is_idempotent_and_guards_org_chapter():
 
 
 def test_build_characters_info_filters_future_chapter_state_and_status():
-    from app.api.chapters import build_characters_info_with_careers
+    from app.api.chapters import build_characters_info
 
     async def scenario(session):
         await _seed(session, max_chapter=57)
@@ -464,7 +464,7 @@ def test_build_characters_info_filters_future_chapter_state_and_status():
         c1.status_changed_chapter = 62
         await session.commit()
 
-        info_at_58 = await build_characters_info_with_careers(
+        info_at_58 = await build_characters_info(
             db=session,
             project_id=PROJECT_ID,
             characters=[c1],
@@ -473,7 +473,7 @@ def test_build_characters_info_filters_future_chapter_state_and_status():
         assert "已死亡" not in info_at_58
         assert "来自第62章的状态" not in info_at_58
 
-        info_at_62 = await build_characters_info_with_careers(
+        info_at_62 = await build_characters_info(
             db=session,
             project_id=PROJECT_ID,
             characters=[c1],

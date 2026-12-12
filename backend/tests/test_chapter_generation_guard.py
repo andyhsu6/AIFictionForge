@@ -516,7 +516,6 @@ async def test_batch_generate_checkpoint_and_cancel_check_do_not_self_lock(tmp_p
                 return SimpleNamespace(
                     chapter_outline="outline",
                     chapter_characters="",
-                    chapter_careers="",
                     foreshadow_reminders="",
                     relevant_memories="",
                     continuation_point="",
@@ -529,7 +528,7 @@ async def test_batch_generate_checkpoint_and_cancel_check_do_not_self_lock(tmp_p
                 )
 
         async def _fake_template(*args, **kwargs):
-            return "{project_title} {chapter_number} {chapter_title} {chapter_outline} {target_word_count} {genre} {narrative_perspective} {characters_info} {chapter_careers} {foreshadow_reminders} {relevant_memories}"
+            return "{project_title} {chapter_number} {chapter_title} {chapter_outline} {target_word_count} {genre} {narrative_perspective} {characters_info} {foreshadow_reminders} {relevant_memories}"
 
         async def _fake_noop(*args, **kwargs):
             return None

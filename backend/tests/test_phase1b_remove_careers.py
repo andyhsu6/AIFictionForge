@@ -67,3 +67,30 @@ def test_book_import_apply_request_ignores_legacy_career_system_mode():
         career_system_mode="auto",
     )
     assert not hasattr(req, "career_system_mode")
+
+
+from app.services.prompt_service import PromptService
+
+
+def test_prompt_templates_exclude_career_system_and_sections():
+    keys = [t["template_key"] for t in PromptService.get_all_system_templates()]
+    assert "CAREER_SYSTEM_GENERATION" not in keys
+    assert not hasattr(PromptService, "CAREER_SYSTEM_GENERATION")
+    assert not hasattr(PromptService, "strip_empty_career_section")
+    for key in (
+        "CHAPTER_GENERATION_ONE_TO_MANY",
+        "CHAPTER_GENERATION_ONE_TO_MANY_NEXT",
+        "CHAPTER_GENERATION_ONE_TO_ONE",
+        "CHAPTER_GENERATION_ONE_TO_ONE_NEXT",
+    ):
+        tpl = getattr(PromptService, key)
+        assert "{chapter_careers}" not in tpl
+        assert "<careers" not in tpl
+    assert "career_changes" not in PromptService.PLOT_ANALYSIS
+    assert "career_info" not in PromptService.SINGLE_CHARACTER_GENERATION
+    assert "career_info" not in PromptService.AUTO_CHARACTER_GENERATION
+
+
+def test_format_prompt_tolerates_legacy_chapter_careers_placeholder():
+    rendered = PromptService.format_prompt("角色：{characters_info}\n{chapter_careers}", characters_info="甲")
+    assert rendered == "角色：甲\n"

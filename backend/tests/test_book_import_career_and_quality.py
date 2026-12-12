@@ -11,31 +11,6 @@ from app.services.book_import_service import (
 from app.services.prompt_service import PromptService
 
 
-def test_strip_empty_career_section_removes_tags_and_rules():
-    sample = (
-        "<chapter_context>\n"
-        "<careers priority=\"P2\">\n"
-        "【本章职业】\n"
-        "暂无职业信息\n"
-        "</careers>\n"
-        "<characters>林默</characters>\n"
-        "</chapter_context>\n"
-        "- 保持人物性格一致\n"
-        "- 角色的能力表现须符合其职业和阶段设定\n"
-        "❌ 角色行为超出其职业阶段的能力范围\n"
-        "❌ 人物性格前后矛盾\n"
-    )
-    cleaned = PromptService.strip_empty_career_section(sample)
-    assert "<careers" not in cleaned
-    assert "【本章职业】" not in cleaned
-    assert "暂无职业信息" not in cleaned
-    assert "角色的能力表现须符合其职业和阶段设定" not in cleaned
-    assert "角色行为超出其职业阶段的能力范围" not in cleaned
-    assert "<characters>林默</characters>" in cleaned
-    assert "- 保持人物性格一致" in cleaned
-    assert "❌ 人物性格前后矛盾" in cleaned
-
-
 def test_relationship_extraction_prompt_backward_compatible_when_known_characters_omitted():
     template = PromptService.RELATIONSHIP_EXTRACTION
     assert "{known_characters}" in template

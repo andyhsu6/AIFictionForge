@@ -600,10 +600,8 @@ async def _build_outline_continue_context(
             context['recent_outlines'] = "\n".join(outline_texts)
             logger.info(f"  ✅ 最近大纲：{recent_count}章")
         
-        # 3. 所有角色的全部信息(包括职业信息)
+        # 3. 所有角色的全部信息
         if characters:
-            from app.models.career import Career, CharacterCareer
-            
             char_texts = []
             char_texts.append("【角色信息】")
             
@@ -677,26 +675,6 @@ async def _build_outline_continue_context(
                         if members:
                             member_parts = [f"{name}（{m.position}）" for m, name in members]
                             char_text += f"\n  组织成员：{'、'.join(member_parts)}"
-                
-                # 查询角色的职业信息
-                if not char.is_organization:
-                    try:
-                        career_result = await db.execute(
-                            select(Career, CharacterCareer)
-                            .join(CharacterCareer, Career.id == CharacterCareer.career_id)
-                            .where(CharacterCareer.character_id == char.id)
-                        )
-                        career_data = career_result.first()
-                        
-                        if career_data:
-                            career, char_career = career_data
-                            char_text += f"\n  职业：{career.name}"
-                            if char_career.current_stage:
-                                char_text += f"（{char_career.current_stage}阶段）"
-                            if char_career.career_type:
-                                char_text += f"\n  职业类型：{char_career.career_type}"
-                    except Exception as e:
-                        logger.warning(f"查询角色 {char.name} 的职业信息失败: {str(e)}")
                 
                 char_texts.append(char_text)
             

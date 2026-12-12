@@ -90,13 +90,13 @@ async def analyze_chapter(
         )
         logger.info(f"📋 已获取{len(existing_foreshadows)}个已埋入伏笔用于分析匹配")
 
-        # 构建项目角色信息（含职业），供分析时做角色状态与名称匹配
-        from app.api.chapters import build_characters_info_with_careers
+        # 构建项目角色信息，供分析时做角色状态与名称匹配
+        from app.api.chapters import build_characters_info
         characters_result = await db.execute(
             select(Character).where(Character.project_id == project_id)
         )
         project_characters = characters_result.scalars().all()
-        characters_info = await build_characters_info_with_careers(
+        characters_info = await build_characters_info(
             db=db,
             project_id=project_id,
             characters=project_characters,
@@ -250,7 +250,6 @@ async def analyze_chapter(
         await db.commit()
 
         entity_changes = {
-            "careers": {"updated_count": 0, "changes": []},
             "character_states": {
                 "state_updated_count": 0,
                 "relationship_created_count": 0,
@@ -261,21 +260,7 @@ async def analyze_chapter(
             "organization_states": {"updated_count": 0, "changes": []}
         }
 
-        # 更新角色职业 / 角色状态关系 / 组织状态
-        if analysis_result.get('character_states'):
-            try:
-                from app.services.career_update_service import CareerUpdateService
-                career_update_result = await CareerUpdateService.update_careers_from_analysis(
-                    db=db,
-                    project_id=project_id,
-                    character_states=analysis_result.get('character_states', []),
-                    chapter_id=chapter_id,
-                    chapter_number=chapter.chapter_number
-                )
-                entity_changes["careers"] = career_update_result
-            except Exception as career_error:
-                logger.error(f"⚠️ 更新角色职业失败（不影响分析结果）: {str(career_error)}", exc_info=True)
-
+        # 更新角色状态关系 / 组织状态
         # 空列表也必须调用 update_from_analysis，以支持同章重分析的存活状态回滚
         try:
             from app.services.character_state_update_service import CharacterStateUpdateService
