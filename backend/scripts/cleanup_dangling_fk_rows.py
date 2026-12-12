@@ -7,6 +7,7 @@
 
 - 整行删除：character_relationship_type_links / story_memories / plot_analysis /
   analysis_tasks / regeneration_tasks / project_default_styles /
+  project_prompt_overlays /
   relationship_types（project_id 悬空）/ organization_members（有条件的，
   见 plan_actions 注释）；
 - 置空外键（对应声明的 SET NULL）：chapters.outline_id 指向已删除大纲；
@@ -50,6 +51,7 @@ DELETE_TABLES = frozenset(
         "analysis_tasks",
         "regeneration_tasks",
         "project_default_styles",
+        "project_prompt_overlays",
         "relationship_types",
         "organization_members",
     }

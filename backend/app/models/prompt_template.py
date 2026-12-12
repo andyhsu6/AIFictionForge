@@ -17,6 +17,9 @@ class PromptTemplate(Base):
     description = Column(Text, comment="模板描述")
     category = Column(String(50), comment="模板分类")
     parameters = Column(Text, comment="模板参数定义(JSON)")
+    base_content_hash = Column(
+        String(32), nullable=True, comment="用户覆写时所基于的系统默认内容哈希"
+    )
     is_active = Column(Boolean, default=True, comment="是否启用")
     is_system_default = Column(Boolean, default=False, comment="是否为系统默认模板")
     created_at = Column(DateTime, server_default=func.now(), comment="创建时间")
