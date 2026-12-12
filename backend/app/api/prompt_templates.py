@@ -87,14 +87,17 @@ async def get_templates_by_category(
     # 1. 获取所有有效系统默认模板
     system_templates = PromptService.get_all_system_templates()
     valid_system_keys = {t["template_key"] for t in system_templates}
-    
+    # Phase 2：已从系统目录下架、但运行时仍按只读回退生效的旧章节模板，
+    # 其用户自定义行必须继续可见，否则会出现"界面看不到、却仍在影响生成"的幽灵模板。
+    visible_keys = valid_system_keys | set(PromptService.LEGACY_CHAPTER_GENERATION_KEYS)
+
     # 2. 查询用户自定义模板（静默过滤已下架模板幽灵行）
     result = await db.execute(
         select(PromptTemplate)
         .where(PromptTemplate.user_id == user_id)
         .order_by(PromptTemplate.category, PromptTemplate.template_key)
     )
-    user_templates = [t for t in result.scalars().all() if t.template_key in valid_system_keys]
+    user_templates = [t for t in result.scalars().all() if t.template_key in visible_keys]
     
     # 3. 构建用户自定义模板的键集合
     user_template_keys = {t.template_key for t in user_templates}

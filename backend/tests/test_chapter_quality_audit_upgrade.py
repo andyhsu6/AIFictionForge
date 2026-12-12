@@ -464,10 +464,7 @@ def test_build_world_context_injects_guardrails_not_wuxia_bias():
 
 def test_generation_and_regeneration_templates_carry_anti_copy_constraints():
     generation_templates = [
-        PromptService.CHAPTER_GENERATION_ONE_TO_MANY,
-        PromptService.CHAPTER_GENERATION_ONE_TO_ONE,
-        PromptService.CHAPTER_GENERATION_ONE_TO_ONE_NEXT,
-        PromptService.CHAPTER_GENERATION_ONE_TO_MANY_NEXT,
+        PromptService.CHAPTER_GENERATION,
     ]
     for template in generation_templates:
         assert "贴合" in template, "生成模板应要求语气/身份贴合"

@@ -879,12 +879,12 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 忽略最近大纲中的情节线索
 </constraints>""" + "\n\n" + PLANNING_GUARDRAILS
     
-    # 章节生成 - 1-N模式（第1章）
-    CHAPTER_GENERATION_ONE_TO_MANY = """<system>
+    # 章节生成主模板：1-1 / 1-N × 首章 / 后续章 由条件区块渲染，不再维护 4 份拷贝
+    CHAPTER_GENERATION = """<system>
 你是《{project_title}》的作者，一位专注于{genre}类型的小说作者。
 </system>
 
-<task>
+<task priority="P0">
 【创作任务】
 撰写第{chapter_number}章《{chapter_title}》的完整正文。
 
@@ -898,6 +898,8 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 {chapter_outline}
 </outline>
 
+{previous_context_block}
+
 <characters priority="P1">
 【本章角色 - 请严格遵循角色设定】
 {characters_info}
@@ -906,6 +908,8 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 - 角色之间的对话和行为必须符合其关系设定（如师徒、敌对等）
 - 涉及组织的情节须体现角色在组织中的身份和职位
 </characters>
+
+{reference_knowledge_block}
 
 <foreshadow_reminders priority="P2">
 【🎯 伏笔提醒】
@@ -925,16 +929,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ✅ 组织相关情节须体现成员身份和职位层级
 ✅ 篇幅按情节推进自然收束（目标约 {target_word_count} 字，±15% 内自然浮动，不强行凑字或硬性截断）
 ✅ 如有伏笔提醒，请在本章中适当埋入或回收相应伏笔
-✅ 角色对话语气、称谓须贴合其年龄、阅历、社会地位与师门/血缘/官职辈分；世界规则与战力边界须内化为动作、体感与环境细节
-
-【禁止事项】
-❌ 输出章节标题、序号等元信息
-❌ 使用"总之"、"综上所述"等AI常见总结语
-❌ 在结尾处使用开放式反问
-❌ 添加作者注释或创作说明
-❌ 原句照抄世界规则/设定参数或非剧情必需反复报年龄、成数、比例、境界
-❌ 使用震惊体/透视眼报修为、高频机械对话标签（如连续“淡淡道”“冷冷道”）或无依据降智/脸谱化抹黑配角
-❌ 为凑足字数而注水，或在情节未完时生硬截断
 </constraints>
 
 <output>
@@ -943,244 +937,17 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 无需任何前言、后记或解释性文字。
 
 现在开始创作：
-</output>"""
+</output>""" + "\n\n" + compose_guardrails(
+        PROSE_STYLE_AND_RULE_GUARDRAILS, PROSE_OUTPUT_HYGIENE_GUARDRAILS
+    )
 
-    # 章节生成 - 1-1模式（第1章）
-    CHAPTER_GENERATION_ONE_TO_ONE = """<system>
-你是《{project_title}》的作者，一位专注于{genre}类型的小说作者。
-</system>
-
-<task priority="P0">
-【创作任务】
-撰写第{chapter_number}章《{chapter_title}》的完整正文。
-
-【基本要求】
-- 建议字数：约 {target_word_count} 字（允许 ±15% 的自然浮动，以情节自然推进与完整收束为准）
-- 叙事视角：{narrative_perspective}
-</task>
-
-<outline priority="P0">
-【本章大纲】
-{chapter_outline}
-</outline>
-
-<characters priority="P1">
-【本章角色】
-{characters_info}
-</characters>
-
-<foreshadow_reminders priority="P2">
-【🎯 伏笔提醒】
-{foreshadow_reminders}
-</foreshadow_reminders>
-
-<memory priority="P2">
-【相关记忆】
-{relevant_memories}
-</memory>
-
-<constraints>
-【必须遵守】
-✅ 严格按照大纲推进情节
-✅ 保持角色性格、说话方式一致
-✅ 篇幅按情节推进自然收束（目标约 {target_word_count} 字，±15% 内自然浮动，不强行凑字或硬性截断）
-✅ 如有伏笔提醒，请在本章中适当埋入或回收相应伏笔
-✅ 角色对话语气、称谓须贴合其年龄、阅历、社会地位与师门/血缘/官职辈分；世界规则与战力边界须内化为动作、体感与环境细节
-
-【禁止事项】
-❌ 输出章节标题、序号等元信息
-❌ 使用"总之"、"综上所述"等AI常见总结语
-❌ 添加作者注释或创作说明
-❌ 原句照抄世界规则/设定参数或非剧情必需反复报年龄、成数、比例、境界
-❌ 使用震惊体/透视眼报修为、高频机械对话标签（如连续“淡淡道”“冷冷道”）或无依据降智/脸谱化抹黑配角
-❌ 为凑足字数而注水，或在情节未完时生硬截断
-</constraints>
-
-<output>
-【输出规范】
-直接输出小说正文内容，从故事场景或动作开始。
-无需任何前言、后记或解释性文字。
-
-现在开始创作：
-</output>"""
-
-    # 章节生成 - 1-1模式（第2章及以后）
-    CHAPTER_GENERATION_ONE_TO_ONE_NEXT = """<system>
-你是《{project_title}》的作者，一位专注于{genre}类型的小说作者。
-</system>
-
-<task priority="P0">
-【创作任务】
-撰写第{chapter_number}章《{chapter_title}》的完整正文。
-
-【基本要求】
-- 建议字数：约 {target_word_count} 字（允许 ±15% 的自然浮动，以情节自然推进与完整收束为准）
-- 叙事视角：{narrative_perspective}
-</task>
-
-<outline priority="P0">
-【本章大纲】
-{chapter_outline}
-</outline>
-
-<previous_chapter_summary priority="P1">
-【上一章剧情概要】
-{previous_chapter_summary}
-</previous_chapter_summary>
-
-<recent_context priority="P1">
-【最近章节摘要 - 故事脉络参考】
-{recent_chapters_context}
-</recent_context>
-
-<previous_chapter priority="P1">
-【上一章完整正文】
-{previous_chapter_content}
-</previous_chapter>
-
-<characters priority="P1">
-【本章角色】
-{characters_info}
-</characters>
-
-<foreshadow_reminders priority="P2">
-【🎯 伏笔提醒】
-{foreshadow_reminders}
-</foreshadow_reminders>
-
-<memory priority="P2">
-【相关记忆】
-{relevant_memories}
-</memory>
-
-<constraints>
-【必须遵守】
-✅ 严格按照大纲推进情节
-✅ 自然承接上一章末尾内容，保持连贯性
-✅ 保持角色性格、说话方式一致
-✅ 篇幅按情节推进自然收束（目标约 {target_word_count} 字，±15% 内自然浮动，不强行凑字或硬性截断）
-✅ 如有伏笔提醒，请在本章中适当埋入或回收相应伏笔
-✅ 角色对话语气、称谓须贴合其年龄、阅历、社会地位与师门/血缘/官职辈分；世界规则与战力边界须内化为动作、体感与环境细节
-
-【🔴 衔接与边界硬规则】
-✅ 本章第一段必须紧接上一章结尾的时间、地点、人物状态与动作继续推进
-✅ 检查本章开篇是否与"衔接锚点"内容重复
-✅ 确保本章推进到了大纲中规划的新事件
-
-【禁止事项】
-❌ 输出章节标题、序号等元信息
-❌ 使用"总之"、"综上所述"等AI常见总结语
-❌ 在结尾处使用开放式反问
-❌ 添加作者注释或创作说明
-❌ 重复上一章已发生的事件（含环境描写与心理活动）
-❌ 时间倒流、场景倒带，或重演上一章已经完成的仪式、已结束的对话
-❌ 提前抢写下一章大纲中的情节
-❌ 原句照抄世界规则/设定参数或非剧情必需反复报年龄、成数、比例、境界
-❌ 使用震惊体/透视眼报修为、高频机械对话标签（如连续“淡淡道”“冷冷道”）或无依据降智/脸谱化抹黑配角
-❌ 为凑足字数而注水，或在情节未完时生硬截断
-</constraints>
-
-<output>
-【输出规范】
-直接输出小说正文内容，从故事场景或动作开始。
-无需任何前言、后记或解释性文字。
-
-现在开始创作：
-</output>"""
-
-    # 章节生成 - 1-N模式（第2章及以后）
-    CHAPTER_GENERATION_ONE_TO_MANY_NEXT = """<system>
-你是《{project_title}》的作者，一位专注于{genre}类型的小说作者。
-</system>
-
-<task>
-【创作任务】
-撰写第{chapter_number}章《{chapter_title}》的完整正文。
-
-【基本要求】
-- 建议字数：约 {target_word_count} 字（允许 ±15% 的自然浮动，以情节自然推进与完整收束为准）
-- 叙事视角：{narrative_perspective}
-</task>
-
-<outline priority="P0">
-【本章大纲 - 必须遵循】
-{chapter_outline}
-</outline>
-
-<recent_context priority="P1">
-【最近章节规划 - 故事脉络参考】
-{recent_chapters_context}
-</recent_context>
-
-<continuation priority="P0">
-【衔接锚点 - 必须承接】
-上一章完整正文：
-「{continuation_point}」
-
-【🔴 上一章已完成剧情（禁止重复！）】
-{previous_chapter_summary}
-
-⚠️ 严重警告：
-1. 上述"已完成剧情"和"衔接锚点"是**已经写过的**内容
-2. 本章必须推进到**新的情节点**，绝对不能重新叙述已经发生的事件
-3. 本章应承接上一章最后的情境继续推进，不要复述上一章完整正文
-4. 如果上一章以对话或场景结束，请从结束后的动作、反应或场景转换开始
-</continuation>
-
-<characters priority="P1">
-【本章角色 - 请严格遵循角色设定】
-{characters_info}
-
-⚠️ 角色互动须知：
-- 角色之间的对话和行为必须符合其关系设定（如师徒、敌对等）
-- 涉及组织的情节须体现角色在组织中的身份和职位
-</characters>
-
-<foreshadow_reminders priority="P1">
-【🎯 伏笔提醒 - 需关注】
-{foreshadow_reminders}
-</foreshadow_reminders>
-
-<memory priority="P2">
-【相关记忆 - 参考】
-{relevant_memories}
-</memory>
-
-<constraints>
-【必须遵守】
-✅ 严格按照大纲推进情节
-✅ 自然承接上一章结尾，不重复已发生事件
-✅ 保持角色性格、说话方式一致
-✅ 角色互动须符合关系设定（师徒、朋友、敌对等）
-✅ 组织相关情节须体现成员身份和职位层级
-✅ 篇幅按情节推进自然收束（目标约 {target_word_count} 字，±15% 内自然浮动，不强行凑字或硬性截断）
-✅ 如有伏笔提醒，请在本章中适当埋入或回收相应伏笔
-✅ 角色对话语气、称谓须贴合其年龄、阅历、社会地位与师门/血缘/官职辈分；世界规则与战力边界须内化为动作、体感与环境细节
-
-【🔴 反重复特别指令】
-✅ 检查本章开篇是否与"衔接锚点"内容重复
-✅ 检查本章情节是否与"上一章已完成剧情"重复
-✅ 确保本章推进到了大纲中规划的新事件
-
-【禁止事项】
-❌ 输出章节标题、序号等元信息
-❌ 使用"总之"、"综上所述"等AI常见总结语
-❌ 在结尾处使用开放式反问
-❌ 添加作者注释或创作说明
-❌ 重复叙述上一章已发生的事件（包括环境描写、心理活动）
-❌ 在开篇使用"接上回"、"书接上文"等套话
-❌ 原句照抄世界规则/设定参数或非剧情必需反复报年龄、成数、比例、境界
-❌ 使用震惊体/透视眼报修为、高频机械对话标签（如连续“淡淡道”“冷冷道”）或无依据降智/脸谱化抹黑配角
-❌ 为凑足字数而注水，或在情节未完时生硬截断
-</constraints>
-
-<output>
-【输出规范】
-直接输出小说正文内容，从故事场景或动作开始。
-无需任何前言、后记或解释性文字。
-
-现在开始创作：
-</output>"""
+    # 已从系统目录下架、但旧库可能仍有用户自定义记录的章节模板键（运行时只读回退用）
+    LEGACY_CHAPTER_GENERATION_KEYS = (
+        "CHAPTER_GENERATION_ONE_TO_MANY",
+        "CHAPTER_GENERATION_ONE_TO_MANY_NEXT",
+        "CHAPTER_GENERATION_ONE_TO_ONE",
+        "CHAPTER_GENERATION_ONE_TO_ONE_NEXT",
+    )
 
     # 单个角色生成提示词 V2（RTCO框架）
     SINGLE_CHARACTER_GENERATION = """<system>
@@ -2921,6 +2688,196 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 }}
 </output>"""
 
+    # ========== 章节生成：条件区块渲染与旧自定义模板回退 ==========
+
+    @classmethod
+    def build_chapter_previous_context_block(
+        cls,
+        outline_mode: str,
+        continuation_point: Optional[str],
+        previous_chapter_summary: Optional[str],
+        recent_chapters_context: Optional[str],
+    ) -> str:
+        """构建"承接上一章"条件区块：无前文时整体为空串（不留空标签）。
+
+        首章（既无锚点也无摘要）返回 ""，由模板内联占位符直接落空；
+        后续章返回「衔接锚点 + 上一章概要 + 最近章节摘要 + 衔接硬规则」。
+        """
+        anchor = (continuation_point or "").strip()
+        summary = (previous_chapter_summary or "").strip()
+        recent = (recent_chapters_context or "").strip()
+        if not anchor and not summary:
+            return ""
+
+        body_parts = []
+        if anchor:
+            body_parts.append(
+                "【衔接锚点 - 必须承接】\n"
+                f"上一章尾段：\n「{anchor}」"
+            )
+        if summary:
+            body_parts.append(
+                '<previous_chapter_summary priority="P1">\n'
+                f"【上一章剧情概要】\n{summary}\n"
+                "</previous_chapter_summary>"
+            )
+        if recent:
+            body_parts.append(
+                '<recent_context priority="P1">\n'
+                f"【最近章节摘要 - 故事脉络参考】\n{recent}\n"
+                "</recent_context>"
+            )
+        body_parts.append(CONTINUITY_GUARDRAILS)
+        return (
+            '<previous_context priority="P0">\n'
+            + "\n\n".join(body_parts)
+            + "\n</previous_context>"
+        )
+
+    @classmethod
+    def build_reference_knowledge_block(cls, reference_knowledge: Optional[str]) -> str:
+        """构建外部参考知识区块（okf-grid 预留槽位）：空白时返回空串。"""
+        text = (reference_knowledge or "").strip()
+        if not text:
+            return ""
+        return (
+            '<reference_knowledge priority="P2">\n'
+            f"【外部参考资料 - 仅作背景，勿原句照抄】\n{text}\n"
+            "</reference_knowledge>"
+        )
+
+    @classmethod
+    async def get_chapter_generation_template(
+        cls,
+        outline_mode: str,
+        has_previous: bool,
+        user_id: Optional[str] = None,
+        db: Any = None,
+    ) -> tuple:
+        """解析章节生成模板：用户自定义 CHAPTER_GENERATION → 用户自定义旧 key → 系统默认。
+
+        Returns:
+            (template_content, resolved_key)
+        """
+        if not user_id or db is None:
+            return cls.CHAPTER_GENERATION, "CHAPTER_GENERATION"
+
+        if outline_mode == "one-to-one":
+            legacy_key = (
+                "CHAPTER_GENERATION_ONE_TO_ONE_NEXT"
+                if has_previous
+                else "CHAPTER_GENERATION_ONE_TO_ONE"
+            )
+        else:
+            legacy_key = (
+                "CHAPTER_GENERATION_ONE_TO_MANY_NEXT"
+                if has_previous
+                else "CHAPTER_GENERATION_ONE_TO_MANY"
+            )
+
+        from sqlalchemy import select
+
+        from app.models.prompt_template import PromptTemplate
+        from app.logger import get_logger
+
+        logger = get_logger(__name__)
+
+        # 单次查询取全部候选，避免串行 get_template 的多次往返与 INFO 噪音
+        result = await db.execute(
+            select(PromptTemplate).where(
+                PromptTemplate.user_id == user_id,
+                PromptTemplate.template_key.in_(["CHAPTER_GENERATION", legacy_key]),
+                PromptTemplate.is_active == True,  # noqa: E712
+            )
+        )
+        rows = {row.template_key: row for row in result.scalars().all()}
+
+        unified = rows.get("CHAPTER_GENERATION")
+        if unified is not None:
+            return unified.template_content, "CHAPTER_GENERATION"
+
+        legacy = rows.get(legacy_key)
+        if legacy is not None:
+            logger.warning(
+                f"⚠️ 检测到已下架的章节模板自定义记录，按只读回退继续生效: "
+                f"user_id={user_id}, template_key={legacy_key} → 建议迁移到 CHAPTER_GENERATION"
+            )
+            return legacy.template_content, legacy_key
+
+        return cls.CHAPTER_GENERATION, "CHAPTER_GENERATION"
+
+    @classmethod
+    async def render_chapter_generation_prompt(
+        cls,
+        *,
+        outline_mode: str,
+        project_title: str,
+        genre: str,
+        chapter_number: int,
+        chapter_title: str,
+        chapter_outline: str,
+        target_word_count: int,
+        narrative_perspective: str,
+        characters_info: str,
+        foreshadow_reminders: str = "",
+        relevant_memories: str = "",
+        continuation_point: Optional[str] = None,
+        previous_chapter_content: Optional[str] = None,
+        previous_chapter_summary: Optional[str] = None,
+        recent_chapters_context: Optional[str] = None,
+        reference_knowledge: Optional[str] = None,
+        user_id: Optional[str] = None,
+        db: Any = None,
+        content_language: Optional[GenerationLanguage] = None,
+    ) -> str:
+        """章节正文生成的唯一提示词入口（1-1 / 1-N × 首章 / 后续章）。
+
+        统一模板走条件区块渲染；命中旧自定义 key 时按旧占位符兼容渲染
+        （1-N NEXT 用 continuation_point，1-1 NEXT 用 previous_chapter_content，两者同源）。
+        """
+        anchor = (continuation_point or "").strip() or (previous_chapter_content or "").strip()
+        has_previous = bool(anchor or (previous_chapter_summary or "").strip())
+
+        template, resolved_key = await cls.get_chapter_generation_template(
+            outline_mode, has_previous, user_id, db
+        )
+
+        kwargs = dict(
+            project_title=project_title,
+            genre=genre,
+            chapter_number=chapter_number,
+            chapter_title=chapter_title,
+            chapter_outline=chapter_outline,
+            target_word_count=target_word_count,
+            narrative_perspective=narrative_perspective,
+            characters_info=characters_info,
+            foreshadow_reminders=foreshadow_reminders or "暂无需要关注的伏笔",
+            relevant_memories=relevant_memories or "暂无相关记忆",
+            continuation_point=anchor,
+            previous_chapter_content=anchor,
+            previous_chapter_summary=(previous_chapter_summary or "").strip()
+            or ("（无上一章摘要）" if has_previous else ""),
+            recent_chapters_context=(recent_chapters_context or "").strip(),
+        )
+
+        if resolved_key == "CHAPTER_GENERATION":
+            kwargs["previous_context_block"] = cls.build_chapter_previous_context_block(
+                outline_mode=outline_mode,
+                continuation_point=anchor,
+                previous_chapter_summary=previous_chapter_summary,
+                recent_chapters_context=recent_chapters_context,
+            )
+            kwargs["reference_knowledge_block"] = cls.build_reference_knowledge_block(
+                reference_knowledge
+            )
+            rendered = cls.format_prompt(template, content_language=content_language, **kwargs)
+            # 空条件区块落空后不留悬挂空行：仅收敛 3 个以上连续换行
+            while "\n\n\n" in rendered:
+                rendered = rendered.replace("\n\n\n", "\n\n")
+            return rendered
+
+        return cls.format_prompt(template, content_language=content_language, **kwargs)
+
     @staticmethod
     def format_prompt(template: str, content_language: Optional[GenerationLanguage] = None, **kwargs) -> str:
         """
@@ -2950,6 +2907,19 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
         # Phase 1b：职业体系已退役，旧自定义模板若残留 {chapter_careers} 占位符补空串，避免 KeyError
         if "{chapter_careers}" in template and "chapter_careers" not in kwargs:
             kwargs["chapter_careers"] = ""
+        # Phase 2：章节生成条件区块与旧模板占位符兜底（预览只传部分参数时也不能渲染失败）
+        for optional_placeholder in (
+            "previous_context_block",
+            "reference_knowledge_block",
+            "continuity_guardrails_block",
+            "previous_chapter_content",
+            "previous_chapter_summary",
+            "recent_chapters_context",
+            "continuation_point",
+        ):
+            token = "{" + optional_placeholder + "}"
+            if token in template and optional_placeholder not in kwargs:
+                kwargs[optional_placeholder] = ""
         try:
             rendered = template.format(**kwargs)
         except KeyError as e:
@@ -3290,35 +3260,13 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                              "all_chapters_brief", "recent_plot", "memory_context", "mcp_references", 
                              "plot_stage_instruction", "start_chapter", "end_chapter", "story_direction", "requirements"]
             },
-            "CHAPTER_GENERATION_ONE_TO_MANY": {
-                "name": "章节创作-1-N模式（第1章）",
+            "CHAPTER_GENERATION": {
+                "name": "章节创作",
                 "category": "章节创作",
-                "description": "1-N模式：根据大纲创作章节内容（用于第1章，无前置章节）",
+                "description": "按大纲创作章节正文（首章/后续章、1-1/1-N 由条件区块自动渲染）",
                 "parameters": ["project_title", "genre", "chapter_number", "chapter_title", "chapter_outline",
-                             "target_word_count", "narrative_perspective", "characters_info"]
-            },
-            "CHAPTER_GENERATION_ONE_TO_MANY_NEXT": {
-                "name": "章节创作-1-N模式（第2章及以后）",
-                "category": "章节创作",
-                "description": "1-N模式：基于前置章节内容创作新章节（用于第2章及以后）",
-                "parameters": ["project_title", "genre", "chapter_number", "chapter_title", "chapter_outline",
-                             "target_word_count", "narrative_perspective", "characters_info", "continuation_point",
-                             "foreshadow_reminders", "relevant_memories", "story_skeleton", "previous_chapter_summary"]
-            },
-            "CHAPTER_GENERATION_ONE_TO_ONE": {
-                "name": "章节创作-1-1模式（第1章）",
-                "category": "章节创作",
-                "description": "1-1模式：章节创作（用于第1章，无前置章节）",
-                "parameters": ["project_title", "genre", "chapter_number", "chapter_title", "chapter_outline",
-                             "target_word_count", "narrative_perspective", "characters_info"]
-            },
-            "CHAPTER_GENERATION_ONE_TO_ONE_NEXT": {
-                "name": "章节创作-1-1模式（第2章及以后）",
-                "category": "章节创作",
-                "description": "1-1模式：基于上一章内容创作新章节（用于第2章及以后）",
-                "parameters": ["project_title", "genre", "chapter_number", "chapter_title", "chapter_outline",
-                             "target_word_count", "narrative_perspective", "previous_chapter_content",
-                             "characters_info", "foreshadow_reminders", "relevant_memories"]
+                               "target_word_count", "narrative_perspective", "characters_info",
+                               "foreshadow_reminders", "relevant_memories"]
             },
             "CHAPTER_REGENERATION_SYSTEM": {
                 "name": "章节重写系统提示",
