@@ -64,7 +64,7 @@ async def test_content_filter_fails_fast_through_real_stream():
 
     with pytest.raises(ApiError) as ei:
         await svc.call_with_json_retry(
-            prompt="生成角色", expected_type="object", max_retries=3, auto_mcp=False
+            prompt="生成角色", expected_type="object", max_retries=3
         )
 
     assert ei.value.code == "ai.content_filtered"
@@ -81,7 +81,7 @@ async def test_length_fails_fast_through_real_stream():
 
     with pytest.raises(ApiError) as ei:
         await svc.call_with_json_retry(
-            prompt="生成角色", expected_type="object", max_retries=3, auto_mcp=False
+            prompt="生成角色", expected_type="object", max_retries=3
         )
 
     assert ei.value.code == "ai.output_truncated"
@@ -98,7 +98,7 @@ async def test_empty_content_with_stop_still_retries_with_unchanged_message():
 
     with pytest.raises(ValueError) as ei:
         await svc.call_with_json_retry(
-            prompt="生成角色", expected_type="object", max_retries=max_retries, auto_mcp=False
+            prompt="生成角色", expected_type="object", max_retries=max_retries
         )
 
     assert not isinstance(ei.value, ApiError)
@@ -115,7 +115,7 @@ async def test_generate_text_stream_writes_finish_reason_to_sink():
 
     chunks = []
     async for chunk in svc.generate_text_stream(
-        prompt="生成", auto_mcp=False, finish_sink=sink
+        prompt="生成", finish_sink=sink
     ):
         chunks.append(chunk)
 
@@ -131,7 +131,7 @@ async def test_generate_text_stream_without_sink_unchanged():
     svc = _make_service(rec)
 
     chunks = []
-    async for chunk in svc.generate_text_stream(prompt="生成", auto_mcp=False):
+    async for chunk in svc.generate_text_stream(prompt="生成"):
         chunks.append(chunk)
 
     assert chunks == ["你好"]
@@ -146,7 +146,7 @@ async def test_generate_text_stream_sink_written_on_error_path():
     sink: dict = {}
 
     with pytest.raises(RuntimeError):
-        async for _ in svc.generate_text_stream(prompt="生成", auto_mcp=False, finish_sink=sink):
+        async for _ in svc.generate_text_stream(prompt="生成", finish_sink=sink):
             pass
 
     assert sink.get("finish_reason") == "stop"

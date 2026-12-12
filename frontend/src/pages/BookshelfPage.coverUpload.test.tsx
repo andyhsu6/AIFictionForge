@@ -37,7 +37,6 @@ function renderBookshelf(
         onOpenExportModal={vi.fn()}
         onGoSettings={vi.fn()}
         onStartWizard={vi.fn()}
-        onOpenInspiration={vi.fn()}
         onEnterProject={vi.fn()}
         onDeleteProject={vi.fn()}
         onGenerateCover={vi.fn()}
@@ -197,7 +196,6 @@ describe('BookshelfPage custom cover upload', () => {
           onOpenExportModal={vi.fn()}
           onGoSettings={vi.fn()}
           onStartWizard={vi.fn()}
-          onOpenInspiration={vi.fn()}
           onEnterProject={vi.fn()}
           onDeleteProject={vi.fn()}
           onGenerateCover={vi.fn()}

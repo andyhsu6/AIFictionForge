@@ -57,7 +57,6 @@ class AutoOrganizationService:
         existing_organizations: List[Dict[str, Any]],
         db: AsyncSession,
         user_id: str,
-        enable_mcp: bool
     ) -> Dict[str, Any]:
         """生成组织详细信息"""
         
@@ -93,7 +92,6 @@ class AutoOrganizationService:
             organization_data = await self.ai_service.call_with_json_retry(
                 prompt=prompt,
                 max_retries=3,
-                auto_mcp=enable_mcp,
             )
             
             org_name = organization_data.get('name', '未知')
@@ -234,7 +232,6 @@ class AutoOrganizationService:
         outline_data_list: list,
         db: AsyncSession,
         user_id: str = None,
-        enable_mcp: bool = True,
         progress_callback: Optional[Callable[[str], Awaitable[None]]] = None
     ) -> Dict[str, Any]:
         """
@@ -383,7 +380,6 @@ class AutoOrganizationService:
                     existing_organizations=existing_organizations,
                     db=db,
                     user_id=user_id,
-                    enable_mcp=enable_mcp
                 )
                 
                 # 确保使用大纲中的组织名称

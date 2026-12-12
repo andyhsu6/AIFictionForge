@@ -24,7 +24,6 @@ from app.models.chapter import Chapter
 from app.models.character import Character
 from app.models.career import Career, CharacterCareer
 from app.models.foreshadow import Foreshadow
-from app.models.mcp_plugin import MCPPlugin
 from app.models.outline import Outline
 from app.models.project import Project
 from app.models.project_default_style import ProjectDefaultStyle
@@ -47,7 +46,7 @@ from app.schemas.book_import import (
 )
 from app.services.ai_service import (
     AIService,
-    create_user_ai_service_with_mcp,
+    create_user_ai_service,
 )
 from app.services.import_validators import (
     WORLD_EXTRACTION_NOT_MENTIONED,
@@ -2858,14 +2857,10 @@ class BookImportService:
             db.add(user_settings)
             await db.flush()
 
-        mcp_result = await db.execute(select(MCPPlugin).where(MCPPlugin.user_id == user_id))
-        mcp_plugins = mcp_result.scalars().all()
-        enable_mcp = any(plugin.enabled for plugin in mcp_plugins) if mcp_plugins else False
-
         if not user_settings.api_key:
             raise ApiError(code="validation.ai_config_missing", detail="未配置AI Key，无法执行拆书反向生成")
 
-        return create_user_ai_service_with_mcp(
+        return create_user_ai_service(
             api_provider=user_settings.api_provider,
             api_key=user_settings.api_key,
             api_base_url=user_settings.api_base_url or "",
@@ -2875,7 +2870,6 @@ class BookImportService:
             user_id=user_id,
             db_session=db,
             system_prompt=user_settings.system_prompt,
-            enable_mcp=enable_mcp,
         )
 
     async def _run_post_import_wizard_generation(
@@ -4549,7 +4543,6 @@ class BookImportService:
                     temperature=0.1,
                     max_tokens=8192,
                     max_retries=3,
-                    auto_mcp=False,
                     reasoning_effort="low",
                     expected_type="object",
                     validator=lambda payload: validate_style_profile(
@@ -4581,7 +4574,6 @@ class BookImportService:
                             temperature=0.1,
                             max_tokens=8192,
                             max_retries=3,
-                            auto_mcp=False,
                             reasoning_effort="low",
                             expected_type="object",
                             validator=lambda payload, txt=batch_item.text: validate_batch_observation(
@@ -4631,7 +4623,6 @@ class BookImportService:
                         temperature=0.1,
                         max_tokens=8192,
                         max_retries=3,
-                        auto_mcp=False,
                         reasoning_effort="low",
                         expected_type="object",
                         validator=lambda payload: validate_style_profile(
@@ -4656,7 +4647,6 @@ class BookImportService:
                         temperature=0.1,
                         max_tokens=8192,
                         max_retries=3,
-                        auto_mcp=False,
                         reasoning_effort="low",
                         expected_type="object",
                         validator=lambda payload: validate_style_profile(

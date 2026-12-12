@@ -676,11 +676,10 @@ def _log_budget_capability_failure(exc: BaseException, *, model: Optional[str], 
 
 def _build_generation_system_prompt(
     style_content: Optional[str],
-    skill_key: Optional[str],
     *,
     log_prefix: str = "",
 ) -> Optional[str]:
-    """统一构建章节生成系统提示词：本书文笔画像优先级高于任何 Skill。
+    """统一构建章节生成系统提示词。
 
     语感锚点段仅保留在 User Prompt 近因尾块（`_append_style_tail`），这里先通过
     `strip_anchor_block` 剥离，既避免双份冗余，也防止“未选风格仅开锚点”时输出空风格块。
@@ -697,41 +696,6 @@ def _build_generation_system_prompt(
 确保在整个章节创作过程中始终保持风格的一致性。"""
         )
         logger.info(f"{log_prefix}已将写作风格注入系统提示词（{len(stripped_style)}字符）")
-
-    if skill_key:
-        try:
-            from app.services.skill_loader import get_all_skills_cached
-
-            skills = get_all_skills_cached()
-            skill = next((s for s in skills if s["template_key"] == skill_key), None)
-            if skill:
-                skill_content = skill["content"]
-                skill_name = skill["template_name"]
-                if stripped_style:
-                    parts.append(
-                        f"""【⚡ Skill 辅助参考：{skill_name}】
-
-{skill_content}
-
-⚠️ 优先级与输出边界：
-1. 句式长短、段落呼吸感、语言质地、人称视角与本书语言指纹一律以上方「本书写作风格要求」为最高准则，严禁套用与本书文风冲突的短句拆段规则或删去原作者高频语感词。
-2. 只吸收其中有益的去 AI 腔或写作技法，严禁输出 Skill 自带的检测报告、统计表格或目录结构模板，只输出小说正文。"""
-                    )
-                else:
-                    parts.append(
-                        f"""【⚡ Skill 工作流：{skill_name}】
-
-{skill_content}
-
-⚠️ 请遵循上述 Skill 中的写作技法进行创作；只输出小说正文，严禁输出检测报告、统计表格或目录结构模板。"""
-                    )
-                logger.info(
-                    f"⚡ {log_prefix}已将 Skill '{skill_name}' 注入系统提示词（{len(skill_content)}字符）"
-                )
-            else:
-                logger.warning(f"⚠️ {log_prefix}未找到 Skill: {skill_key}")
-        except Exception as skill_err:
-            logger.warning(f"⚠️ {log_prefix}加载 Skill 失败: {skill_err}")
 
     return "\n\n".join(parts) if parts else None
 
@@ -2588,7 +2552,6 @@ async def generate_chapter_content_stream(
     target_word_count = generate_request.target_word_count or 3000
     custom_model = generate_request.model if hasattr(generate_request, 'model') else None
     temp_narrative_perspective = generate_request.narrative_perspective if hasattr(generate_request, 'narrative_perspective') else None
-    skill_key = generate_request.skill_key if hasattr(generate_request, 'skill_key') else None
     enable_contract_l2 = bool(getattr(generate_request, "enable_contract_l2", False))
     # 预先验证章节存在性（使用临时会话）
     async for temp_db in get_db(request):
@@ -2899,9 +2862,9 @@ async def generate_chapter_content_stream(
                 
                 logger.info(f"开始AI流式创作章节 {chapter_id}")
                 
-                # 🎨 统一注入写作风格与可选 Skill（文笔画像始终高于 Skill 默认习惯）
+                # 🎨 统一注入写作风格
                 system_prompt_with_style = _build_generation_system_prompt(
-                    style_content, skill_key, log_prefix="✅ "
+                    style_content, log_prefix="✅ "
                 )
                 
                 # 🔢 输出预算：单一来源（按**实际探测到的**上下文窗口剩余给足上限），
@@ -2981,7 +2944,6 @@ async def generate_chapter_content_stream(
                     "system_prompt": system_prompt_with_style,
                     "tool_choice": "required",
                     "max_tokens": calculated_max_tokens,
-                    "auto_mcp": bool(generate_request.enable_mcp),
                     "finish_sink": finish_sink,
                     "reasoning_effort": generate_request.reasoning_effort,
                 }
@@ -3083,7 +3045,6 @@ async def generate_chapter_content_stream(
                     topup_kwargs["max_tokens"] = top_up_max_tokens(
                         len(full_content), target_word_count, calculated_max_tokens
                     )
-                    topup_kwargs["auto_mcp"] = False
                     try:
                         async for chunk in user_ai_service.generate_text_stream(**topup_kwargs):
                             full_content += chunk
@@ -3313,10 +3274,8 @@ async def generate_chapter_content_background(
             "chapter_id": chapter_id,
             "style_id": generate_request.style_id,
             "target_word_count": generate_request.target_word_count or 3000,
-            "enable_mcp": generate_request.enable_mcp,
             "model": generate_request.model,
             "narrative_perspective": generate_request.narrative_perspective,
-            "skill_key": generate_request.skill_key,
             "content_language": generate_request.content_language,
             "style_anchor_enabled": generate_request.style_anchor_enabled,
             "style_anchor_chars": generate_request.style_anchor_chars,
@@ -3349,10 +3308,8 @@ async def generate_chapter_content_background(
                         "chapter_id": chapter_id,
                         "style_id": generate_request.style_id,
                         "target_word_count": generate_request.target_word_count or 3000,
-                        "enable_mcp": generate_request.enable_mcp,
                         "model": generate_request.model,
                         "narrative_perspective": generate_request.narrative_perspective,
-                        "skill_key": generate_request.skill_key,
                         "content_language": generate_request.content_language,
                         "style_anchor_enabled": generate_request.style_anchor_enabled,
                         "style_anchor_chars": generate_request.style_anchor_chars,
@@ -3790,7 +3747,6 @@ async def generate_chapter_content_background_legacy(
             "chapter_id": chapter_id,
             "style_id": generate_request.style_id,
             "target_word_count": generate_request.target_word_count or 3000,
-            "enable_mcp": generate_request.enable_mcp,
             "model": generate_request.model,
             "narrative_perspective": generate_request.narrative_perspective,
             "content_language": generate_request.content_language,
@@ -3824,7 +3780,6 @@ async def generate_chapter_content_background_legacy(
                         "chapter_id": chapter_id,
                         "style_id": generate_request.style_id,
                         "target_word_count": generate_request.target_word_count or 3000,
-                        "enable_mcp": generate_request.enable_mcp,
                         "model": generate_request.model,
                         "narrative_perspective": generate_request.narrative_perspective,
                         "content_language": generate_request.content_language,
@@ -4054,9 +4009,7 @@ async def _run_chapter_generation_bg(
     target_word_count = task_input.get("target_word_count", 3000)
     custom_model = task_input.get("model")
     temp_narrative_perspective = task_input.get("narrative_perspective")
-    enable_mcp = task_input.get("enable_mcp", True)
     reasoning_effort = task_input.get("reasoning_effort")
-    skill_key = task_input.get("skill_key")
     enable_contract_l2 = bool(task_input.get("enable_contract_l2", False))
     write_lock = await get_db_write_lock(user_id)
 
@@ -4268,7 +4221,7 @@ async def _run_chapter_generation_bg(
     await tracker.preparing("准备AI提示词...")
 
     system_prompt_with_style = _build_generation_system_prompt(
-        style_content, skill_key, log_prefix="后台生成 - "
+        style_content, log_prefix="后台生成 - "
     )
 
     # 输出预算单一来源：按**实际探测到的**上下文窗口剩余给足上限（见 plan_output_budget）
@@ -4343,7 +4296,6 @@ async def _run_chapter_generation_bg(
         "system_prompt": system_prompt_with_style,
         "tool_choice": "required",
         "max_tokens": calculated_max_tokens,
-        "auto_mcp": bool(enable_mcp),
         "finish_sink": finish_sink,
         "reasoning_effort": reasoning_effort,
     }
@@ -4426,7 +4378,6 @@ async def _run_chapter_generation_bg(
         topup_kwargs["max_tokens"] = top_up_max_tokens(
             len(full_content), target_word_count, calculated_max_tokens
         )
-        topup_kwargs["auto_mcp"] = False
         try:
             async for chunk in ai_service.generate_text_stream(**topup_kwargs):
                 full_content += chunk
@@ -5319,7 +5270,7 @@ async def batch_generate_chapters_in_order(
     
     logger.info(f"📦 创建批量生成任务: {batch_id}, 章节: 第{start_number}-{end_number}章, 预估耗时: {estimated_time}分钟")
     
-    # 启动后台批量生成任务，传递model参数和skill_key
+    # 启动后台批量生成任务，传递model参数
     # 用持有引用的 create_task 替代 BackgroundTasks：后者在进程被杀时会连同
     # 正在执行的批量协程一起丢失且无任何清理（done-callback 负责兜底置 failed）
     _spawn_batch_generation(
@@ -5327,8 +5278,6 @@ async def batch_generate_chapters_in_order(
             batch_id=batch_id,
             user_id=user_id,
             custom_model=batch_request.model,
-            skill_key=batch_request.skill_key,
-            enable_mcp=batch_request.enable_mcp,
             narrative_perspective=batch_request.narrative_perspective,
             content_language=batch_request.content_language,
             reasoning_effort=batch_request.reasoning_effort,
@@ -5599,8 +5548,6 @@ async def execute_batch_generation_in_order(
     user_id: str,
     ai_service: Optional[AIService] = None,
     custom_model: Optional[str] = None,
-    skill_key: Optional[str] = None,
-    enable_mcp: bool = True,
     narrative_perspective: Optional[str] = None,
     content_language: Optional[str] = None,
     reasoning_effort: Optional[str] = None,
@@ -5827,9 +5774,7 @@ async def execute_batch_generation_in_order(
                             write_lock=write_lock,
                             custom_model=custom_model,
                             previous_summary_context=last_generated_summary,
-                            skill_key=skill_key,
                             batch_id=batch_id,
-                            enable_mcp=enable_mcp,
                             temp_narrative_perspective=narrative_perspective,
                             content_language=content_language,
                             anchor_override=task.anchor_settings,
@@ -6265,9 +6210,7 @@ async def generate_single_chapter_for_batch(
     write_lock: Lock,
     custom_model: Optional[str] = None,
     previous_summary_context: Optional[str] = None,
-    skill_key: Optional[str] = None,
     batch_id: Optional[str] = None,
-    enable_mcp: bool = True,
     temp_narrative_perspective: Optional[str] = None,
     content_language: Optional[str] = None,
     anchor_override: Optional[dict] = None,
@@ -6487,9 +6430,9 @@ async def generate_single_chapter_for_batch(
         language=generation_language,
     )
     
-    # 🎨 将写作风格 / Skill 注入到系统提示词（批量生成，文笔画像优先于 Skill）
+    # 🎨 将写作风格注入到系统提示词（批量生成）
     system_prompt_with_style = _build_generation_system_prompt(
-        style_content, skill_key, log_prefix="批量生成 - "
+        style_content, log_prefix="批量生成 - "
     )
     
     # 🔢 输出预算：单一来源（按**实际探测到的**上下文窗口剩余给足上限），
@@ -6567,7 +6510,6 @@ async def generate_single_chapter_for_batch(
         "system_prompt": system_prompt_with_style,
         "tool_choice": "required",
         "max_tokens": calculated_max_tokens,
-        "auto_mcp": bool(enable_mcp),
         "finish_sink": finish_sink,
         "reasoning_effort": reasoning_effort,
     }
@@ -6639,7 +6581,6 @@ async def generate_single_chapter_for_batch(
         topup_kwargs["max_tokens"] = top_up_max_tokens(
             len(full_content), target_word_count, calculated_max_tokens
         )
-        topup_kwargs["auto_mcp"] = False
         try:
             async for chunk in ai_service.generate_text_stream(**topup_kwargs):
                 full_content += chunk

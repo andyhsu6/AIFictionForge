@@ -440,7 +440,6 @@ async def test_call_with_json_retry_forwards_reasoning_effort_and_retries_503(mo
     result = await svc.call_with_json_retry(
         prompt="原始任务",
         max_retries=3,
-        auto_mcp=False,
         reasoning_effort="low",
     )
     assert result == {"ok": True}
@@ -478,7 +477,6 @@ async def test_call_with_json_retry_retries_transport_disconnect(monkeypatch):
     result = await svc.call_with_json_retry(
         prompt="原始任务",
         max_retries=3,
-        auto_mcp=False,
         reasoning_effort="low",
     )
     assert result == {"ok": True}
@@ -514,7 +512,7 @@ async def test_call_with_json_retry_discards_partial_chunks_and_respects_max_ret
         yield '{"clean": true}'
 
     svc.generate_text_stream = _partial_then_ok
-    assert await svc.call_with_json_retry(prompt="任务", max_retries=3, auto_mcp=False) == {"clean": True}
+    assert await svc.call_with_json_retry(prompt="任务", max_retries=3) == {"clean": True}
     assert attempts == 2
 
     # 2. 连续断连耗尽 max_retries 正常抛出 RemoteProtocolError
@@ -529,7 +527,7 @@ async def test_call_with_json_retry_discards_partial_chunks_and_respects_max_ret
 
     svc.generate_text_stream = _always_disconnect
     with pytest.raises(httpx.RemoteProtocolError):
-        await svc.call_with_json_retry(prompt="任务", max_retries=2, auto_mcp=False)
+        await svc.call_with_json_retry(prompt="任务", max_retries=2)
     assert fail_attempts == 2
 
     # 3. 401 非瞬时错误不重试
@@ -545,5 +543,5 @@ async def test_call_with_json_retry_discards_partial_chunks_and_respects_max_ret
 
     svc.generate_text_stream = _unauthorized
     with pytest.raises(httpx.HTTPStatusError):
-        await svc.call_with_json_retry(prompt="任务", max_retries=3, auto_mcp=False)
+        await svc.call_with_json_retry(prompt="任务", max_retries=3)
     assert auth_attempts == 1

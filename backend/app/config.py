@@ -112,7 +112,6 @@ class Settings(BaseSettings):
     allowed_ai_hosts: str = ""
     
     # MCP配置
-    mcp_max_rounds: int = 3  # MCP工具调用最大轮数（全局统一控制）
 
     # 单回合（用户发一句话到出结果）墙钟上限，单位秒；超时由取消链路收口成
     # 「已超过上限，已自动停止」而不是无限转圈。<=0 表示不设预算（回滚开关）。issue #257

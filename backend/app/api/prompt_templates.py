@@ -57,21 +57,17 @@ async def get_all_templates(
     
     query = query.order_by(PromptTemplate.category, PromptTemplate.template_key)
     
+    valid_system_keys = {t["template_key"] for t in PromptService.get_all_system_templates()}
     result = await db.execute(query)
-    templates = result.scalars().all()
+    templates = [t for t in result.scalars().all() if t.template_key in valid_system_keys]
     
-    # 获取所有分类
-    categories_result = await db.execute(
-        select(PromptTemplate.category)
-        .where(PromptTemplate.user_id == user_id)
-        .distinct()
-    )
-    categories = [c for c in categories_result.scalars().all() if c]
+    # 仅返回有效系统模板集合内的分类，静默过滤已下架模板幽灵行
+    categories = sorted({t.category for t in templates if t.category})
     
     return PromptTemplateListResponse(
         templates=templates,
         total=len(templates),
-        categories=sorted(categories)
+        categories=categories
     )
 
 
@@ -88,16 +84,17 @@ async def get_templates_by_category(
     if not user_id:
         raise ApiError(code="auth.unauthorized")
     
-    # 1. 查询用户自定义模板
+    # 1. 获取所有有效系统默认模板
+    system_templates = PromptService.get_all_system_templates()
+    valid_system_keys = {t["template_key"] for t in system_templates}
+    
+    # 2. 查询用户自定义模板（静默过滤已下架模板幽灵行）
     result = await db.execute(
         select(PromptTemplate)
         .where(PromptTemplate.user_id == user_id)
         .order_by(PromptTemplate.category, PromptTemplate.template_key)
     )
-    user_templates = result.scalars().all()
-    
-    # 2. 获取所有系统默认模板
-    system_templates = PromptService.get_all_system_templates()
+    user_templates = [t for t in result.scalars().all() if t.template_key in valid_system_keys]
     
     # 3. 构建用户自定义模板的键集合
     user_template_keys = {t.template_key for t in user_templates}
@@ -385,14 +382,15 @@ async def export_templates(
     if not user_id:
         raise ApiError(code="auth.unauthorized")
     
-    # 1. 查询用户自定义模板
+    # 1. 获取所有有效系统默认模板
+    system_templates = PromptService.get_all_system_templates()
+    valid_system_keys = {t["template_key"] for t in system_templates}
+    
+    # 2. 查询用户自定义模板（静默过滤已下架模板幽灵行）
     result = await db.execute(
         select(PromptTemplate).where(PromptTemplate.user_id == user_id)
     )
-    user_templates = result.scalars().all()
-    
-    # 2. 获取所有系统默认模板
-    system_templates = PromptService.get_all_system_templates()
+    user_templates = [t for t in result.scalars().all() if t.template_key in valid_system_keys]
     
     # 3. 构建用户自定义模板的键集合
     user_template_keys = {t.template_key for t in user_templates}

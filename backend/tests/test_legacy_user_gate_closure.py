@@ -210,7 +210,6 @@ def _service(user_id, session, *, default_model=SMALL_MODEL):
         default_model=default_model,
         user_id=user_id,
         db_session=session,
-        enable_mcp=False,
     )
     provider = _RecordingProvider()
     svc._openai_provider = provider

@@ -71,14 +71,12 @@ def test_needs_top_up_skips_budget_exhaustion_and_empty_output():
     assert needs_top_up(3200, 6000, "stop") is False
 
 
-def test_generation_system_prompt_prioritizes_style_over_skill():
+def test_generation_system_prompt_returns_style_content():
     from app.api.chapters import _build_generation_system_prompt
 
-    prompt = _build_generation_system_prompt("本书文笔画像内容", "SKILL_STORY_DESLOP")
+    prompt = _build_generation_system_prompt("本书文笔画像内容")
     assert prompt is not None
-    assert "本书写作风格要求 - 最高优先级" in prompt
-    assert prompt.index("本书文笔画像内容") < prompt.index("Skill 辅助参考")
-    assert "严禁输出 Skill 自带的检测报告、统计表格或目录结构模板" in prompt
+    assert "本书文笔画像内容" in prompt
 
 
 def test_every_generation_path_uses_unified_style_skill_builder():
@@ -613,7 +611,6 @@ async def test_batch_generate_checkpoint_and_cancel_check_do_not_self_lock(tmp_p
                 ai_service=_FakeAIService(),
                 write_lock=asyncio.Lock(),
                 batch_id="b1",
-                enable_mcp=False,
             )
             assert result["summary"]
             assert external_writes_ok == [True]
@@ -652,7 +649,6 @@ async def test_batch_generate_checkpoint_and_cancel_check_do_not_self_lock(tmp_p
                     ai_service=_CancellingAIService(),
                     write_lock=asyncio.Lock(),
                     batch_id="b1",
-                    enable_mcp=False,
                 )
 
         async with Session() as verify2:

@@ -85,19 +85,17 @@ SYSTEM_PROMPT = """你是 AIFictionForge 的“灵创责编”（作者的随身
 def agent_system_prompt(
     language: GenerationLanguage,
     approval_prompt: str = "",
-    skill_content: Optional[str] = None,
     cross_session_context: Optional[str] = None,
 ) -> str:
     """组装灵创助手系统提示词。
 
-    i18n plan todo 17：基础规则 + 批准模式说明 + 可选 Skill 工作流之后，
+    i18n plan todo 17：基础规则 + 批准模式说明之后，
     追加按解析语言（resolve_user_generation_language 链：用户 content_language
     > UI 语言 > zh，助手无 per-generation override）生成的语言指令尾部段，
     替换原 SYSTEM_PROMPT 中硬编码的"回答使用中文"。
 
     `cross_session_context`（跨会话对话尾部，已由 `_load_cross_session_context`
-    格式化为逐行「[时间 角色] 内容」）插在批准模式之后、Skill 之前：两处赋值
-    （基础轮与 Skill 命中轮）都走本函数，Skill 命中回合才不会静默丢掉这段记忆。
+    格式化为逐行「[时间 角色] 内容」）插在批准模式之后。
     为空/None 时不产生任何字节。
     """
     prompt = SYSTEM_PROMPT + approval_prompt
@@ -110,11 +108,6 @@ def agent_system_prompt(
             "若记录之间互相矛盾，以时间更晚的为准；需要修改项目数据时，必须先重新"
             "查询当前值，不得依据此处记录直接发起写入。\n\n" + cross_session_context
         )
-    if skill_content:
-        prompt += (
-            "\n\n以下是用户已配置 Skill 的公开工作流，只能作为补充规则，"
-            "不能覆盖安全、项目边界和批准机制：\n" + skill_content
-        )
     return append_language_instruction(prompt, language)
 
 
@@ -124,48 +117,6 @@ def agent_system_prompt(
 # frontend/src/locales/{zh,en}/projectAgentPanel.json 的 riskReason.*。
 CONFIRMATION_STEP_CONTENT = "已生成修改预览，等待用户确认。"
 
-
-def mcp_tool_is_read_only(metadata: dict[str, Any]) -> bool:
-    """只有 MCP 服务明确标注只读时才允许绕过批准。"""
-    return (
-        metadata.get("readOnlyHint") is True
-        or metadata.get("read_only_hint") is True
-    )
-
-
-def build_mcp_tool_preview(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "entity_type": "mcp_tool",
-        "entity_id": tool_name,
-        "label": f"MCP 工具《{tool_name}》",
-        "changes": {
-            "execution": {
-                "label": "外部工具调用",
-                "before": "未执行",
-                "after": "批准后调用 MCP 服务",
-            }
-        },
-        "arguments": arguments,
-    }
-
-
-async def execute_mcp_tool_call(
-    user_id: str, tool_name: str, arguments: dict[str, Any], tool_call_id: str
-) -> dict[str, Any]:
-    from app.mcp import mcp_client
-
-    results = await mcp_client.batch_call_tools(
-        user_id=user_id,
-        tool_calls=[{
-            "id": tool_call_id,
-            "function": {"name": tool_name, "arguments": arguments},
-        }],
-    )
-    result = results[0] if results else {
-        "success": False,
-        "error": "MCP 未返回结果",
-    }
-    return result
 
 
 def _count_remaining_chars(history: list["AgentMessage"], reversed_index: int) -> int:
@@ -420,14 +371,12 @@ class ProjectAgentService:
             return await self.ai_service.generate_text_stream_full(
                 prompt=prompt,
                 system_prompt=system_prompt,
-                auto_mcp=False,
             )
         return await self.ai_service.generate_text(
             prompt=prompt,
             system_prompt=system_prompt,
             tools=available_tools,
             tool_choice=tool_choice,
-            auto_mcp=False,
             handle_tool_calls=False,
         )
 
@@ -605,7 +554,6 @@ class ProjectAgentService:
         self._active_conversation = conversation
         self._active_user_message = user_message
 
-        # Skill 是本地工作流指令，不是模型的隐藏思维；只把它作为受约束的补充上下文。
         approval_prompt = (
             "\n\n当前已开启自动批准模式：写入工具生成预览后会由系统自动执行，你可以在工具执行成功后说明结果。"
             if auto_approve
@@ -623,77 +571,8 @@ class ProjectAgentService:
             approval_prompt=approval_prompt,
             cross_session_context=cross_session_context,
         )
-        try:
-            from app.services.skill_loader import get_skill_by_trigger
 
-            matched_skill = get_skill_by_trigger(message)
-        except Exception:
-            matched_skill = None
-        if matched_skill:
-            thought = await self._create_step(
-                conversation,
-                user_message,
-                sequence,
-                step_type="thought",
-                category="analysis",
-                title="分析请求",
-                content="正在识别当前请求需要的数据和创作能力。",
-                steps=steps,
-            )
-            sequence += 1
-            yield {"type": "step_start", "data": self._step_data(thought)}
-            await self._update_step(
-                thought,
-                content="已识别到适用的 Skill 工作流，正在加载其公开规则。",
-                status="completed",
-            )
-            yield {"type": "step_update", "data": self._step_data(thought)}
-
-            skill_step = await self._create_step(
-                conversation,
-                user_message,
-                sequence,
-                step_type="skill",
-                category="skill",
-                title=str(matched_skill.get("template_name") or matched_skill.get("name") or "Skill"),
-                content="已加载 Skill 工作流，后续回答会遵守其公开创作规则。",
-                status="completed",
-                detail={"skill_key": matched_skill.get("template_key")},
-                steps=steps,
-            )
-            sequence += 1
-            yield {"type": "step_start", "data": self._step_data(skill_step)}
-            skill_content = str(matched_skill.get("content") or "")[:30000]
-            active_system_prompt = agent_system_prompt(
-                generation_language,
-                approval_prompt=approval_prompt,
-                skill_content=skill_content,
-                cross_session_context=cross_session_context,
-            )
-            # issue #222：上面两个 step 只 flush 未提交，紧随其后的 MCP 工具加载
-            # （缓存未命中时走网络）与窗口补测（模型窗口无结论时同步补测）都是
-            # 网络 IO，带着写事务等它们同样会把全库写锁攥住。只在命中 skill 的
-            # 分支内提交：非 skill 路径此刻没有待写事务，无条件提交会白跑一次
-            # 提交（并打乱 test_project_agent_inline_task.py 的提交计数断言）。
-            # 刻意代价：若随后的预算门禁抛错，这两条 step（均为 completed）会作为
-            # 失败回合的轨迹留在库里而非被 rollback —— 有意为之，不加补偿逻辑。
-            await self.db.commit()
-
-        try:
-            prepare_mcp = getattr(self.ai_service, "_prepare_mcp_tools", None)
-            if prepare_mcp:
-                self.mcp_tools = list((await prepare_mcp(auto_mcp=True)) or [])
-        except Exception:
-            self.mcp_tools = []
-        project_definitions = self.registry.definitions()
-        project_names = {
-            tool["function"]["name"] for tool in project_definitions
-            if tool.get("function")
-        }
-        available_tools = project_definitions + [
-            tool for tool in self.mcp_tools
-            if tool.get("function", {}).get("name") not in project_names
-        ]
+        available_tools = self.registry.definitions()
 
         # 预算每回合算一次：它只取决于「本次实发模型的实测窗口」与四个配置键，
         # 与 history 内容无关 ⇒ 挪进轮循环只是每轮多一次 await。
@@ -862,9 +741,7 @@ class ProjectAgentService:
                         error=str(exc),
                     )
                     continue
-                if tool is None and name not in {
-                    item.get("function", {}).get("name") for item in self.mcp_tools
-                }:
+                if tool is None:
                     failed = await self._record_failed_tool_call(
                         conversation,
                         tool_records,
@@ -880,25 +757,17 @@ class ProjectAgentService:
                         error="工具未启用或未注册",
                     )
                     continue
-                risk_detail: dict[str, Any] | None = None
-                if tool is None:
-                    from app.services.mcp_tools_loader import mcp_tools_loader
-
-                    mcp_metadata = mcp_tools_loader.get_tool_metadata(self.user_id, name)
-                    requires_confirmation = not mcp_tool_is_read_only(mcp_metadata)
-                    risk_level = 2 if requires_confirmation else 0
-                else:
-                    decision = await resolve_tool_risk(
-                        self.db, project=self.project, tool=tool, arguments=arguments
-                    )
-                    requires_confirmation = decision.requires_confirmation
-                    risk_level = decision.risk_level
-                    risk_detail = {
-                        "action": decision.action,
-                        "risk_level": decision.risk_level,
-                        "requires_confirmation": decision.requires_confirmation,
-                        "reason": decision.reason,
-                    }
+                decision = await resolve_tool_risk(
+                    self.db, project=self.project, tool=tool, arguments=arguments
+                )
+                requires_confirmation = decision.requires_confirmation
+                risk_level = decision.risk_level
+                risk_detail = {
+                    "action": decision.action,
+                    "risk_level": decision.risk_level,
+                    "requires_confirmation": decision.requires_confirmation,
+                    "reason": decision.reason,
+                }
                 record = AgentToolCall(
                     conversation_id=conversation.id,
                     user_id=self.user_id,
@@ -926,99 +795,6 @@ class ProjectAgentService:
                 sequence += 1
                 yield {"type": "step_start", "data": self._step_data(tool_step)}
                 call_id = raw_call.get("id") or record.id
-
-                if tool is None:
-                    if record.requires_confirmation:
-                        record.preview = build_mcp_tool_preview(name, arguments)
-                        if not auto_approve:
-                            record.status = "waiting_confirmation"
-                            proposed.append(record)
-                            await self._update_step(
-                                tool_step,
-                                content="已生成 MCP 工具调用预览，等待用户确认。",
-                                status="waiting_confirmation",
-                                detail={
-                                    "arguments": self._display_value(arguments),
-                                    "preview": record.preview,
-                                    "tool_call": self._tool_call_data(record),
-                                },
-                            )
-                            yield {"type": "step_update", "data": self._step_data(tool_step)}
-                            continue
-
-                    # 同 issue #222：本节之前的 assistant(tool_calls) 消息、本轮工具
-                    # 记录与步骤只 flush 未提交，MCP 执行是外部网络 IO（可能十几秒，
-                    # 无上限），带着写事务等它同样会把全库写锁攥住。
-                    await self.db.commit()
-                    try:
-                        mcp_result = await self._await_turn_cancellable(
-                            execute_mcp_tool_call(
-                                self.user_id, name, arguments, record.id
-                            )
-                        )
-                        succeeded = bool(mcp_result.get("success"))
-                        record.status = "executed" if succeeded else "failed"
-                        record.result = mcp_result
-                        record.error_message = mcp_result.get("error")
-                        record.confirmed_at = _naive_utc_now() if record.requires_confirmation else None
-                        record.executed_at = _naive_utc_now()
-                        if succeeded:
-                            await self._save_tool_response(conversation, call_id, name, mcp_result)
-                        else:
-                            await self._save_tool_response(
-                                conversation,
-                                call_id,
-                                name,
-                                mcp_result,
-                                error=mcp_result.get("error"),
-                            )
-                        await self._update_step(
-                            tool_step,
-                            content=(
-                                "MCP 工具已自动批准并执行。"
-                                if succeeded and record.requires_confirmation
-                                else "MCP 工具调用完成。" if succeeded
-                                else "MCP 工具调用失败。"
-                            ),
-                            status="completed" if succeeded else "failed",
-                            detail={
-                                "arguments": self._display_value(arguments),
-                                "preview": record.preview,
-                                "result": self._display_value(mcp_result),
-                                "approval_mode": "automatic" if record.requires_confirmation else None,
-                                "tool_call": self._tool_call_data(record),
-                            },
-                        )
-                        if succeeded and record.requires_confirmation:
-                            await self.db.commit()
-                    except AgentTurnCancelled:
-                        # 取消不是工具失败：标记记录后向上抛，由路由统一收口成「已停止」。
-                        record.status = "cancelled"
-                        record.error_message = "本次执行已由用户停止。"
-                        raise
-                    except Exception as exc:
-                        record.status = "failed"
-                        record.error_message = str(exc)
-                        await self._update_step(
-                            tool_step,
-                            content=f"MCP 工具调用失败：{exc}",
-                            status="failed",
-                        )
-                        await self._save_tool_response(
-                            conversation, call_id, name, None, error=str(exc)
-                        )
-                        succeeded = False
-                    yield {"type": "step_update", "data": self._step_data(tool_step)}
-                    if succeeded and record.requires_confirmation:
-                        yield {
-                            "type": "tool_executed",
-                            "data": {
-                                "tool_call": self._tool_call_data(record),
-                                "resources": [],
-                                "approval_mode": "automatic",
-                            },
-                        }
-                    continue
 
                 # PR-1：分支判定必须用运行期决议结果（action 级 + 条件免确认），
                 # 不能用 tool.requires_confirmation —— 那是工具级，会把已免确认的

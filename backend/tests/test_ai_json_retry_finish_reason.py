@@ -49,7 +49,7 @@ async def test_content_filter_fails_fast_without_retry(monkeypatch):
 
     with pytest.raises(ApiError) as ei:
         await svc.call_with_json_retry(
-            prompt="生成角色", expected_type="object", max_retries=3, auto_mcp=False
+            prompt="生成角色", expected_type="object", max_retries=3
         )
 
     assert ei.value.code == "ai.content_filtered"
@@ -66,7 +66,7 @@ async def test_length_fails_fast_without_retry(monkeypatch):
 
     with pytest.raises(ApiError) as ei:
         await svc.call_with_json_retry(
-            prompt="生成角色", expected_type="object", max_retries=3, auto_mcp=False
+            prompt="生成角色", expected_type="object", max_retries=3
         )
 
     assert ei.value.code == "ai.output_truncated"
@@ -86,7 +86,6 @@ async def test_empty_content_with_stop_still_retries(monkeypatch):
             prompt="生成角色",
             expected_type="object",
             max_retries=max_retries,
-            auto_mcp=False,
         )
 
     assert not isinstance(ei.value, ApiError)

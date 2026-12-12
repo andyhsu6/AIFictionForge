@@ -211,7 +211,6 @@ class ModelsProbeRequest(BaseModel):
 
     model: str = Field(..., min_length=1, max_length=200, description="待探测的模型名称")
     provider: Optional[str] = Field(default=None, description="可选 provider 覆盖；缺省沿用用户生效配置")
-    enable_mcp: Optional[bool] = Field(default=True, description="是否与真实生成一致携带 MCP 工具（默认 True，对齐 outline 请求）")
 
 
 class ModelsProbeResponse(BaseModel):

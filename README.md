@@ -48,7 +48,7 @@
 ## ✨ Features
 
 ### Planning & Multi-Volume Architecture
-- 🧙 **Project creation wizard & bookshelf**: generate initial outlines, characters, and worldbuilding from a short brief, brainstorm in **Inspiration** mode, and organize works on the bookshelf with custom cover uploads.
+- 🧙 **Project creation wizard & bookshelf**: generate initial outlines, characters, and worldbuilding from a short brief, and organize works on the bookshelf with custom cover uploads.
 - 🗂️ **Outlines & multi-volume management**: support both **1-to-1** and **1-to-many** outline modes plus structured scene-slot outlines; organize outlines and chapters by volume (with volume-grouped views), inject volume-level arcs, time spans, and boundary constraints into AI context, prioritize current-volume memories in RAG retrieval, and import/export outlines.
 - 🌐 **Worldbuilding & hard limits**: build story backgrounds, evidence-grounded atomic world facts, and world-rule `<hard_limits>` guardrails injected across full-chapter, continuation, and partial-rewrite paths.
 
@@ -69,7 +69,7 @@
 
 ### Project Agent, Extensibility & Deployment
 - 🧭 **Project Creative Advisor (Project Agent)**: conversational story editor & lore advisor for querying chapters, outlines, characters, worldbuilding, foreshadowing, and consistency, with manual confirmation cards for lightweight lore edits.
-- 🛠️ **Writing skills & MCP plugins**: bundled writing skills (scan, analyze, write, deslop), skill chat & management, MCP plugin integration, and a zero-daemon local `stdio` MCP Server (`python -m app.mcp_server`, see [docs/mcp-server.md](docs/mcp-server.md)).
+- 🛠️ **Local stdio MCP Server**: zero-daemon local `stdio` MCP Server (`python -m app.mcp_server`, see [docs/mcp-server.md](docs/mcp-server.md)) exposing project read/write tools to external AI coding clients.
 - 🤖 **Multiple AI providers, i18n & lightweight deployment**: OpenAI, Gemini, Claude, and any OpenAI-compatible endpoint (protocol compatibility only; the model you configure still needs a >=900,000 token window); zh/en UI with `content_language` control; local, email, or LinuxDO OAuth login; project (including volumes) and character/organization card import/export; SQLite-only single-port (8008) deployment with `frontend/package.json` as the single version source (see [releasing guide](docs/releasing.md)).
 
 ## 📸 Project Preview
@@ -170,7 +170,7 @@ SESSION_COOKIE_SECURE=true                   # set false for plain-HTTP login co
 AIFictionForge/
 ├── backend/                 # FastAPI service
 │   ├── alembic/            # SQLite schema migrations
-│   ├── app/                # api/, models/, services/, skills/, middleware/
+│   ├── app/                # api/, models/, services/, mcp_server/, middleware/
 │   ├── embedding/onnx/     # Local ONNX embedding model files
 │   ├── tests/              # Backend unit & integration test suite
 │   └── requirements.txt
@@ -197,7 +197,7 @@ AIFictionForge/
 3. **Plan volumes, outlines & worldbuilding**: organize outlines and chapters into volumes (1-to-1 or 1-to-many), refine characters (survival status, preferences), organizations, relationships, careers/ranks, and world rules (`<hard_limits>`).
 4. **Configure writing style & lexicons**: extract a **Writing Style Profile v2** with literary anchors, and customize lexicons, ban rules, exemptions, and script-purity settings under **Lexicons** or project **Lexicon Config**.
 5. **Generate, batch-write & read**: generate single chapters or run batch generation with target length and reasoning-budget controls, then review in the built-in chapter reader.
-6. **Audit & iterate**: inspect **Chapter Analysis**, zero-token `cfl` scans, and `ChapterVerifyGate` L1 reports (ban hits, cliche density, cross-chapter repetitions), track foreshadowing, or collaborate via **Project Agent**, writing skills, and MCP plugins.
+6. **Audit & iterate**: inspect **Chapter Analysis**, zero-token `cfl` scans, and `ChapterVerifyGate` L1 reports (ban hits, cliche density, cross-chapter repetitions), track foreshadowing, or collaborate via **Project Agent** and external MCP clients.
 
 ### API Documentation
 

@@ -39,8 +39,6 @@ from app.services.project_agent_service import (
     AgentTurnCancelled,
     AgentTurnTimeout,
     ProjectAgentService,
-    build_mcp_tool_preview,
-    execute_mcp_tool_call,
     finalize_interrupted_turn_detached,
     reconcile_stale_turns,
     resolve_provider_tool_call_id,
@@ -531,36 +529,21 @@ async def confirm_tool_call(
         user_id=user_id, claimed_status="executing",
     )
     registry = ProjectAgentToolRegistry(project, db, profile="web_advisor")
-    is_mcp = False
     try:
         registry.get(tool_call.tool_name)
     except ValueError:
-        is_mcp = bool(
-            tool_call.requires_confirmation
-            and isinstance(tool_call.preview, dict)
+        is_legacy_mcp = bool(
+            isinstance(tool_call.preview, dict)
             and tool_call.preview.get("entity_type") == "mcp_tool"
         )
-        if not is_mcp:
-            await _restore_waiting_tool_call(db, tool_call, error="工具已不再可用")
-            raise ApiError(code="conflict.agent_tool_unavailable")
-        from app.services.mcp_tools_loader import mcp_tools_loader
-
-        available_mcp_tools = await mcp_tools_loader.get_user_tools(
-            user_id, db, use_cache=False, force_refresh=True
-        )
-        available_names = {
-            item.get("function", {}).get("name") for item in (available_mcp_tools or [])
-        }
-        if tool_call.tool_name not in available_names:
-            await _restore_waiting_tool_call(db, tool_call, error="MCP 工具已禁用或不可用")
-            raise ApiError(code="conflict.agent_tool_unavailable", detail="MCP 工具已禁用或不可用")
+        if is_legacy_mcp:
+            await _restore_waiting_tool_call(db, tool_call, error="MCP 插件功能已下架")
+            raise ApiError(code="conflict.agent_tool_unavailable", detail="MCP 插件功能已下架")
+        await _restore_waiting_tool_call(db, tool_call, error="工具已不再可用")
+        raise ApiError(code="conflict.agent_tool_unavailable")
 
     try:
-        current_preview = (
-            build_mcp_tool_preview(tool_call.tool_name, tool_call.arguments)
-            if is_mcp
-            else await registry.preview(tool_call.tool_name, tool_call.arguments)
-        )
+        current_preview = await registry.preview(tool_call.tool_name, tool_call.arguments)
     except ValueError as exc:
         await _restore_waiting_tool_call(db, tool_call, error=str(exc))
         raise ApiError(
@@ -578,14 +561,7 @@ async def confirm_tool_call(
         tool_call.preview = current_preview
 
     try:
-        if is_mcp:
-            result = await execute_mcp_tool_call(
-                user_id, tool_call.tool_name, tool_call.arguments, tool_call.id
-            )
-            if not result.get("success"):
-                raise RuntimeError(result.get("error") or "MCP 工具调用失败")
-        else:
-            result = await registry.execute(tool_call.tool_name, tool_call.arguments)
+        result = await registry.execute(tool_call.tool_name, tool_call.arguments)
         tool_call.status = "executed"
         tool_call.result = result
         tool_call.before_snapshot = result.get("before")
@@ -606,9 +582,7 @@ async def confirm_tool_call(
             .where(AgentConversation.id == tool_call.conversation_id)
             .values(last_message_at=_naive_utc_now())
         )
-        result_message = result.get("message") or (
-            "MCP 工具已确认并执行。" if is_mcp else "修改已确认并执行。"
-        )
+        result_message = result.get("message") or "修改已确认并执行。"
         # issue #68：确认路径此前只落 assistant 散文行，下一轮历史里提案那条
         # assistant(tool_calls) 永远配不到结果行 ⇒ 用户批准的写入结果对模型不可见。
         # 复用 in-loop 的落库形态补一条配对行；id 必须取自提案消息里的 provider id，

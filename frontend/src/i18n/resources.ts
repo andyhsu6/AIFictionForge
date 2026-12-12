@@ -19,8 +19,6 @@ import zhProjectDetail from '../locales/zh/projectDetail.json';
 import zhProjectWizard from '../locales/zh/projectWizard.json';
 import zhPromptTemplates from '../locales/zh/promptTemplates.json';
 import zhRelationships from '../locales/zh/relationships.json';
-import zhSkillChat from '../locales/zh/skillChat.json';
-import zhSkillManage from '../locales/zh/skillManage.json';
 import zhSystemSettings from '../locales/zh/systemSettings.json';
 import zhUserManagement from '../locales/zh/userManagement.json';
 import zhWorldSetting from '../locales/zh/worldSetting.json';
@@ -28,8 +26,6 @@ import zhWritingStyles from '../locales/zh/writingStyles.json';
 import zhBookImport from '../locales/zh/bookImport.json';
 import zhProjectList from '../locales/zh/projectList.json';
 import zhForeshadows from '../locales/zh/foreshadows.json';
-import zhInspiration from '../locales/zh/inspiration.json';
-import zhMcpPlugins from '../locales/zh/mcpPlugins.json';
 import zhAiProjectGenerator from '../locales/zh/aiProjectGenerator.json';
 import zhChapterContentComparison from '../locales/zh/chapterContentComparison.json';
 import zhChapterRegenerationModal from '../locales/zh/chapterRegenerationModal.json';
@@ -58,8 +54,6 @@ import enProjectDetail from '../locales/en/projectDetail.json';
 import enProjectWizard from '../locales/en/projectWizard.json';
 import enPromptTemplates from '../locales/en/promptTemplates.json';
 import enRelationships from '../locales/en/relationships.json';
-import enSkillChat from '../locales/en/skillChat.json';
-import enSkillManage from '../locales/en/skillManage.json';
 import enSystemSettings from '../locales/en/systemSettings.json';
 import enUserManagement from '../locales/en/userManagement.json';
 import enWorldSetting from '../locales/en/worldSetting.json';
@@ -67,8 +61,6 @@ import enWritingStyles from '../locales/en/writingStyles.json';
 import enBookImport from '../locales/en/bookImport.json';
 import enProjectList from '../locales/en/projectList.json';
 import enForeshadows from '../locales/en/foreshadows.json';
-import enInspiration from '../locales/en/inspiration.json';
-import enMcpPlugins from '../locales/en/mcpPlugins.json';
 import enAiProjectGenerator from '../locales/en/aiProjectGenerator.json';
 import enChapterContentComparison from '../locales/en/chapterContentComparison.json';
 import enChapterRegenerationModal from '../locales/en/chapterRegenerationModal.json';
@@ -100,8 +92,6 @@ export const resources = {
     projectWizard: zhProjectWizard,
     promptTemplates: zhPromptTemplates,
     relationships: zhRelationships,
-    skillChat: zhSkillChat,
-    skillManage: zhSkillManage,
     systemSettings: zhSystemSettings,
     userManagement: zhUserManagement,
     worldSetting: zhWorldSetting,
@@ -109,8 +99,6 @@ export const resources = {
     bookImport: zhBookImport,
     projectList: zhProjectList,
     foreshadows: zhForeshadows,
-    inspiration: zhInspiration,
-    mcpPlugins: zhMcpPlugins,
     aiProjectGenerator: zhAiProjectGenerator,
     chapterContentComparison: zhChapterContentComparison,
     chapterRegenerationModal: zhChapterRegenerationModal,
@@ -141,8 +129,6 @@ export const resources = {
     projectWizard: enProjectWizard,
     promptTemplates: enPromptTemplates,
     relationships: enRelationships,
-    skillChat: enSkillChat,
-    skillManage: enSkillManage,
     systemSettings: enSystemSettings,
     userManagement: enUserManagement,
     worldSetting: enWorldSetting,
@@ -150,8 +136,6 @@ export const resources = {
     bookImport: enBookImport,
     projectList: enProjectList,
     foreshadows: enForeshadows,
-    inspiration: enInspiration,
-    mcpPlugins: enMcpPlugins,
     aiProjectGenerator: enAiProjectGenerator,
     chapterContentComparison: enChapterContentComparison,
     chapterRegenerationModal: enChapterRegenerationModal,

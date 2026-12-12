@@ -211,7 +211,6 @@ async def test_batch_executor_holds_no_write_lock_across_long_awaits(
             batch_id="b-exec",
             user_id="u-exec",
             ai_service=ai,
-            enable_mcp=False,
         )
 
         # 两个边界都真的走过了（否则等于没测）；补写轮若出现会多打一次 stream 探针，

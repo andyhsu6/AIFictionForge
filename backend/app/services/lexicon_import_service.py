@@ -694,7 +694,6 @@ async def enrich_missing_notes(
                 prompt=_build_note_prompt(raw_terms),
                 system_prompt=_NOTE_SYSTEM_PROMPT,
                 temperature=0.2,
-                auto_mcp=False,
                 handle_tool_calls=False,
             )
         except Exception as exc:  # noqa: BLE001 - 单批失败不中断其余批次

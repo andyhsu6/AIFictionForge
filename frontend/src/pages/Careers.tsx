@@ -200,8 +200,7 @@ export default function Careers() {
                     project_id: projectId || '',
                     main_career_count: values.main_career_count,
                     sub_career_count: values.sub_career_count,
-                    user_requirements: userRequirements,
-                    enable_mcp: false
+                    user_requirements: userRequirements
                 })
             });
 

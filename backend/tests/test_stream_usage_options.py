@@ -198,7 +198,7 @@ async def test_reasoning_tokens_estimated_when_details_missing():
     finish_sink = {}
     text = ""
     async for chunk in service.generate_text_stream(
-        prompt="hi", max_tokens=2000, auto_mcp=False, finish_sink=finish_sink
+        prompt="hi", max_tokens=2000, finish_sink=finish_sink
     ):
         text += chunk
 

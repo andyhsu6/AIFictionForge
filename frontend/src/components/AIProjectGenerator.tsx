@@ -22,7 +22,7 @@ export interface GenerationConfig {
 
 interface AIProjectGeneratorProps {
   config: GenerationConfig;
-  storagePrefix: 'wizard' | 'inspiration';
+  storagePrefix: 'wizard';
   onComplete: (projectId: string) => void;
   onBack?: () => void;
   isMobile?: boolean;

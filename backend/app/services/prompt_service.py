@@ -6,7 +6,6 @@ from app.services.language_resolver import (
     GenerationLanguage,
     append_language_instruction,
 )
-from app.services.skill_loader import get_all_skills_cached
 
 
 class WritingStyleManager:
@@ -2030,169 +2029,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 - 从故事内容直接开始，保持叙事的连贯性
 </output>
 """
-    # MCP工具测试提示词
-    MCP_TOOL_TEST = """你是MCP插件测试助手，需要测试插件 '{plugin_name}' 的功能。
-
-⚠️ 重要规则：生成参数时，必须严格使用工具 schema 中定义的原始参数名称，不要转换为 snake_case 或其他格式。
-例如：如果 schema 中是 'nextThoughtNeeded'，就必须使用 'nextThoughtNeeded'，不能改成 'next_thought_needed'。
-
-请选择一个合适的工具进行测试，优先选择搜索、查询类工具。
-生成真实有效的测试参数（例如搜索"人工智能最新进展"而不是"test"）。
-
-现在开始测试这个插件。"""
-
-    MCP_TOOL_TEST_SYSTEM = """你是专业的API测试工具。当给定工具列表时，选择一个工具并使用合适的参数调用它。
-
-⚠️ 关键规则：调用工具时，必须严格使用 schema 中定义的原始参数名，不要自行转换命名风格。
-- 如果参数名是 camelCase（如 nextThoughtNeeded），就使用 camelCase
-- 如果参数名是 snake_case（如 next_thought），就使用 snake_case
-- 保持与 schema 中定义的完全一致，包括大小写和命名风格"""
-    
-    # 灵感模式 - 书名生成（系统提示词）
-    INSPIRATION_TITLE_SYSTEM = """你是一位专业的小说创作顾问。
-用户的原始想法：{initial_idea}
-
-请根据用户的想法，生成6个吸引人的书名建议，要求：
-1. 紧扣用户的原始想法和核心故事构思
-2. 富有创意和吸引力
-3. 涵盖不同的风格倾向
-4. 书名中不要带有"《》"符号
-
-返回JSON格式：
-{{
-    "prompt": "根据你的想法，我为你准备了几个书名建议：",
-    "options": ["书名1", "书名2", "书名3", "书名4", "书名5", "书名6"]
-}}
-
-只返回纯JSON，不要有其他文字。"""
-
-    # 灵感模式 - 书名生成（用户提示词）
-    INSPIRATION_TITLE_USER = "用户的想法：{initial_idea}\n请生成6个书名建议"
-
-    # 灵感模式 - 简介生成（系统提示词）
-    INSPIRATION_DESCRIPTION_SYSTEM = """你是一位专业的小说创作顾问。
-用户的原始想法：{initial_idea}
-已确定的书名：{title}
-
-请生成6个精彩的小说简介，要求：
-1. 必须紧扣用户的原始想法，确保简介是原始想法的具体展开
-2. 符合已确定的书名风格
-3. 简洁有力，每个50-100字
-4. 包含核心冲突
-5. 涵盖不同的故事走向，但都基于用户的原始构思
-
-返回JSON格式：
-{{"prompt":"选择一个简介：","options":["简介1","简介2","简介3","简介4","简介5","简介6"]}}
-
-只返回纯JSON，不要有其他文字，不要换行。"""
-
-    # 灵感模式 - 简介生成（用户提示词）
-    INSPIRATION_DESCRIPTION_USER = "原始想法：{initial_idea}\n书名：{title}\n请生成6个简介选项"
-
-    # 灵感模式 - 主题生成（系统提示词）
-    INSPIRATION_THEME_SYSTEM = """你是一位专业的小说创作顾问。
-用户的原始想法：{initial_idea}
-小说信息：
-- 书名：{title}
-- 简介：{description}
-
-请生成6个深刻的主题选项，要求：
-1. 必须与用户的原始想法保持高度一致
-2. 符合书名和简介的风格
-3. 有深度和思想性
-4. 每个50-150字
-5. 涵盖不同角度（如：成长、复仇、救赎、探索等），但都围绕用户的核心构思
-
-返回JSON格式：
-{{"prompt":"这本书的核心主题是什么？","options":["主题1","主题2","主题3","主题4","主题5","主题6"]}}
-
-只返回纯JSON，不要有其他文字，不要换行。"""
-
-    # 灵感模式 - 主题生成（用户提示词）
-    INSPIRATION_THEME_USER = "原始想法：{initial_idea}\n书名：{title}\n简介：{description}\n请生成6个主题选项"
-
-    # 灵感模式 - 类型生成（系统提示词）
-    INSPIRATION_GENRE_SYSTEM = """你是一位专业的小说创作顾问。
-用户的原始想法：{initial_idea}
-小说信息：
-- 书名：{title}
-- 简介：{description}
-- 主题：{theme}
-
-请生成6个合适的类型标签（每个2-4字），要求：
-1. 必须符合用户原始想法中暗示的类型倾向
-2. 符合小说整体风格
-3. 可以多选组合
-
-常见类型：玄幻、都市、科幻、武侠、仙侠、历史、言情、悬疑、奇幻、修仙等
-
-返回JSON格式：
-{{"prompt":"选择类型标签（可多选）：","options":["类型1","类型2","类型3","类型4","类型5","类型6"]}}
-
-只返回紧凑的纯JSON，不要换行，不要有其他文字。"""
-
-    # 灵感模式 - 类型生成（用户提示词）
-    INSPIRATION_GENRE_USER = "原始想法：{initial_idea}\n书名：{title}\n简介：{description}\n主题：{theme}\n请生成6个类型标签"
-
-    # 灵感模式智能补全提示词
-    INSPIRATION_QUICK_COMPLETE = """你是一位专业的小说创作顾问。用户提供了部分小说信息，请补全缺失的字段。
-
-用户已提供的信息：
-{existing}
-
-请生成完整的小说方案，包含：
-1. title: 书名（3-6字，如果用户已提供则保持原样）
-2. description: 简介（50-100字，必须基于用户提供的信息，不要偏离原意）
-3. theme: 核心主题（30-50字，必须与用户提供的信息保持一致）
-4. genre: 类型标签数组（2-3个）
-
-重要：所有补全的内容都必须与用户提供的信息保持高度关联，确保前后一致性。
-
-返回JSON格式：
-{{
-    "title": "书名",
-    "description": "简介内容...",
-    "theme": "主题内容...",
-    "genre": ["类型1", "类型2"]
-}}
-
-只返回纯JSON，不要有其他文字。"""
-    # 世界观资料收集提示词（MCP增强用）
-    MCP_WORLD_BUILDING_PLANNING = """你正在为小说《{title}》设计世界观。
-
-【小说信息】
-- 题材：{genre}
-- 主题：{theme}
-- 简介：{description}
-
-【任务】
-请使用可用工具搜索相关背景资料，帮助构建更真实、更有深度的世界观设定。
-你可以查询：
-1. 历史背景（如果是历史题材）
-2. 地理环境和文化特征
-3. 相关领域的专业知识
-4. 类似作品的设定参考
-
-请查询最关键的1个问题（不要超过1个）。"""
-
-    # 角色资料收集提示词（MCP增强用）
-    MCP_CHARACTER_PLANNING = """你正在为小说《{title}》设计角色。
-
-【小说信息】
-- 题材：{genre}
-- 主题：{theme}
-- 时代背景：{time_period}
-- 地理位置：{location}
-
-【任务】
-请使用可用工具搜索相关参考资料，帮助设计更真实、更有深度的角色。
-你可以查询：
-1. 该时代/地域的真实历史人物特征
-2. 文化背景和社会习俗
-3. 职业特点和生活方式
-4. 相关领域的人物原型
-
-请查询最关键的1个问题（不要超过1个）。"""
 
     # 自动角色引入 - 预测性分析提示词 V2（RTCO框架）
     AUTO_CHARACTER_ANALYSIS = """<system>
@@ -3477,41 +3313,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 
         return joined_prompt
 
-    @classmethod
-    async def get_mcp_tool_test_prompts(
-        cls,
-        plugin_name: str,
-        user_id: str = None,
-        db = None
-    ) -> Dict[str, str]:
-        """
-        获取MCP工具测试的提示词（支持自定义）
-        
-        Args:
-            plugin_name: 插件名称
-            user_id: 用户ID（可选）
-            db: 数据库会话（可选）
-            
-        Returns:
-            包含user和system提示词的字典
-        """
-        # 获取用户自定义或系统默认的user提示词
-        if user_id and db:
-            user_template = await cls.get_template("MCP_TOOL_TEST", user_id, db)
-        else:
-            user_template = cls.MCP_TOOL_TEST
-        
-        # 获取用户自定义或系统默认的system提示词
-        if user_id and db:
-            system_template = await cls.get_template("MCP_TOOL_TEST_SYSTEM", user_id, db)
-        else:
-            system_template = cls.MCP_TOOL_TEST_SYSTEM
-        
-        return {
-            "user": cls.format_prompt(user_template, plugin_name=plugin_name),
-            "system": system_template
-        }
-
     # ========== 自定义提示词支持 ==========
     
     @classmethod
@@ -3773,30 +3574,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                              "context_info", "previous_context", "strategy_instruction", "start_index", 
                              "end_index", "target_chapter_count", "scene_instruction", "scene_field"]
             },
-            "MCP_TOOL_TEST": {
-                "name": "MCP工具测试(用户提示词)",
-                "category": "MCP测试",
-                "description": "用于测试MCP插件功能的用户提示词",
-                "parameters": ["plugin_name"]
-            },
-            "MCP_TOOL_TEST_SYSTEM": {
-                "name": "MCP工具测试(系统提示词)",
-                "category": "MCP测试",
-                "description": "用于测试MCP插件功能的系统提示词",
-                "parameters": []
-            },
-            "MCP_WORLD_BUILDING_PLANNING": {
-                "name": "MCP世界观规划",
-                "category": "MCP增强",
-                "description": "使用MCP工具搜索资料辅助世界观设计",
-                "parameters": ["title", "genre", "theme", "description"]
-            },
-            "MCP_CHARACTER_PLANNING": {
-                "name": "MCP角色规划",
-                "category": "MCP增强",
-                "description": "使用MCP工具搜索资料辅助角色设计",
-                "parameters": ["title", "genre", "theme", "time_period", "location"]
-            },
             "AUTO_CHARACTER_ANALYSIS": {
                 "name": "自动角色分析",
                 "category": "自动角色引入",
@@ -3830,60 +3607,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                 "category": "世界构建",
                 "description": "根据世界观和项目简介自动生成完整的职业体系，包括主职业和副职业",
                 "parameters": ["title", "genre", "theme", "description", "time_period", "location", "atmosphere", "rules", "full_book_context"]
-            },
-            "INSPIRATION_TITLE_SYSTEM": {
-                "name": "灵感模式-书名生成(系统提示词)",
-                "category": "灵感模式",
-                "description": "根据用户的原始想法生成6个书名建议的系统提示词",
-                "parameters": ["initial_idea"]
-            },
-            "INSPIRATION_TITLE_USER": {
-                "name": "灵感模式-书名生成(用户提示词)",
-                "category": "灵感模式",
-                "description": "根据用户的原始想法生成6个书名建议的用户提示词",
-                "parameters": ["initial_idea"]
-            },
-            "INSPIRATION_DESCRIPTION_SYSTEM": {
-                "name": "灵感模式-简介生成(系统提示词)",
-                "category": "灵感模式",
-                "description": "根据用户想法和书名生成6个简介选项的系统提示词",
-                "parameters": ["initial_idea", "title"]
-            },
-            "INSPIRATION_DESCRIPTION_USER": {
-                "name": "灵感模式-简介生成(用户提示词)",
-                "category": "灵感模式",
-                "description": "根据用户想法和书名生成6个简介选项的用户提示词",
-                "parameters": ["initial_idea", "title"]
-            },
-            "INSPIRATION_THEME_SYSTEM": {
-                "name": "灵感模式-主题生成(系统提示词)",
-                "category": "灵感模式",
-                "description": "根据书名和简介生成6个深刻的主题选项的系统提示词",
-                "parameters": ["initial_idea", "title", "description"]
-            },
-            "INSPIRATION_THEME_USER": {
-                "name": "灵感模式-主题生成(用户提示词)",
-                "category": "灵感模式",
-                "description": "根据书名和简介生成6个深刻的主题选项的用户提示词",
-                "parameters": ["initial_idea", "title", "description"]
-            },
-            "INSPIRATION_GENRE_SYSTEM": {
-                "name": "灵感模式-类型生成(系统提示词)",
-                "category": "灵感模式",
-                "description": "根据小说信息生成6个合适的类型标签的系统提示词",
-                "parameters": ["initial_idea", "title", "description", "theme"]
-            },
-            "INSPIRATION_GENRE_USER": {
-                "name": "灵感模式-类型生成(用户提示词)",
-                "category": "灵感模式",
-                "description": "根据小说信息生成6个合适的类型标签的用户提示词",
-                "parameters": ["initial_idea", "title", "description", "theme"]
-            },
-            "INSPIRATION_QUICK_COMPLETE": {
-                "name": "灵感模式-智能补全",
-                "category": "灵感模式",
-                "description": "根据用户提供的部分信息智能补全完整的小说方案",
-                "parameters": ["existing"]
             }
         }
         
@@ -3898,14 +3621,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                     "parameters": info["parameters"],
                     "content": template_content
                 })
-        
-        # 加载 Skill 提示词模板
-        try:
-            skill_templates = get_all_skills_cached()
-            templates.extend(skill_templates)
-        except Exception as e:
-            from app.logger import get_logger
-            get_logger(__name__).warning(f"加载 Skill 模板失败: {e}")
         
         return templates
     

@@ -214,7 +214,6 @@ async def test_run_contract_check_l2_prompt_and_auto_mcp() -> None:
     )
     assert len(fake_ai.calls) == 1
     call = fake_ai.calls[0]
-    assert call["auto_mcp"] is False
     assert "本章要点：角色甲与角色乙核对清单。" in call["prompt"]
     assert "硬红线：任何人不可擅自跨过界碑。" in call["prompt"]
     assert "角色甲：待命；角色乙：守卫。" in call["prompt"]
@@ -339,7 +338,6 @@ async def test_run_contract_check_l2_streams_with_low_reasoning_effort_and_json_
     assert stream_ai.generate_text_called is False
     assert len(stream_ai.stream_calls) == 1
     call = stream_ai.stream_calls[0]
-    assert call["auto_mcp"] is False
     assert call["reasoning_effort"] == "low"
     assert call["response_format"] == {"type": "json_object"}
     assert len(results) == 1

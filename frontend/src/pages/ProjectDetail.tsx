@@ -18,8 +18,6 @@ import {
   BulbOutlined,
   CloudOutlined,
   MoonOutlined,
-  ThunderboltOutlined,
-  SettingOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { useStore } from '../store';
@@ -225,16 +223,6 @@ export default function ProjectDetail() {
           icon: <SafetyCertificateOutlined />,
           label: <Link to={`/project/${projectId}/lexicon-config`}>{t('menu.lexiconConfig')}</Link>,
         },
-        {
-          key: 'skill-chat',
-          icon: <ThunderboltOutlined />,
-          label: <Link to={`/project/${projectId}/skill-chat`}>{t('menu.skillChat')}</Link>,
-        },
-        {
-          key: 'skill-manage',
-          icon: <SettingOutlined />,
-          label: <Link to={`/project/${projectId}/skill-manage`}>{t('menu.skillManage')}</Link>,
-        },
       ],
     },
   ];
@@ -295,16 +283,6 @@ export default function ProjectDetail() {
       icon: <SafetyCertificateOutlined />,
       label: <Link to={`/project/${projectId}/lexicon-config`}>{t('menu.lexiconConfig')}</Link>,
     },
-    {
-      key: 'skill-chat',
-      icon: <ThunderboltOutlined />,
-      label: <Link to={`/project/${projectId}/skill-chat`}>{t('menu.skillChat')}</Link>,
-    },
-    {
-      key: 'skill-manage',
-      icon: <SettingOutlined />,
-      label: <Link to={`/project/${projectId}/skill-manage`}>{t('menu.skillManage')}</Link>,
-    },
   ];
 
   // 根据当前路径动态确定选中的菜单项
@@ -321,8 +299,6 @@ export default function ProjectDetail() {
     if (path.includes('/chapters')) return 'chapters';
     if (path.includes('/writing-styles')) return 'writing-styles';
     if (path.includes('/lexicon-config')) return 'lexicon-config';
-    if (path.includes('/skill-chat')) return 'skill-chat';
-    if (path.includes('/skill-manage')) return 'skill-manage';
     // if (path.includes('/polish')) return 'polish';
     return 'world-setting'; // 默认选中世界设定
   }, [location.pathname]);

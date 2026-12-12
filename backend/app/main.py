@@ -16,7 +16,6 @@ from app.database import close_db, _session_stats
 from app.logger import setup_logging, get_logger
 from app.middleware import RequestIDMiddleware
 from app.middleware.auth_middleware import AuthMiddleware
-from app.mcp import mcp_client, register_status_sync
 
 setup_logging(
     level=config_settings.log_level,
@@ -32,9 +31,6 @@ logger = get_logger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
-    # 注册MCP状态同步服务
-    register_status_sync()
-
     # 配置自检：DATABASE_URL 不是 SQLite 时立刻拒绝启动。
     # 下面的表检查包在宽 except 里（旧部署没跑迁移也要能启动），若不在这里先验一次，
     # 配错方言会被降级成一条「不影响启动」的告警，然后每个请求 500。
@@ -64,9 +60,6 @@ async def lifespan(app: FastAPI):
     # issue #331：停止批量任务存活巡检
     await stop_batch_live_patrol(batch_patrol_task)
 
-    # 清理MCP插件
-    await mcp_client.cleanup()
-    
     # 清理HTTP客户端池
     from app.services.ai_service import cleanup_http_clients
     await cleanup_http_clients()
@@ -272,9 +265,9 @@ from app.api import (
     projects, outlines, outline_transfer, characters, chapters,
     wizard_stream, relationships, organizations,
     auth, users, settings, writing_styles, memories,
-    mcp_plugins, admin, inspiration, prompt_templates,
+    admin, prompt_templates,
     changelog, careers, foreshadows, book_import,
-    project_covers, project_agent, tasks, skills, style_consistency,
+    project_covers, project_agent, tasks, style_consistency,
     volumes, lexicons, lexicon_rules, project_lexicons,
 )
 
@@ -287,7 +280,6 @@ app.include_router(projects.router, prefix="/api")
 app.include_router(project_covers.router, prefix="/api")
 app.include_router(project_agent.router, prefix="/api")
 app.include_router(wizard_stream.router, prefix="/api")
-app.include_router(inspiration.router, prefix="/api")
 app.include_router(outlines.router, prefix="/api")
 app.include_router(volumes.router, prefix="/api")  # 分卷（Volume）管理
 app.include_router(outline_transfer.router, prefix="/api")
@@ -300,10 +292,8 @@ app.include_router(writing_styles.router, prefix="/api")
 app.include_router(style_consistency.router, prefix="/api")  # 文笔画像一致性自检（issue #254 P2）
 app.include_router(memories.router)  # 记忆管理API (已包含/api前缀)
 app.include_router(foreshadows.router)  # 伏笔管理API (已包含/api前缀)
-app.include_router(mcp_plugins.router, prefix="/api")  # MCP插件管理API
 app.include_router(prompt_templates.router, prefix="/api")  # 提示词模板管理API
 app.include_router(changelog.router, prefix="/api")  # 更新日志API
-app.include_router(skills.router)  # Skill API（已包含/api前缀）
 app.include_router(book_import.router, prefix="/api")  # 拆书导入API
 app.include_router(tasks.router, prefix="/api")  # 后台任务API
 app.include_router(lexicons.router, prefix="/api")  # 词库管理API

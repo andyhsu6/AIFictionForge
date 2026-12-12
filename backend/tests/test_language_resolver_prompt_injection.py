@@ -252,15 +252,15 @@ def test_agent_system_prompt_gets_resolved_instruction(lang, expected):
     assert prompt.endswith(expected)
 
 
-def test_agent_system_prompt_instruction_stays_last_with_skill():
-    """拼接批准模式说明与 Skill 工作流后，语言指令仍是系统提示词最后一段。"""
+def test_agent_system_prompt_instruction_stays_last_with_approval_and_context():
+    """拼接批准模式说明与跨会话摘要后，语言指令仍是系统提示词最后一段。"""
     prompt = agent_system_prompt(
         "en",
         approval_prompt="\n\n当前为手动批准模式：写入工具生成预览后必须等待用户在界面确认。",
-        skill_content="1. 先查数据再回答",
+        cross_session_context="- 过往偏好：保持克制叙事",
     )
     assert prompt.endswith(EN_INSTRUCTION)
-    assert "Skill" in prompt
+    assert "过往偏好" in prompt
     assert "手动批准模式" in prompt
 
 

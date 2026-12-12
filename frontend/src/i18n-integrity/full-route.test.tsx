@@ -37,11 +37,9 @@ const ROUTES: string[] = [
   '/',
   '/projects',
   '/wizard',
-  '/inspiration',
   '/settings',
   '/prompt-templates',
   '/lexicons',
-  '/mcp-plugins',
   '/user-management',
   '/chapters/chapter-1/reader',
   '/project/project-1',
@@ -57,8 +55,6 @@ const ROUTES: string[] = [
   '/project/project-1/foreshadows',
   '/project/project-1/writing-styles',
   '/project/project-1/lexicon-config',
-  '/project/project-1/skill-chat',
-  '/project/project-1/skill-manage',
 ];
 
 // Minimal fixture the detail-style pages destructure on mount.
@@ -116,17 +112,14 @@ const CANNED: Array<[RegExp, unknown]> = [
   [/^\/changelog$/, { entries: [] }],
   [/^\/settings$/, { preferences: null }],
   [/^\/presets/, []],
-  [/^\/mcp/, []],
   [/^\/admin\/users/, { total: 0, users: [] }],
   [/^\/users/, []],
-  [/^\/skills/, []],
   [/^\/tasks/, { items: [], has_active_task: false, task: null }],
   [/^\/prompt-templates/, []],
   [/^\/lexicons$/, { items: [], total: 0 }],
   [/^\/lexicon-rules$/, { items: [], total: 0 }],
   [/^\/lexicons\/upstream\/check$/, { source_url: '', schema_version: '1.0', package_version: '1.0.0', generated_at: '', items: [], summary: { total: 0, up_to_date: 0, update_available: 0, new: 0 } }],
   [/^\/agent/, []],
-  [/^\/inspiration/, {}],
   [/^\/book-import/, { items: [], tasks: [] }],
   [/^\/system/, {}],
 ];

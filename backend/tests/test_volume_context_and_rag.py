@@ -246,10 +246,10 @@ def test_full_book_context_over_budget_prefers_current_volume():
 
 def test_volume_context_preserves_style_system_prompt_and_anchor_tail():
     baseline = _build_generation_system_prompt(
-        SAMPLE_STYLE_PROFILE, None, log_prefix="基线 - "
+        SAMPLE_STYLE_PROFILE, log_prefix="基线 - "
     )
     with_volume = _build_generation_system_prompt(
-        SAMPLE_STYLE_PROFILE, None, log_prefix="分卷 - "
+        SAMPLE_STYLE_PROFILE, log_prefix="分卷 - "
     )
     assert baseline == with_volume, "System Prompt 风格块必须与无分卷时逐字一致"
 

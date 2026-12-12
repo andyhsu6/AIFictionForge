@@ -101,17 +101,6 @@
     "updated": "Interface language updated",
     "zhLabel": "简体中文"
   },
-  "mcp": {
-    "configChangedBody": "You modified the API configuration (provider, URL, or model). To keep MCP plugins working correctly, all plugins have been disabled automatically.",
-    "configChangedPresetBody": "Switching to preset \"{{name}}\" changed the API configuration. To keep MCP plugins working correctly, all plugins have been disabled automatically.",
-    "configChangedTitle": "API Configuration Changed",
-    "goToMcp": "Go to MCP Page",
-    "later": "Later",
-    "step1": "Go to the MCP plugin management page",
-    "step2": "Re-run the \"model capability check\"",
-    "step3": "Enable plugins only after confirming the new model supports Function Calling",
-    "stepsLabel": "Please complete these steps:"
-  },
   "modelSelect": {
     "clickToFetch": "Focus the input to auto-fetch, or type a model name directly",
     "fetchEmpty": "Could not fetch the model list. You can type a model name directly.",
@@ -226,10 +215,8 @@
     "deleted": "Settings deleted",
     "deleteFailed": "Failed to delete settings",
     "deleteFailedShort": "Delete failed",
-    "disablingMcp": "Disabling MCP plugins...",
     "fillKeyAndUrl": "Please fill in the API key and API base URL first",
     "loadFailed": "Failed to load settings",
-    "mcpDisabled": "All MCP plugins disabled",
     "modelsFetched": "Fetched {{n}} available models",
     "modelsFetchFailed": "Failed to fetch model list",
     "presetActivated": "Preset activated: {{name}}",

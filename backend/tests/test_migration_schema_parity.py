@@ -107,8 +107,27 @@ def upgraded_db(tmp_path):
     return db_path
 
 
+# Phase 1a 下架内嵌 MCP Client 与 prompt_workshop 死代码时，遵循非破坏性原则：
+# 仅移除 ORM 模型与读写入口，不强删老用户 SQLite 库中的物理表。
+RETIRED_PHYSICAL_TABLES = {
+    "mcp_plugins",
+    "prompt_workshop_items",
+    "prompt_submissions",
+    "prompt_workshop_likes",
+}
+
+
+def _is_retired_table_diff(diff) -> bool:
+    kind = diff[0]
+    if kind == "remove_table":
+        return diff[1].name in RETIRED_PHYSICAL_TABLES
+    if kind == "remove_index":
+        return diff[1].table.name in RETIRED_PHYSICAL_TABLES
+    return False
+
+
 def test_migration_chain_matches_orm_metadata(upgraded_db):
-    diffs = _flatten(_compare(upgraded_db))
+    diffs = [d for d in _flatten(_compare(upgraded_db)) if not _is_retired_table_diff(d)]
     rendered = "\n".join(repr(diff) for diff in diffs)
 
     structural = [d for d in diffs if d[0] in STRUCTURAL_DIFF_TYPES]

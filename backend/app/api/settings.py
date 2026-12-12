@@ -34,7 +34,7 @@ from app.user_manager import User
 from app.logger import get_logger, safe_preview
 from app.config import settings as app_settings, PROJECT_ROOT
 from app.services.ai_service import (
-    AIService, create_user_ai_service, create_user_ai_service_with_mcp,
+    AIService, create_user_ai_service,
     detect_context_window, effective_base_url, normalize_provider,
 )
 from app.services.model_capability_probe import (
@@ -185,7 +185,6 @@ def _build_ai_service_from_config(
     config: Dict[str, Any],
     user_id: str,
     db: AsyncSession,
-    enable_mcp: bool,
 ) -> AIService:
     """基于指定配置创建AI服务。"""
     resolved_config = resolve_runtime_ai_config(
@@ -193,7 +192,7 @@ def _build_ai_service_from_config(
         config.get('api_key'),
         config.get('api_base_url'),
     )
-    return create_user_ai_service_with_mcp(
+    return create_user_ai_service(
         api_provider=resolved_config["api_provider"],
         api_key=resolved_config["api_key"],
         api_base_url=resolved_config["api_base_url"],
@@ -205,7 +204,6 @@ def _build_ai_service_from_config(
         user_id=user_id,
         db_session=db,
         system_prompt=config.get('system_prompt'),
-        enable_mcp=enable_mcp,
     )
 
 
@@ -264,11 +262,7 @@ async def get_user_ai_service(
     依赖：获取当前用户的AI服务实例（支持MCP工具自动加载）
     
     从数据库读取用户设置并创建对应的AI服务。
-    自动传递 user_id 和 db_session，使得 AIService 能够加载用户配置的MCP工具。
-    根据用户的所有MCP插件状态决定是否启用MCP：如果有启用的插件则启用，否则禁用。
     """
-    from app.models.mcp_plugin import MCPPlugin
-    
     result = await db.execute(
         select(Settings).where(Settings.user_id == user.user_id)
     )
@@ -286,35 +280,17 @@ async def get_user_ai_service(
         await db.refresh(settings)
         logger.info(f"用户 {user.user_id} 首次使用AI服务，已从.env同步设置到数据库")
     
-    # 查询用户的所有MCP插件状态
-    mcp_result = await db.execute(
-        select(MCPPlugin).where(MCPPlugin.user_id == user.user_id)
-    )
-    mcp_plugins = mcp_result.scalars().all()
-    
-    # 检查是否有启用的MCP插件
-    enable_mcp = any(plugin.enabled for plugin in mcp_plugins) if mcp_plugins else False
-    
-    if mcp_plugins:
-        enabled_count = sum(1 for p in mcp_plugins if p.enabled)
-        logger.info(f"用户 {user.user_id} 有 {len(mcp_plugins)} 个MCP插件，{enabled_count} 个启用，{enable_mcp} 决定使用MCP")
-    else:
-        logger.debug(f"用户 {user.user_id} 没有配置MCP插件，禁用MCP")
-    
-    # ✅ 使用支持MCP的工厂函数创建AI服务实例
-    # 传递 user_id 和 db_session，使得 AIService 能够自动加载用户配置的MCP工具
     resolved_settings = resolve_runtime_ai_config(settings.api_provider, settings.api_key, settings.api_base_url)
-    return create_user_ai_service_with_mcp(
+    return create_user_ai_service(
         api_provider=resolved_settings["api_provider"],
         api_key=resolved_settings["api_key"],
         api_base_url=resolved_settings["api_base_url"],
         model_name=settings.llm_model,
         temperature=settings.temperature,
         max_tokens=settings.max_tokens,
-        user_id=user.user_id,          # ✅ 传递 user_id
-        db_session=db,                 # ✅ 传递 db_session
+        user_id=user.user_id,
+        db_session=db,
         system_prompt=settings.system_prompt,
-        enable_mcp=enable_mcp,         # 根据MCP插件状态动态决定
         disable_thinking=bool(getattr(settings, 'disable_thinking', False)),
     )
 
@@ -332,8 +308,6 @@ async def get_user_ai_service_from_db_by_usage(
     usage: str = "default"
 ) -> AIService:
     """按用途创建用户AI服务实例。"""
-    from app.models.mcp_plugin import MCPPlugin
-
     result = await db.execute(
         select(Settings).where(Settings.user_id == user_id)
     )
@@ -345,12 +319,6 @@ async def get_user_ai_service_from_db_by_usage(
         db.add(settings)
         await db.commit()
         await db.refresh(settings)
-
-    mcp_result = await db.execute(
-        select(MCPPlugin).where(MCPPlugin.user_id == user_id)
-    )
-    mcp_plugins = mcp_result.scalars().all()
-    enable_mcp = any(plugin.enabled for plugin in mcp_plugins) if mcp_plugins else False
 
     if usage == "chapter_analysis":
         prefs = _safe_load_preferences(settings.preferences)
@@ -365,12 +333,11 @@ async def get_user_ai_service_from_db_by_usage(
                     config=target_preset['config'],
                     user_id=user_id,
                     db=db,
-                    enable_mcp=enable_mcp,
                 )
             logger.warning(f"用户 {user_id} 配置的章节内容分析预设不存在，回退默认API配置: {preset_id}")
 
     resolved_settings = resolve_runtime_ai_config(settings.api_provider, settings.api_key, settings.api_base_url)
-    return create_user_ai_service_with_mcp(
+    return create_user_ai_service(
         api_provider=resolved_settings["api_provider"],
         api_key=resolved_settings["api_key"],
         api_base_url=resolved_settings["api_base_url"],
@@ -380,7 +347,6 @@ async def get_user_ai_service_from_db_by_usage(
         user_id=user_id,
         db_session=db,
         system_prompt=settings.system_prompt,
-        enable_mcp=enable_mcp,
         disable_thinking=bool(getattr(settings, 'disable_thinking', False)),
     )
 
@@ -1041,7 +1007,6 @@ async def _execute_model_probe(ai_service: AIService, req: ModelsProbeRequest) -
             provider=req.provider,
             max_tokens=1,
             temperature=0,
-            auto_mcp=True if req.enable_mcp is None else req.enable_mcp,
         ):
             pass
     except httpx.HTTPStatusError as e:
@@ -1196,7 +1161,6 @@ async def check_function_calling_support(data: ApiTestRequest):
             max_tokens=200,
             tools=test_tools,
             tool_choice="auto",  # 让模型自动决定是否使用工具
-            auto_mcp=False  # 禁用 MCP 自动加载
         )
         
         end_time = time.time()
@@ -1509,7 +1473,6 @@ async def test_api_connection(data: ApiTestRequest):
             model=llm_model,
             temperature=temperature,
             max_tokens=max_tokens,
-            auto_mcp=False  # 测试时不加载MCP工具
         )
         
         end_time = time.time()

@@ -1,9 +1,8 @@
 import { useState, useEffect, useMemo, type ReactNode } from 'react';
 import { Card, Form, Input, Button, Select, Slider, InputNumber, App, Space, Typography, Spin, Modal, Alert, Grid, Tabs, List, Tag, Popconfirm, Empty, Row, Col, Switch, theme } from 'antd';
-import { SaveOutlined, DeleteOutlined, ReloadOutlined, InfoCircleOutlined, CheckCircleOutlined, CloseCircleOutlined, ThunderboltOutlined, PlusOutlined, EditOutlined, CopyOutlined, WarningOutlined, PictureOutlined, GlobalOutlined } from '@ant-design/icons';
-import { settingsApi, mcpPluginApi } from '../services/api';
+import { SaveOutlined, DeleteOutlined, ReloadOutlined, InfoCircleOutlined, CheckCircleOutlined, CloseCircleOutlined, ThunderboltOutlined, PlusOutlined, EditOutlined, CopyOutlined, PictureOutlined, GlobalOutlined } from '@ant-design/icons';
+import { settingsApi } from '../services/api';
 import type { SettingsUpdate, APIKeyPreset, PresetCreateRequest, APIKeyPresetConfig } from '../types';
-import { eventBus, EventNames } from '../store/eventBus';
 import i18n, { normalizeLanguage } from '../i18n';
 import { parseServerLanguage, parseServerContentLanguage } from '../utils/languageSync';
 import { Trans, useTranslation } from 'react-i18next';
@@ -327,22 +326,6 @@ export default function SettingsPage({ embedded = false }: SettingsPageProps) {
         ...values,
         api_key: builtInKeyProviders.includes(values.api_provider || '') ? '' : values.api_key,
       };
-      // 检查是否与 MCP 缓存的配置不一致
-      const verifiedConfigStr = localStorage.getItem('mcp_verified_config');
-      let configChanged = false;
-      
-      if (verifiedConfigStr) {
-        try {
-          const verifiedConfig = JSON.parse(verifiedConfigStr);
-          configChanged =
-            verifiedConfig.provider !== normalizedValues.api_provider ||
-            verifiedConfig.baseUrl !== normalizedValues.api_base_url ||
-            verifiedConfig.model !== normalizedValues.llm_model;
-        } catch (e) {
-          console.error('Failed to parse verified config:', e);
-        }
-      }
-      
       await settingsApi.saveSettings(normalizedValues);
       message.success(t('toast.saved'));
       setHasSettings(true);
@@ -369,66 +352,7 @@ export default function SettingsPage({ embedded = false }: SettingsPageProps) {
           message.info(t('toast.presetDeactivated'));
         }
       }
-      
-      // 如果配置发生变化，需要处理 MCP 插件
-      if (configChanged) {
-        // 清除 MCP 验证缓存
-        localStorage.removeItem('mcp_verified_config');
-        
-        // 检查并禁用所有 MCP 插件
-        try {
-          const plugins = await mcpPluginApi.getPlugins();
-          const activePlugins = plugins.filter(p => p.enabled);
-          
-          if (activePlugins.length > 0) {
-            // 禁用所有插件
-            message.loading({ content: t('toast.disablingMcp'), key: 'disable_mcp' });
-            await Promise.all(activePlugins.map(p => mcpPluginApi.togglePlugin(p.id, false)));
-            message.success({ content: t('toast.mcpDisabled'), key: 'disable_mcp' });
-            
-            // 显示提示弹窗
-            modal.warning({
-              title: (
-                <Space>
-                  <WarningOutlined style={{ color: token.colorWarning }} />
-                  <span>{t('mcp.configChangedTitle')}</span>
-                </Space>
-              ),
-              centered: true,
-              content: (
-                <div style={{ padding: '8px 0' }}>
-                  <Alert
-                    message={t('mcp.configChangedBody')}
-                    type="warning"
-                    showIcon
-                    style={{ marginBottom: 16 }}
-                  />
-                  <div style={{
-                    padding: 12,
-                    background: token.colorInfoBg,
-                    border: `1px solid ${token.colorInfoBorder}`,
-                    borderRadius: 8
-                  }}>
-                    <Text strong style={{ display: 'block', marginBottom: 8 }}>{t('mcp.stepsLabel')}</Text>
-                    <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13 }}>
-                      <li>{t('mcp.step1')}</li>
-                      <li>{t('mcp.step2')}</li>
-                      <li>{t('mcp.step3')}</li>
-                    </ol>
-                  </div>
-                </div>
-              ),
-              okText: t('mcp.goToMcp'),
-              cancelText: t('mcp.later'),
-              onOk: () => {
-                eventBus.emit(EventNames.SWITCH_TO_MCP_VIEW);
-              },
-            });
-          }
-        } catch (err) {
-          console.error('Failed to disable MCP plugins:', err);
-        }
-      }
+
     } catch (error) {
       // 保存路径才是真正硬拦的地方：把被拒的三段数接进同屏面板，
       // 让用户看见「为什么没保存进去」而不是一句通用失败（#55 步骤 3b）。
@@ -1021,9 +945,6 @@ export default function SettingsPage({ embedded = false }: SettingsPageProps) {
     // 失败时由 catch 重新写入本次的证据。
     setPresetGateRejection(null);
     try {
-      // 获取预设配置用于比较
-      const preset = presets.find(p => p.id === presetId);
-      
       await settingsApi.activatePreset(presetId);
       message.success(t('toast.presetActivated', { name: presetName }));
       
@@ -1039,87 +960,7 @@ export default function SettingsPage({ embedded = false }: SettingsPageProps) {
       // 激活预设只改 API 配置，不改语言偏好；这里同样不能重新套用账号语言，
       // 否则会把本地刚做好但没同步成功的选择改回去
       loadSettings(false); // 重新加载当前配置
-      
-      // 检查是否与 MCP 缓存的配置不一致
-      if (preset) {
-        const verifiedConfigStr = localStorage.getItem('mcp_verified_config');
-        let configChanged = false;
-        
-        if (verifiedConfigStr) {
-          try {
-            const verifiedConfig = JSON.parse(verifiedConfigStr);
-            configChanged =
-              verifiedConfig.provider !== preset.config.api_provider ||
-              verifiedConfig.baseUrl !== preset.config.api_base_url ||
-              verifiedConfig.model !== preset.config.llm_model;
-          } catch (e) {
-            console.error('Failed to parse verified config:', e);
-            configChanged = true; // 解析失败也视为配置变化
-          }
-        } else {
-          // 没有缓存的配置，如果有启用的插件也需要处理
-          configChanged = true;
-        }
-        
-        if (configChanged) {
-          // 清除 MCP 验证缓存
-          localStorage.removeItem('mcp_verified_config');
-          
-          // 检查并禁用所有 MCP 插件
-          try {
-            const plugins = await mcpPluginApi.getPlugins();
-            const activePlugins = plugins.filter(p => p.enabled);
-            
-            if (activePlugins.length > 0) {
-              // 禁用所有插件
-              message.loading({ content: t('toast.disablingMcp'), key: 'disable_mcp' });
-              await Promise.all(activePlugins.map(p => mcpPluginApi.togglePlugin(p.id, false)));
-              message.success({ content: t('toast.mcpDisabled'), key: 'disable_mcp' });
-              
-              // 显示提示弹窗
-              modal.warning({
-                title: (
-                  <Space>
-                    <WarningOutlined style={{ color: token.colorWarning }} />
-                    <span>{t('mcp.configChangedTitle')}</span>
-                  </Space>
-                ),
-                centered: true,
-                content: (
-                  <div style={{ padding: '8px 0' }}>
-                    <Alert
-                      message={t('mcp.configChangedPresetBody', { name: presetName })}
-                      type="warning"
-                      showIcon
-                      style={{ marginBottom: 16 }}
-                    />
-                    <div style={{
-                      padding: 12,
-                      background: token.colorInfoBg,
-                      border: `1px solid ${token.colorInfoBorder}`,
-                      borderRadius: 8
-                    }}>
-                      <Text strong style={{ display: 'block', marginBottom: 8 }}>{t('mcp.stepsLabel')}</Text>
-                      <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13 }}>
-                        <li>{t('mcp.step1')}</li>
-                        <li>{t('mcp.step2')}</li>
-                        <li>{t('mcp.step3')}</li>
-                      </ol>
-                    </div>
-                  </div>
-                ),
-                okText: t('mcp.goToMcp'),
-                cancelText: t('mcp.later'),
-                onOk: () => {
-                  eventBus.emit(EventNames.SWITCH_TO_MCP_VIEW);
-                },
-              });
-            }
-          } catch (err) {
-            console.error('Failed to disable MCP plugins:', err);
-          }
-        }
-      }
+
     } catch (error) {
       // 激活也会被同一道门禁拒绝（预设的模型低于下限 / 判不出）。经既有 normalizer
       // 解出 error.response.data.params 并交给门禁卡片，内联显示三段数；只有非门禁

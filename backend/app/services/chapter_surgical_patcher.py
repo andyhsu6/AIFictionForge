@@ -376,7 +376,6 @@ async def run_surgical_self_heal(
                     prompt=prompt,
                     model=model,
                     max_tokens=max_tokens,
-                    auto_mcp=False,
                     reasoning_effort=reasoning_effort,
                 )
                 try:
@@ -395,7 +394,6 @@ async def run_surgical_self_heal(
                 prompt=prompt,
                 model=model,
                 max_tokens=max_tokens,
-                auto_mcp=False,
             )
             return response.get("content", "") if isinstance(response, dict) else ""
 

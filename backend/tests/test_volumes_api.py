@@ -78,7 +78,7 @@ def _alembic_command(db_path: Path, action: str, revision: str) -> None:
 
 def test_alembic_upgrade_and_downgrade_volumes(tmp_path):
     db_path = tmp_path / "volumes_migration.db"
-    _alembic_command(db_path, "upgrade", "head")
+    _alembic_command(db_path, "upgrade", "mu_add_volumes")
 
     engine = create_engine(f"sqlite:///{db_path}")
     try:

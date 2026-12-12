@@ -1538,7 +1538,6 @@ def bound_ai_service(
         default_model=default_model,
         user_id=user_id,
         db_session=session,
-        enable_mcp=False,
     )
 
 

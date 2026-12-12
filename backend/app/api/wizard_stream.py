@@ -72,7 +72,6 @@ async def world_building_generator(
         outline_mode = data.get("outline_mode", "one-to-many")  # 大纲模式，默认一对多
         provider = data.get("provider")
         model = data.get("model")
-        enable_mcp = data.get("enable_mcp", True)  # 默认启用MCP
         user_id = data.get("user_id")  # 从中间件注入
         
         if not title or not description or not theme or not genre:
@@ -634,7 +633,6 @@ async def characters_generator(
         requirements = data.get("requirements", "")
         provider = data.get("provider")
         model = data.get("model")
-        enable_mcp = data.get("enable_mcp", True)  # 默认启用MCP
         user_id = data.get("user_id")  # 从中间件注入
         
         # 验证项目
@@ -1333,7 +1331,6 @@ async def outline_generator(
         requirements = data.get("requirements", "")
         provider = data.get("provider")
         model = data.get("model")
-        enable_mcp = data.get("enable_mcp", True)  # 默认启用MCP
         user_id = data.get("user_id")  # 从中间件注入
         
         # 获取项目信息
@@ -1473,7 +1470,6 @@ async def outline_generator(
                 outline_data_list=outline_data[:outline_count],
                 db=db,
                 user_id=user_id,
-                enable_mcp=enable_mcp
             )
             if char_check_result["created_count"] > 0:
                 created_names = [c.name for c in char_check_result["created_characters"]]
@@ -1498,7 +1494,6 @@ async def outline_generator(
                 outline_data_list=outline_data[:outline_count],
                 db=db,
                 user_id=user_id,
-                enable_mcp=enable_mcp
             )
             if org_check_result["created_count"] > 0:
                 created_names = [c.name for c in org_check_result["created_organizations"]]
@@ -1645,7 +1640,6 @@ async def world_building_regenerate_generator(
         # 提取参数
         provider = data.get("provider")
         model = data.get("model")
-        enable_mcp = data.get("enable_mcp", True)
         user_id = data.get("user_id")
 
         # 获取项目信息

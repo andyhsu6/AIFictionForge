@@ -124,7 +124,6 @@ async def test_commit_failure_rolls_back_and_keeps_batch_alive(tmp_path, monkeyp
         batch_id="b-lock",
         user_id="u-lock",
         ai_service=object(),
-        enable_mcp=False,
     )
 
     # max_retries=1 ⇒ 每章 1 次尝试 + 1 次重试；两章都跑过 ⇒ 整批未被单章失败打死
@@ -223,7 +222,6 @@ async def test_batch_creates_and_closes_own_ai_session(tmp_path, monkeypatch):
         batch_id="b-ai",
         user_id="u-lock",
         ai_service=None,
-        enable_mcp=False,
     )
 
     assert "db" in recorded, "未在后台自建 AI 服务"
@@ -253,7 +251,6 @@ async def test_batch_level_crash_records_real_reason(tmp_path, monkeypatch):
         batch_id="b-crash",
         user_id="u-lock",
         ai_service=object(),
-        enable_mcp=False,
     )
 
     async with factory() as session:

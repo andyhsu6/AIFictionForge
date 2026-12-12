@@ -91,28 +91,6 @@ class OpenAIProvider(BaseAIProvider):
             finally:
                 await stream.aclose()
 
-            if tool_calls_buffer:
-                logger.info(f"🔧 流式结束，处理 {len(tool_calls_buffer)} 个工具调用")
-                from app.mcp import mcp_client
-                actual_user_id = user_id or ""
-                tool_results = await mcp_client.batch_call_tools(
-                    user_id=actual_user_id,
-                    tool_calls=tool_calls_buffer
-                )
-                # 将工具结果注入到上下文中
-                tool_context = mcp_client.build_tool_context(tool_results, format="markdown")
-
-                # 构建最终提示词，要求AI基于工具结果回答
-                final_prompt = f"{prompt}\n\n{tool_context}\n\n请基于以上工具查询结果，给出完整详细的回答。"
-                final_messages = messages.copy()
-                final_messages.append({"role": "user", "content": final_prompt})
-
-                # 递归调用生成最终结果
-                async for final_chunk in self._generate_with_tools(
-                    final_messages, model, temperature, max_tokens, tools, user_id, reasoning_effort
-                ):
-                    yield final_chunk
-
             if finish_reason:
                 yield {"finish_reason": finish_reason, "done": True}
             return
@@ -175,18 +153,6 @@ class OpenAIProvider(BaseAIProvider):
             finally:
                 await stream.aclose()
 
-            if not tool_calls:
-                if finish_reason:
-                    yield {"finish_reason": finish_reason, "done": True}
-                return
-
-            from app.mcp import mcp_client
-            actual_user_id = user_id or ""
-            tool_results = await mcp_client.batch_call_tools(
-                user_id=actual_user_id,
-                tool_calls=tool_calls
-            )
-            tool_context = mcp_client.build_tool_context(tool_results, format="markdown")
-
-            # 再次调用获取最终回答
-            messages.append({"role": "user", "content": f"{tool_context}\n\n请基于以上工具查询结果，给出完整详细的回答。"})
+            if finish_reason:
+                yield {"finish_reason": finish_reason, "done": True}
+            return

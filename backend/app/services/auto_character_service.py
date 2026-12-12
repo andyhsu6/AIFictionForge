@@ -51,7 +51,6 @@ class AutoCharacterService:
         existing_characters: List[Character],
         db: AsyncSession,
         user_id: str,
-        enable_mcp: bool
     ) -> Dict[str, Any]:
         """生成角色详细信息"""
         
@@ -112,14 +111,11 @@ class AutoCharacterService:
             mcp_references=""  # MCP工具通过AI服务自动加载
         )
         
-        logger.info(f"🔧 角色详情生成: enable_mcp={enable_mcp}")
-        
         # 调用AI生成
         try:
             character_data = await self.ai_service.call_with_json_retry(
                 prompt=prompt,
                 max_retries=2,  # 减少重试次数以加快速度
-                auto_mcp=enable_mcp,
             )
             
             char_name = character_data.get('name', '未知')
@@ -349,7 +345,6 @@ class AutoCharacterService:
         outline_data_list: list,
         db: AsyncSession,
         user_id: str = None,
-        enable_mcp: bool = True,
         progress_callback: Optional[Callable[[str], Awaitable[None]]] = None
     ) -> Dict[str, Any]:
         """
@@ -478,7 +473,6 @@ class AutoCharacterService:
                     existing_characters=list(existing_characters) + created_characters,
                     db=db,
                     user_id=user_id,
-                    enable_mcp=enable_mcp
                 )
                 
                 # 确保使用大纲中的角色名称

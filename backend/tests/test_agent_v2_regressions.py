@@ -227,43 +227,6 @@ async def test_risk2_tool_stops_at_waiting_confirmation(db_session, monkeypatch)
 
 
 @pytest.mark.anyio
-async def test_mcp_write_tool_requires_confirmation(db_session, monkeypatch):
-    """MCP 非只读工具：进 proposed 分支且不执行；预览由 build_mcp_tool_preview 生成。"""
-    conversation = await make_conversation(db_session)
-    svc = make_service(db_session)
-    svc.mcp_tools = [{"type": "function", "function": {"name": "mcp_write", "parameters": {}}}]
-    mcp_calls: list[str] = []
-
-    async def fake_mcp(user_id, tool_name, arguments, tool_call_id):
-        mcp_calls.append(tool_name)
-        return {"success": True, "content": "ok"}
-
-    monkeypatch.setattr(pas, "execute_mcp_tool_call", fake_mcp)
-    monkeypatch.setattr(pas, "mcp_tool_is_read_only", lambda metadata: False)
-    calls: list[dict] = []
-    install_fake_model(svc, [tool_call("mcp_write", {"a": 1}), answer("不该被走到")], calls)
-
-    events = [e async for e in svc.stream_chat(
-        conversation_id=conversation.id, message="调用外部工具",
-        page_context={"route": "/project/1"}, auto_approve=False)]
-
-    assert mcp_calls == []
-    assert [e for e in events if e.get("type") == "result"][-1]["data"]["status"] == "waiting_confirmation"
-    record = (await db_session.execute(
-        select(AgentToolCall).where(AgentToolCall.conversation_id == conversation.id)
-    )).scalars().one()
-    assert record.preview["entity_type"] == "mcp_tool"
-    assert record.preview["changes"]["execution"]["after"] == "批准后调用 MCP 服务"
-
-    # 持久化路径锁点：MCP 轮同样以 tool_calls 持久化 assistant 行，且不落 tool 行。
-    msgs = await persisted_messages(db_session, conversation.id)
-    assert [m.role for m in msgs if m.role == "tool"] == []
-    pending = [m for m in msgs if m.tool_calls]
-    assert len(pending) == 1
-    assert "mcp_write" in pending[0].tool_calls
-
-
-@pytest.mark.anyio
 async def test_auto_approve_executes_inside_turn(db_session, monkeypatch):
     """auto_approve=True：同一回合内直接执行并持久化 role=tool 结果。"""
     conversation = await make_conversation(db_session)

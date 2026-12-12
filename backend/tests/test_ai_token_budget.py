@@ -282,7 +282,6 @@ async def test_ai_service_four_generic_paths_use_window_tiered_budget(monkeypatc
         default_max_tokens=32_000,
         user_id="u-budget",
         db_session=SimpleNamespace(),
-        enable_mcp=False,
     )
 
     async def fake_ensure_model_allowed(**kwargs):
@@ -317,89 +316,22 @@ async def test_ai_service_four_generic_paths_use_window_tiered_budget(monkeypatc
     await svc.generate_text(
         prompt="检查项目状态",
         tools=[{"type": "function", "function": {"name": "ping"}}],
-        auto_mcp=False,
     )
     assert seen_generate[-1]["max_tokens"] == 60_000
 
     # 2) generate_text (text_generation, no tools)
-    await svc.generate_text(prompt="总结一下", auto_mcp=False)
+    await svc.generate_text(prompt="总结一下")
     assert seen_generate[-1]["max_tokens"] == 65_536
 
     # 3) generate_text_stream (stream_generation)
-    chunks = [c async for c in svc.generate_text_stream(prompt="流式生成", auto_mcp=False)]
+    chunks = [c async for c in svc.generate_text_stream(prompt="流式生成")]
     assert chunks == ["ok"]
     assert seen_stream[-1]["max_tokens"] == 120_000
 
     # 4) generate_text_stream_full (stream_full)
-    full = await svc.generate_text_stream_full(prompt="最终回答", auto_mcp=False)
+    full = await svc.generate_text_stream_full(prompt="最终回答")
     assert full["content"] == "ok"
     assert seen_stream[-1]["max_tokens"] == 120_000
-
-    # 5) _handle_tool_calls：第 1 轮带工具（tool_round），第 2 轮强制回答（text_generation）
-    from app.mcp import mcp_client
-
-    async def fake_batch_call_tools(*args, **kwargs):
-        return [{"name": "ping", "result": "pong"}]
-
-    def fake_build_tool_context(*args, **kwargs):
-        return "tool ctx"
-
-    monkeypatch.setattr(mcp_client, "batch_call_tools", fake_batch_call_tools)
-    monkeypatch.setattr(mcp_client, "build_tool_context", fake_build_tool_context)
-
-    svc._cached_tools = [{"type": "function", "function": {"name": "ping"}}]
-    tool_round_calls: list[dict] = []
-
-    async def fake_tool_generate(**kwargs):
-        tool_round_calls.append(kwargs)
-        if len(tool_round_calls) == 1:
-            return {
-                "content": "",
-                "tool_calls": [
-                    {
-                        "id": "call-1",
-                        "type": "function",
-                        "function": {"name": "ping", "arguments": "{}"},
-                    }
-                ],
-                "finish_reason": "tool_calls",
-                "usage": {},
-            }
-        return {"content": "done", "tool_calls": None, "finish_reason": "stop", "usage": {}}
-
-    svc._openai_provider = SimpleNamespace(
-        generate=fake_tool_generate,
-        generate_stream=fake_generate_stream,
-    )
-
-    tool_result = await svc._handle_tool_calls(
-        original_prompt="ping please",
-        response={
-            "content": "",
-            "tool_calls": [
-                {
-                    "id": "call-root",
-                    "type": "function",
-                    "function": {"name": "ping", "arguments": "{}"},
-                }
-            ],
-            "finish_reason": "tool_calls",
-            "usage": {},
-        },
-        max_rounds=2,
-        model="any-model-name",
-    )
-
-    assert len(tool_round_calls) == 2
-    # 第 1 轮：next_tools 为缓存工具列表 -> tool_round (1M * 0.06 = 60000)
-    assert tool_round_calls[0]["tools"] == svc._cached_tools
-    assert tool_round_calls[0]["tool_choice"] == "auto"
-    assert tool_round_calls[0]["max_tokens"] == 60_000
-    # 第 2 轮：最后一轮 tool_choice="none" 且 tools=None -> text_generation (65536)
-    assert tool_round_calls[1]["tools"] is None
-    assert tool_round_calls[1]["tool_choice"] == "none"
-    assert tool_round_calls[1]["max_tokens"] == 65_536
-    assert tool_result["content"] == "done"
 
 
 # ---------------------------------------------------------------------------

@@ -41,7 +41,6 @@ async def test_stream_full_returns_content_dict():
 
     result = await svc.generate_text_stream_full(
         prompt="介绍项目",
-        auto_mcp=False,
     )
 
     assert result["content"] == "你好，我是创作助手。"
@@ -54,7 +53,7 @@ async def test_stream_full_captures_usage_and_finish_reason():
     rec = _StreamProvider()
     svc = _make_service(rec)
 
-    result = await svc.generate_text_stream_full(prompt="你好", auto_mcp=False)
+    result = await svc.generate_text_stream_full(prompt="你好")
 
     assert result["finish_reason"] == "stop"
     assert result["usage"]["completion_tokens"] == 7
@@ -66,7 +65,7 @@ async def test_stream_full_respects_explicit_max_tokens():
     rec = _StreamProvider()
     svc = _make_service(rec)
 
-    result = await svc.generate_text_stream_full(prompt="你好", max_tokens=50000, auto_mcp=False)
+    result = await svc.generate_text_stream_full(prompt="你好", max_tokens=50000)
 
     assert result["content"] == "你好，我是创作助手。"
     assert rec.calls[0]["max_tokens"] == 50000

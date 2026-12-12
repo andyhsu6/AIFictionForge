@@ -14,7 +14,7 @@ from app.config import settings as app_settings
 from app.core.errors import ApiError
 from app.logger import get_logger
 from app.services.ai_config import AIClientConfig, default_config
-from app.services.ai_metrics import AICallMetrics, TokenUsage, ToolCallMetrics
+from app.services.ai_metrics import AICallMetrics, TokenUsage
 from app.services.ai_clients.openai_client import OpenAIClient
 from app.services.ai_clients.anthropic_client import AnthropicClient
 from app.services.ai_clients.gemini_client import GeminiClient
@@ -368,10 +368,8 @@ class AIService:
         default_max_tokens: Optional[int] = None,
         default_system_prompt: Optional[str] = None,
         config: Optional[AIClientConfig] = None,
-        # MCP支持参数
         user_id: Optional[str] = None,
         db_session: Optional[Any] = None,
-        enable_mcp: bool = True,
         disable_thinking: bool = False,
     ):
         self.raw_api_provider = (api_provider or app_settings.default_ai_provider or "openai").lower().strip()
@@ -388,15 +386,10 @@ class AIService:
         self.base_url = effective_base_url(api_base_url)
         self.default_system_prompt = default_system_prompt
         self.config = config or default_config
-        
-        # MCP配置
         self.user_id = user_id
         self.db_session = db_session
-        self._enable_mcp = enable_mcp
         # 关闭思考（vLLM/Qwen 等思考模型）：通过 chat_template_kwargs 注入
         self.disable_thinking = disable_thinking
-        self._cached_tools: Optional[List[Dict]] = None
-        self._tools_loaded = False
         
         self._openai_provider: Optional[OpenAIProvider] = None
         self._anthropic_provider: Optional[AnthropicProvider] = None
@@ -450,36 +443,6 @@ class AIService:
             "gemini": (effective_base_url(gemini_base_url) or "", gemini_key),
         }
 
-    @property
-    def enable_mcp(self) -> bool:
-        """是否启用MCP工具"""
-        return self._enable_mcp
-    
-    @enable_mcp.setter
-    def enable_mcp(self, value: bool):
-        """设置MCP启用状态，如果禁用则清理缓存"""
-        if value is False and self._enable_mcp is True:
-            # 从启用变为禁用，清理缓存
-            self.clear_mcp_cache()
-        self._enable_mcp = value
-    
-    def clear_mcp_cache(self):
-        """
-        清理MCP工具缓存
-        
-        当禁用MCP时调用此方法，确保后续AI调用不会使用缓存的工具。
-        同时更新 _tools_loaded 状态，使下次调用时重新检查。
-        """
-        if self._cached_tools is not None:
-            logger.info(f"🔧 清理MCP工具缓存，移除 {len(self._cached_tools)} 个工具")
-            self._cached_tools = None
-        else:
-            logger.debug(f"🔧 MCP工具缓存已经是空，无需清理")
-        
-        # 更新加载状态，确保下次调用会重新检查
-        self._tools_loaded = False
-        logger.debug(f"🔧 MCP工具状态已重置: enable_mcp={self._enable_mcp}, _tools_loaded=False")
-    
     def _assert_provider_configured(self, p: Optional[str]) -> None:
         """请求的 provider 必须是**用户自己配置的**那一家，否则明确拒绝（#64）。
 
@@ -773,7 +736,6 @@ class AIService:
         provider: Optional[str],
         model: Optional[str],
         prompt: str,
-        auto_mcp: bool,
         tools_count: int,
         stream: bool,
     ) -> AICallMetrics:
@@ -783,7 +745,6 @@ class AIService:
             model=model or self.default_model,
             user_id=self.user_id,
             stream=stream,
-            auto_mcp=auto_mcp,
             tools_count=tools_count,
             prompt_length=len(prompt or ""),
         )
@@ -796,202 +757,6 @@ class AIService:
         else:
             logger.error(message)
 
-    async def _prepare_mcp_tools(self, auto_mcp: bool = True, force_refresh: bool = False) -> Optional[List[Dict]]:
-        """
-        预处理MCP工具
-        
-        检查用户MCP配置并加载可用工具。
-        结果会被缓存，避免重复加载。
-        
-        Args:
-            auto_mcp: 是否自动加载MCP工具（来自调用方参数）
-            force_refresh: 是否强制刷新缓存
-            
-        Returns:
-            - None: 无可用工具（未配置/未启用/加载失败）
-            - List[Dict]: OpenAI格式的工具列表
-        """
-        # 前置条件检查
-        if not self._enable_mcp:
-            logger.debug(f"🔧 MCP工具未启用 (_enable_mcp=False)")
-            # 即使有缓存也清理掉，确保不使用
-            self._cached_tools = None
-            self._tools_loaded = False
-            return None
-        
-        if not auto_mcp:
-            logger.debug(f"🔧 auto_mcp=False，跳过MCP工具加载")
-            # 即使有缓存也清理掉，确保不使用
-            self._cached_tools = None
-            self._tools_loaded = False
-            return None
-        
-        if not self.user_id:
-            logger.debug(f"🔧 MCP工具加载跳过: user_id未设置")
-            return None
-        
-        if not self.db_session:
-            logger.debug(f"🔧 MCP工具加载跳过: db_session未设置")
-            return None
-        
-        # 使用缓存（只有 enable_mcp=True 时才使用缓存）
-        if self._tools_loaded and not force_refresh:
-            if self._cached_tools:
-                logger.debug(f"🔧 使用缓存的MCP工具 ({len(self._cached_tools)}个)")
-            return self._cached_tools
-        
-        try:
-            from app.services.mcp_tools_loader import mcp_tools_loader
-            
-            self._cached_tools = await mcp_tools_loader.get_user_tools(
-                user_id=self.user_id,
-                db_session=self.db_session,
-                use_cache=True,
-                force_refresh=force_refresh
-            )
-            self._tools_loaded = True
-            
-            if self._cached_tools:
-                logger.info(f"🔧 已加载 {len(self._cached_tools)} 个MCP工具")
-            else:
-                logger.debug(f"📭 用户 {self.user_id} 没有可用的MCP工具")
-            
-            return self._cached_tools
-            
-        except Exception as e:
-            logger.warning(f"⚠️ 加载MCP工具失败: {e}")
-            self._tools_loaded = True
-            self._cached_tools = None
-            return None
-
-    async def _handle_tool_calls(
-        self,
-        original_prompt: str,
-        response: Dict[str, Any],
-        max_rounds: int = 2,
-        **kwargs
-    ) -> Dict[str, Any]:
-        """
-        处理AI返回的工具调用
-        
-        Args:
-            original_prompt: 原始提示词
-            response: AI响应（包含tool_calls）
-            max_rounds: 最大工具调用轮数
-            **kwargs: 传递给generate_text的其他参数
-            
-        Returns:
-            最终的AI响应
-        """
-        from app.mcp import mcp_client
-        
-        tool_calls = response.get("tool_calls", [])
-        if not tool_calls or not self.user_id:
-            return response
-
-        tool_metrics = ToolCallMetrics()
-        tool_metrics.usage.add(TokenUsage.from_response(response))
-        
-        result = {
-            "content": response.get("content", ""),
-            "tool_calls_made": 0,
-            "tools_used": [],
-            "finish_reason": response.get("finish_reason", ""),
-            "mcp_enhanced": True,
-            "usage": response.get("usage"),
-        }
-        
-        prompt = original_prompt
-        
-        for round_num in range(max_rounds):
-            logger.info(f"🔧 工具调用 - 第{round_num+1}/{max_rounds}轮，{len(tool_calls)}个工具")
-            tool_metrics.mcp_rounds += 1
-            
-            try:
-                # 批量执行工具调用
-                tool_results = await mcp_client.batch_call_tools(
-                    user_id=self.user_id,
-                    tool_calls=tool_calls
-                )
-                
-                # 记录使用的工具
-                for tc in tool_calls:
-                    name = tc["function"]["name"]
-                    tool_metrics.add_tool_name(name)
-                    if name not in result["tools_used"]:
-                        result["tools_used"].append(name)
-                result["tool_calls_made"] += len(tool_calls)
-                tool_metrics.tool_calls_count += len(tool_calls)
-                
-                # 构建工具上下文
-                tool_context = mcp_client.build_tool_context(tool_results, format="markdown")
-                
-                # 更新提示词
-                if round_num == max_rounds - 1:
-                    # 最后一轮，强制要求回答
-                    prompt = f"{original_prompt}\n\n{tool_context}\n\n⚠️ 重要：请基于以上工具查询结果，给出完整详细的最终答案。不要再调用工具。"
-                    tool_choice = "none"
-                else:
-                    prompt = f"{original_prompt}\n\n{tool_context}\n\n请基于以上工具查询结果，继续完成任务。"
-                    tool_choice = kwargs.get("tool_choice", "auto")
-                
-                # 继续调用AI
-                next_provider = kwargs.get("provider")
-                prov = self._get_provider(next_provider)
-                # 实发模型统一经 _require_model（含上下文窗口门禁）取一次并复用；
-                # provider 必须与上面 `_get_provider` 选槽位用的是同一个值，否则门禁
-                # certify 的是另一家网关（需求 #55 审核项）。
-                next_model = await self._require_model(kwargs.get("model"), next_provider)
-                next_system_prompt = kwargs.get("system_prompt") or self.default_system_prompt
-                next_tools = None if tool_choice == "none" else self._cached_tools
-                next_max_tokens = await self._resolve_generic_output_budget(
-                    call_type="tool_round" if next_tools else "text_generation",
-                    requested=kwargs.get("max_tokens"),
-                    model=next_model,
-                    provider=next_provider,
-                    prompt=prompt,
-                    system_prompt=next_system_prompt,
-                )
-                next_response = await prov.generate(
-                    prompt=prompt,
-                    model=next_model,
-                    temperature=kwargs.get("temperature") or self.default_temperature,
-                    max_tokens=next_max_tokens,
-                    system_prompt=next_system_prompt,
-                    tools=next_tools,
-                    tool_choice=tool_choice,
-                )
-                tool_metrics.usage.add(TokenUsage.from_response(next_response))
-                
-                tool_calls = next_response.get("tool_calls", [])
-                
-                if not tool_calls:
-                    # 没有更多工具调用，返回结果
-                    result["content"] = next_response.get("content", "")
-                    result["finish_reason"] = next_response.get("finish_reason", "stop")
-                    result["usage"] = {
-                        "prompt_tokens": tool_metrics.usage.prompt_tokens,
-                        "completion_tokens": tool_metrics.usage.completion_tokens,
-                        "total_tokens": tool_metrics.usage.total_tokens,
-                    }
-                    break
-                    
-            except Exception as e:
-                logger.error(f"❌ 工具调用失败: {e}")
-                tool_metrics.tool_error_count += 1
-                result["content"] = response.get("content", "")
-                result["finish_reason"] = "tool_error"
-                result["usage"] = {
-                    "prompt_tokens": tool_metrics.usage.prompt_tokens,
-                    "completion_tokens": tool_metrics.usage.completion_tokens,
-                    "total_tokens": tool_metrics.usage.total_tokens,
-                }
-                break
-
-        result["__tool_metrics"] = tool_metrics
-        
-        return result
-
     async def generate_text(
         self,
         prompt: str,
@@ -1002,46 +767,16 @@ class AIService:
         system_prompt: Optional[str] = None,
         tools: Optional[List[Dict]] = None,
         tool_choice: Optional[str] = None,
-        auto_mcp: bool = True,
-        handle_tool_calls: bool = True,
-        mcp_max_rounds: Optional[int] = None,
+        handle_tool_calls: bool = False,
     ) -> Dict[str, Any]:
-        """
-        生成文本（自动支持MCP工具）
-        
-        Args:
-            prompt: 用户提示词
-            provider: AI提供商
-            model: 模型名称
-            temperature: 温度
-            max_tokens: 最大令牌数
-            system_prompt: 系统提示词
-            tools: 手动指定的工具列表（优先级高于自动加载）
-            tool_choice: 工具选择策略
-            auto_mcp: 是否自动加载MCP工具（默认True）
-            handle_tool_calls: 是否自动处理工具调用（默认True）
-            mcp_max_rounds: 最大工具调用轮数（None使用默认值3）
-            
-        Returns:
-            包含生成内容的字典
-        """
-        # 未配置模型即明确报错，且在加载 MCP 工具/发请求之前就失败（需求 #55 步骤 2）
-        # provider 一起传入：门禁判定的三元组必须与下面 `_get_provider(provider)` 一致
+        """生成文本。"""
         model = await self._require_model(model, provider)
-        # 使用全局配置的MCP轮数（如果未指定）
-        if mcp_max_rounds is None:
-            mcp_max_rounds = app_settings.mcp_max_rounds
-        
-        # 自动加载MCP工具
-        if auto_mcp and tools is None:
-            tools = await self._prepare_mcp_tools(auto_mcp=auto_mcp)
 
         metrics = self._build_call_metrics(
             request_mode="文本",
             provider=provider,
             model=model,
             prompt=prompt,
-            auto_mcp=auto_mcp,
             tools_count=len(tools) if tools else 0,
             stream=False,
         )
@@ -1067,24 +802,6 @@ class AIService:
                 tool_choice=tool_choice,
             )
             usage = TokenUsage.from_response(response)
-            
-            # 处理工具调用
-            if handle_tool_calls and response.get("tool_calls"):
-                response = await self._handle_tool_calls(
-                    original_prompt=prompt,
-                    response=response,
-                    provider=provider,
-                    model=model,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    system_prompt=system_prompt,
-                    tool_choice=tool_choice,
-                    max_rounds=mcp_max_rounds,
-                )
-                usage = TokenUsage.from_response(response)
-                tool_metrics = response.get("__tool_metrics")
-                if tool_metrics:
-                    metrics.merge_tool_metrics(tool_metrics)
 
             metrics.finish(
                 success=True,
@@ -1108,54 +825,15 @@ class AIService:
         max_tokens: Optional[int] = None,
         system_prompt: Optional[str] = None,
         tool_choice: Optional[str] = None,
-        auto_mcp: bool = True,
-        mcp_max_rounds: Optional[int] = None,
         response_format: Optional[Dict[str, str]] = None,
         finish_sink: Optional[Dict[str, Any]] = None,
         reasoning_effort: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
-        """
-        流式生成文本（自动支持MCP工具）
-        
-        工具调用在 Provider 层通过流式方式处理，支持真正的流式工具调用。
-        
-        Args:
-            prompt: 用户提示词
-            provider: AI提供商
-            model: 模型名称
-            temperature: 温度
-            max_tokens: 最大令牌数
-            system_prompt: 系统提示词
-            tool_choice: 工具选择策略（"auto"/"none"/"required"）
-            auto_mcp: 是否自动加载MCP工具
-            mcp_max_rounds: 最大工具调用轮数（None使用默认值3）
-            response_format: OpenAI 兼容的响应格式约束（如 {"type": "json_object"}）
-            finish_sink: 可选出参字典。生成结束（成功或被关闭/异常）后写入
-                ``finish_sink["finish_reason"]`` 与 ``finish_sink["usage"]``
-                （`TokenUsage`，用于区分「正文少」是内容短还是推理吃掉了预算）。
-                仅影响出参，不改变 yield 契约（仍然只 yield 文本块），
-                供调用方拿到真实结束原因。
-            
-        Yields:
-            生成的文本块（str），永远不会是 dict
-        """
-        logger.debug(f"🔧 generate_text_stream: auto_mcp={auto_mcp}, tool_choice={tool_choice}")
-        # 未配置模型即明确报错，且在加载 MCP 工具/发请求之前就失败（需求 #55 步骤 2）
-        # provider 一起传入：门禁判定的三元组必须与下面 `_get_provider(provider)` 一致
+        """流式生成文本。"""
+        logger.debug(f"🔧 generate_text_stream: tool_choice={tool_choice}")
         model = await self._require_model(model, provider)
-        
         tools_to_use = None
-        
-        # 加载MCP工具
-        if auto_mcp:
-            tools_to_use = await self._prepare_mcp_tools(auto_mcp=auto_mcp)
-            if tools_to_use:
-                logger.info(f"🔧 已获取 {len(tools_to_use)} 个MCP工具")
 
-        # 冲突处理：response_format 与 MCP tools / 非 OpenAI 提供商不兼容，注入前丢弃
-        if response_format and tools_to_use:
-            logger.warning("response_format 与 MCP tools 冲突，丢弃 response_format")
-            response_format = None
         if response_format and normalize_provider(provider or self.api_provider) != "openai":
             logger.warning("非 OpenAI 提供商不支持 response_format，跳过")
             response_format = None
@@ -1165,8 +843,7 @@ class AIService:
             provider=provider,
             model=model,
             prompt=prompt,
-            auto_mcp=auto_mcp,
-            tools_count=len(tools_to_use) if tools_to_use else 0,
+            tools_count=0,
             stream=True,
         )
         response_parts: List[str] = []
@@ -1257,7 +934,6 @@ class AIService:
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
         system_prompt: Optional[str] = None,
-        auto_mcp: bool = True,
     ) -> Dict[str, Any]:
         """流式累积生成，返回与 generate_text 相同的完整响应结构。
 
@@ -1266,11 +942,7 @@ class AIService:
         finish_reason、usage 字段。
         """
         tools_to_use = None
-        # 未配置模型即明确报错，且在加载 MCP 工具/发请求之前就失败（需求 #55 步骤 2）
-        # provider 一起传入：门禁判定的三元组必须与下面 `_get_provider(provider)` 一致
         model = await self._require_model(model, provider)
-        if auto_mcp:
-            tools_to_use = await self._prepare_mcp_tools(auto_mcp=auto_mcp)
 
         prov = self._get_provider(provider)
         accumulated: List[str] = []
@@ -1326,43 +998,14 @@ class AIService:
         provider: Optional[str] = None,
         model: Optional[str] = None,
         expected_type: Optional[str] = None,
-        auto_mcp: bool = True,
         validator: Optional[Callable[[Any], None]] = None,
         validator_max_retries: int = 2,
         response_format: Optional[Dict[str, str]] = None,
         reasoning_effort: Optional[str] = None,
     ) -> Union[Dict, List]:
-        """
-        带重试的 JSON 调用（自动支持MCP工具）
-        
-        Args:
-            prompt: 用户提示词
-            system_prompt: 系统提示词
-            max_retries: 最大重试次数
-            temperature: 温度
-            max_tokens: 最大令牌数
-            provider: AI提供商
-            model: 模型名称
-            expected_type: 期望的返回类型（"object"或"array"）
-            auto_mcp: 是否自动加载MCP工具
-            validator: 可选 schema 校验器，解析出的数据在返回前调用；
-                抛 ValueError 视为可重试失败，错误信息注入重试提示
-            validator_max_retries: validator 独立重试上限（不消耗 max_retries），
-                超过后抛 ValueError("校验失败: ...")
-            response_format: OpenAI 兼容的响应格式约束（如 {"type": "json_object"}）。
-                默认 None 时自动注入 json_object（除非会加载 MCP tools、期望数组输出
-                或非 OpenAI 提供商）
-            
-        Returns:
-            解析后的JSON数据
-        """
-        # 未配置模型即明确报错：重试循环一次都不启动，也不发请求（需求 #55 步骤 2）
-        # provider 一起传入：门禁判定的三元组必须与循环里转发给 `generate_text_stream`
-        # 的那个 provider 一致，否则判的是别家网关。
+        """带重试的 JSON 调用。"""
         model = await self._require_model(model, provider)
         last_response = ""
-        # 跨 attempt 保留最近一次的结束原因：空输出分流的判定与失败路径的
-        # metrics.finish 都要用它（否则汇总日志只能写「结束原因=未知」）。
         last_finish_reason = ""
         aggregate_usage = TokenUsage()
         metrics = self._build_call_metrics(
@@ -1370,21 +1013,14 @@ class AIService:
             provider=provider,
             model=model,
             prompt=prompt,
-            auto_mcp=auto_mcp,
             tools_count=0,
             stream=True,
         )
         
-        # OpenAI 禁止 response_format 与 tools 同用，非 OpenAI 提供商不支持该参数
         if response_format is None:
-            tools_to_use = await self._prepare_mcp_tools(auto_mcp=auto_mcp)
-            if tools_to_use:
-                logger.warning("检测到 MCP tools，跳过 response_format 注入以避免 API 冲突")
-            elif normalize_provider(provider or self.api_provider) != "openai":
+            if normalize_provider(provider or self.api_provider) != "openai":
                 logger.warning("非 OpenAI 提供商不支持 response_format，跳过 JSON 格式约束")
             elif expected_type == "array":
-                # json_object 语义是「响应顶层为对象」，与期望数组直接冲突：
-                # 注入后模型会把数组包成 {"cities": [...]}，解析必然判「期望数组」失败。
                 logger.warning("期望数组输出，跳过 json_object 注入以避免顶层类型冲突")
             else:
                 response_format = {"type": "json_object"}
@@ -1408,12 +1044,9 @@ class AIService:
                 last_attempt_transient = False
                 retrying_transient = False
                 
-                # 流式累积：思考型模型长 JSON 输出时，推理增量随块送达，
-                # 避免非流式单次响应超过网关时长上限（Cloudflare 524，#13）
                 accumulated: List[str] = []
                 finish_sink: Dict[str, Any] = {}
                 finish_reason = None
-                # while 保底：response_format 降级即置空，后续不会再次命中，不会死循环
                 while True:
                     try:
                         async for chunk in self.generate_text_stream(
@@ -1423,7 +1056,6 @@ class AIService:
                             temperature=temperature,
                             max_tokens=max_tokens,
                             system_prompt=system_prompt,
-                            auto_mcp=auto_mcp,
                             response_format=response_format,
                             finish_sink=finish_sink,
                             reasoning_effort=reasoning_effort,
@@ -1480,7 +1112,6 @@ class AIService:
                     "finish_reason": finish_reason or finish_sink.get("finish_reason"),
                 }
                 metrics.retry_count = attempt
-                metrics.tools_count = max(metrics.tools_count, len(self._cached_tools) if self._cached_tools else 0)
                 
                 last_response = result.get("content", "")
                 # 跨 attempt 记住最近一次真实结束原因：失败路径的汇总日志要用它，
@@ -1591,8 +1222,9 @@ def create_user_ai_service(
     system_prompt: Optional[str] = None,
     user_id: Optional[str] = None,
     db_session=None,
+    disable_thinking: bool = False,
 ) -> AIService:
-    """创建用户 AI 服务（不带MCP支持）
+    """创建用户 AI 服务。
 
     model_name 为**用户配置的**默认模型；None/空表示未配置，调用 AI 时会抛
     validation.ai_model_not_configured（需求 #55 步骤 2）。
@@ -1612,50 +1244,5 @@ def create_user_ai_service(
         default_system_prompt=system_prompt,
         user_id=user_id,
         db_session=db_session,
-    )
-
-
-def create_user_ai_service_with_mcp(
-    api_provider: str,
-    api_key: str,
-    api_base_url: str,
-    model_name: Optional[str],
-    temperature: float,
-    max_tokens: int,
-    user_id: str,
-    db_session,
-    system_prompt: Optional[str] = None,
-    enable_mcp: bool = True,
-    disable_thinking: bool = False,
-) -> AIService:
-    """
-    创建支持MCP的用户AI服务
-    
-    Args:
-        api_provider: AI提供商
-        api_key: API密钥
-        api_base_url: API基础URL
-        model_name: 模型名称
-        temperature: 温度
-        max_tokens: 最大令牌数
-        user_id: 用户ID（用于加载MCP工具）
-        db_session: 数据库会话
-        system_prompt: 系统提示词
-        enable_mcp: 是否启用MCP工具
-        
-    Returns:
-        配置好的AIService实例
-    """
-    return AIService(
-        api_provider=api_provider,
-        api_key=api_key,
-        api_base_url=api_base_url,
-        default_model=model_name,
-        default_temperature=temperature,
-        default_max_tokens=max_tokens,
-        default_system_prompt=system_prompt,
-        user_id=user_id,
-        db_session=db_session,
-        enable_mcp=enable_mcp,
         disable_thinking=disable_thinking,
     )
