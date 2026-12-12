@@ -39,7 +39,7 @@ from app.services.language_resolver import resolve_user_generation_language
 from app.services.memory_service import memory_service
 from app.services.plot_expansion_service import PlotExpansionService
 from app.services.foreshadow_service import foreshadow_service
-from app.services.relationship_service import relationship_display_name
+from app.services.relationship_service import load_and_format_character_relationships
 from app.services.memory_service import memory_service
 from app.services.cascade_cleanup import delete_chapter_children
 from app.services.outline_metadata_service import normalize_characters
@@ -604,6 +604,12 @@ async def _build_outline_continue_context(
         if characters:
             char_texts = []
             char_texts.append("【角色信息】")
+            # 关系网络一次性批量装配（active 过滤 + 近期动态，避免逐人 N+1）
+            char_rel_lines = await load_and_format_character_relationships(
+                db,
+                project_id=project.id,
+                character_ids=[c.id for c in characters],
+            )
             
             for char in characters:
                 char_text = f"\n{char.name}（{'组织' if char.is_organization else '角色'}，{char.role_type}）"
@@ -620,39 +626,10 @@ async def _build_outline_continue_context(
                 if char.traits:
                     char_text += f"\n  特征标签：{char.traits}"
                 
-                # 从 character_relationships 表查询关系
-                from sqlalchemy import or_
-                rels_result = await db.execute(
-                    select(CharacterRelationship).where(
-                        CharacterRelationship.project_id == project.id,
-                        or_(
-                            CharacterRelationship.character_from_id == char.id,
-                            CharacterRelationship.character_to_id == char.id
-                        )
-                    )
-                )
-                rels = rels_result.scalars().all()
-                if rels:
-                    # 收集相关角色名称
-                    related_ids = set()
-                    for r in rels:
-                        related_ids.add(r.character_from_id)
-                        related_ids.add(r.character_to_id)
-                    related_ids.discard(char.id)
-                    if related_ids:
-                        names_result = await db.execute(
-                            select(Character.id, Character.name).where(Character.id.in_(related_ids))
-                        )
-                        name_map = {row.id: row.name for row in names_result}
-                        rel_parts = []
-                        for r in rels:
-                            if r.character_from_id == char.id:
-                                target_name = name_map.get(r.character_to_id, "未知")
-                            else:
-                                target_name = name_map.get(r.character_from_id, "未知")
-                            rel_name = await relationship_display_name(db, r)
-                            rel_parts.append(f"与{target_name}：{rel_name}")
-                        char_text += f"\n  关系网络：{'；'.join(rel_parts)}"
+                # 关系网络（循环前已批量装配）
+                rel_lines = char_rel_lines.get(char.id)
+                if rel_lines:
+                    char_text += f"\n  关系网络：{'；'.join(rel_lines)}"
                 
                 # 组织特有字段
                 if char.is_organization:

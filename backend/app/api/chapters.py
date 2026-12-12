@@ -41,7 +41,7 @@ from app.services.chapter_context_service import (
     build_previous_chapters_summary,
     extract_world_hard_limits,
     is_summary_from_content,
-    relationship_display_name,
+    load_and_format_character_relationships,
 )
 from app.models.chapter import Chapter
 from app.models.project import Project
@@ -1503,26 +1503,14 @@ async def build_characters_info(
     )
     all_char_name_map = {row.id: row.name for row in all_chars_result.all()}
 
-    # 获取所有角色的关系（一次性查询）
-    from sqlalchemy import or_
-    rels_result = await db.execute(
-        select(CharacterRelationship).where(
-            CharacterRelationship.project_id == project_id,
-            or_(
-                CharacterRelationship.character_from_id.in_(character_ids),
-                CharacterRelationship.character_to_id.in_(character_ids)
-            )
-        )
+    # 批量装配关系行（active 过滤 / 同场优先 / 近期动态 / 无 N+1）
+    char_rel_lines = await load_and_format_character_relationships(
+        db,
+        project_id=project_id,
+        character_ids=character_ids,
+        char_name_map=all_char_name_map,
+        target_chapter=target_chapter,
     )
-    all_relationships = rels_result.scalars().all()
-    
-    # 按角色ID分组关系
-    char_rels_map: dict[str, list] = {cid: [] for cid in character_ids}
-    for r in all_relationships:
-        if r.character_from_id in char_rels_map:
-            char_rels_map[r.character_from_id].append(r)
-        if r.character_to_id in char_rels_map:
-            char_rels_map[r.character_to_id].append(r)
     
     # 获取所有组织及其成员关系（一次性查询）
     orgs_result = await db.execute(
@@ -1641,31 +1629,11 @@ async def build_characters_info(
             if org_parts:
                 org_str = f" | 所属组织: {', '.join(org_parts)}"
         
-        # 关系信息
+        # 关系信息（循环前已批量装配：active 过滤 + 同场优先 + 近期动态，不含亲密度数值）
         rel_str = ""
-        if c.id in char_rels_map and char_rels_map[c.id]:
-            rel_parts = []
-            seen_pairs = set()  # 避免重复显示同一对关系
-            for r in char_rels_map[c.id][:5]:  # 最多显示5个关系
-                # 确定对方角色名
-                if r.character_from_id == c.id:
-                    other_name = all_char_name_map.get(r.character_to_id, '未知')
-                else:
-                    other_name = all_char_name_map.get(r.character_from_id, '未知')
-                
-                pair_key = tuple(sorted([c.id, r.character_from_id if r.character_from_id != c.id else r.character_to_id]))
-                if pair_key in seen_pairs:
-                    continue
-                seen_pairs.add(pair_key)
-                
-                rel_name = await relationship_display_name(db, r)
-                rel_desc = f"{other_name}({rel_name})"
-                if r.intimacy_level is not None and r.intimacy_level != 50:
-                    rel_desc += f"[亲密度:{r.intimacy_level}]"
-                rel_parts.append(rel_desc)
-            
-            if rel_parts:
-                rel_str = f" | 关系: {', '.join(rel_parts)}"
+        rel_lines = char_rel_lines.get(c.id)
+        if rel_lines:
+            rel_str = f" | 关系: {'；'.join(rel_lines)}"
         
         # 性格描述
         personality_str = ""
