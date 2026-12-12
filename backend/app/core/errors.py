@@ -362,6 +362,7 @@ ERROR_REGISTRY: Dict[str, Tuple[str, int]] = {
     "validation.import_json_invalid": ("JSON格式错误: {{error}}", 400),
     "validation.import_retry_steps_invalid": ("以下步骤不在失败列表中，无法重试: {{steps}}", 400),
     "validation.import_target_project_missing": ("缺少目标项目ID", 400),
+    "validation.inspector_chapter_required": ("该透视场景需要指定章节", 400),
     "validation.json_only": ("只支持 JSON 格式文件", 400),
     # 共享码：仅剩 users.py 一处使用，其余已拆分（todo15）
     "validation.last_admin_required": ("无法撤销管理员权限，至少需要保留一个管理员", 400),

@@ -348,6 +348,7 @@
     "import_json_invalid": "Invalid JSON format: {{error}}",
     "import_retry_steps_invalid": "The following steps are not in the failed list and cannot be retried: {{steps}}",
     "import_target_project_missing": "Missing target project ID",
+    "inspector_chapter_required": "This inspector scene requires a chapter",
     "int_parsing": "Invalid parameter format",
     "json_only": "Only JSON files are supported",
     "last_admin_required": "Cannot revoke administrator privileges; at least one administrator must remain",

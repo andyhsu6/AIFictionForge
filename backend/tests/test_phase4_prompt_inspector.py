@@ -40,6 +40,13 @@ from app.services.prompt_inspector_service import (
     inspect_prompt,
 )
 
+from fastapi import FastAPI, Request
+from httpx import ASGITransport, AsyncClient
+
+from app.api import prompt_inspector as prompt_inspector_api
+from app.core.errors import register_exception_handlers
+from app.database import get_db
+
 USER_ID = "user-phase4-inspector"
 PROJECT_ID = "proj-phase4-inspector"
 
@@ -550,3 +557,152 @@ async def test_inspect_outline_continue_and_zero_outline_guard(tmp_path):
                 ),
             )
     assert exc.value.code == "validation.outline_continue_requires_existing"
+
+
+# ============================ API 路由 ============================
+
+
+@asynccontextmanager
+async def _api_client(tmp_path, *, authenticated: bool = True, user_id: str = USER_ID):
+    db_path = tmp_path / "phase4_inspector_api.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    Session = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    async def override_get_db():
+        async with Session() as session:
+            yield session
+
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(prompt_inspector_api.router, prefix="/api")
+    app.dependency_overrides[get_db] = override_get_db
+
+    @app.middleware("http")
+    async def fake_auth(request: Request, call_next):
+        if authenticated:
+            request.state.user_id = user_id
+        return await call_next(request)
+
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            yield client, Session
+    finally:
+        app.dependency_overrides.clear()
+        await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_api_requires_authentication(tmp_path):
+    async with _api_client(tmp_path, authenticated=False) as (client, Session):
+        async with Session() as db:
+            await _seed_project(db)
+        response = await client.post(
+            "/api/prompt-inspector/inspect",
+            json={
+                "scene": "chapter_generation",
+                "project_id": PROJECT_ID,
+                "chapter_id": "chap-2",
+            },
+        )
+    assert response.status_code == 401
+    assert response.json()["code"] == "auth.unauthorized"
+
+
+@pytest.mark.anyio
+async def test_api_cross_user_project_is_404(tmp_path):
+    async with _api_client(tmp_path, user_id="intruder") as (client, Session):
+        async with Session() as db:
+            await _seed_project(db)
+        response = await client.post(
+            "/api/prompt-inspector/inspect",
+            json={
+                "scene": "chapter_generation",
+                "project_id": PROJECT_ID,
+                "chapter_id": "chap-2",
+            },
+        )
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found.project_or_forbidden"
+
+
+@pytest.mark.anyio
+async def test_api_chapter_required_and_chapter_ownership(tmp_path):
+    async with _api_client(tmp_path) as (client, Session):
+        async with Session() as db:
+            await _seed_project(db)
+            db.add(
+                Project(
+                    id="other-project",
+                    user_id=USER_ID,
+                    title="其他占位项目",
+                    outline_mode="one-to-many",
+                )
+            )
+            db.add(
+                Chapter(
+                    id="foreign-chapter",
+                    project_id="other-project",
+                    chapter_number=1,
+                    title="外部章节",
+                    content="占位正文",
+                )
+            )
+            await db.commit()
+
+        missing = await client.post(
+            "/api/prompt-inspector/inspect",
+            json={"scene": "chapter_generation", "project_id": PROJECT_ID},
+        )
+        foreign = await client.post(
+            "/api/prompt-inspector/inspect",
+            json={
+                "scene": "chapter_generation",
+                "project_id": PROJECT_ID,
+                "chapter_id": "foreign-chapter",
+            },
+        )
+    assert missing.status_code == 400
+    assert missing.json()["code"] == "validation.inspector_chapter_required"
+    assert foreign.status_code == 404
+    assert foreign.json()["code"] == "not_found.chapter"
+
+
+@pytest.mark.anyio
+async def test_api_valid_request_and_outline_continue(tmp_path):
+    async with _api_client(tmp_path) as (client, Session):
+        async with Session() as db:
+            await _seed_project(db)
+
+        ok = await client.post(
+            "/api/prompt-inspector/inspect",
+            json={
+                "scene": "chapter_generation",
+                "project_id": PROJECT_ID,
+                "chapter_id": "chap-2",
+                "style_id": 1,
+            },
+        )
+        outline = await client.post(
+            "/api/prompt-inspector/inspect",
+            json={"scene": "outline_continue", "project_id": PROJECT_ID},
+        )
+
+    assert ok.status_code == 200
+    payload = ok.json()
+    for field in (
+        "system_prompt",
+        "user_prompt",
+        "blocks",
+        "anomalies",
+        "budget_source",
+        "full_book_budget_chars",
+    ):
+        assert field in payload
+    assert outline.status_code == 200
+    assert outline.json()["scene"] == "outline_continue"
+

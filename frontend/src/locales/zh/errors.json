@@ -348,6 +348,7 @@
     "import_json_invalid": "JSON格式错误: {{error}}",
     "import_retry_steps_invalid": "以下步骤不在失败列表中，无法重试: {{steps}}",
     "import_target_project_missing": "缺少目标项目ID",
+    "inspector_chapter_required": "该透视场景需要指定章节",
     "int_parsing": "参数格式不正确",
     "json_only": "只支持 JSON 格式文件",
     "last_admin_required": "无法撤销管理员权限，至少需要保留一个管理员",
