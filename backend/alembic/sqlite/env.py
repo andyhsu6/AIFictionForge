@@ -26,6 +26,7 @@ from app.models import (
     RelationshipType, CharacterRelationship, RelationshipTypeLink, Organization, OrganizationMember,
     StoryMemory, PlotAnalysis, AnalysisTask, BatchGenerationTask,
     RegenerationTask, User, PromptTemplate,
+    ProjectPromptOverlay,
     BackgroundTask
 )
 

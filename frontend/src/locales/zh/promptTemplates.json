@@ -1,5 +1,6 @@
 {
   "actions": {
+    "delete": "删除",
     "edit": "编辑",
     "export": "导出配置",
     "import": "导入配置",
@@ -21,6 +22,27 @@
     "plotExpansion": "情节展开",
     "worldBuilding": "世界构建"
   },
+  "deleteConfirm": {
+    "cancel": "取消",
+    "content": "确定要删除「{{name}}」的自定义副本吗？删除后将回落到系统默认。",
+    "ok": "删除",
+    "title": "确认删除自定义模板"
+  },
+  "diff": {
+    "close": "关闭",
+    "left": "系统最新基座",
+    "loadFailed": "加载差异失败",
+    "noSystem": "系统已不再提供该模板，仅保留历史自定义版本。",
+    "reset": "重置为系统默认",
+    "right": "当前自定义版本",
+    "title": "差异对比：{{name}}",
+    "useSystem": "用系统基座覆盖编辑器"
+  },
+  "drift": {
+    "compare": "对比差异",
+    "missingBase": "系统基座可能已更新（无基座记录）",
+    "systemUpdated": "系统基座已更新"
+  },
   "editor": {
     "cancel": "取消",
     "contentLabel": "模板内容",
@@ -30,6 +52,8 @@
     "nameLabel": "模板名称",
     "namePlaceholder": "输入模板名称",
     "save": "保存",
+    "tabEdit": "编辑",
+    "tabPreview": "渲染预览",
     "title": "编辑模板: {{name}}",
     "variableHint": "提示：使用 {variable_name} 格式表示变量占位符"
   },
@@ -43,17 +67,94 @@
     "doneTitle": "导入完成",
     "keptSystemDefault": "• 保持系统默认：{{n}} 个",
     "ok": "确定",
+    "rejectedCount": "• 校验未通过已跳过：{{n}} 个",
+    "rejectedListTitle": "以下模板未通过变量校验，已跳过：",
     "successPrefix": "导入成功！"
+  },
+  "mainTabs": {
+    "overlays": "项目级增量规则",
+    "system": "系统提示词模板"
+  },
+  "overlays": {
+    "active": "已启用",
+    "add": "新增规则",
+    "boundary": {
+      "item1": "• 仅作用于当前项目，不修改系统模板，也不影响其他项目。",
+      "item2": "• 适合补充创作偏好、审校关注点与大纲约束；不承担变量替换或输出格式。",
+      "item3": "• 规则以 P1 优先级注入，单条 1–800 字；同作用域启用总量超过 2000 字会提示精简。",
+      "title": "职责边界"
+    },
+    "delete": "删除",
+    "deleteConfirm": {
+      "cancel": "取消",
+      "content": "确定删除规则「{{name}}」吗？删除后立即从生成链路移除。",
+      "ok": "删除",
+      "title": "确认删除规则"
+    },
+    "deleted": "规则已删除",
+    "deleteFailed": "删除规则失败",
+    "edit": "编辑",
+    "editor": {
+      "activeLabel": "启用",
+      "cancel": "取消",
+      "contentLabel": "规则内容",
+      "contentPlaceholder": "输入本项目的补充规则（1–800 字）",
+      "createTitle": "新增{{scope}}规则",
+      "editTitle": "编辑项目规则",
+      "required": "标题与内容不能为空",
+      "save": "保存",
+      "titleLabel": "规则标题",
+      "titlePlaceholder": "例如：保持第三人称限知视角"
+    },
+    "empty": "该作用域暂无规则",
+    "inactive": "已停用",
+    "loadFailed": "加载项目增量规则失败",
+    "moveDown": "下移",
+    "moveUp": "上移",
+    "noProjects": "暂无项目，请先创建项目",
+    "placeholder": "项目级增量规则管理将在下一步接入。",
+    "projectLabel": "选择项目",
+    "projectPlaceholder": "选择项目",
+    "reorderFailed": "调整顺序失败",
+    "saved": "规则已保存",
+    "saveFailed": "保存规则失败",
+    "softLimit": "当前作用域启用规则共 {{n}} 字，建议精简到 2000 字以内以保证注意力。",
+    "tabs": {
+      "chapter_generation": "章节生成",
+      "chapter_rewrite": "章节重写",
+      "outline": "大纲",
+      "plot_analysis": "情节分析"
+    }
   },
   "page": {
     "subtitle": "按账户隔离自定义AI生成提示词",
     "title": "提示词模板管理"
+  },
+  "preview": {
+    "failed": "渲染失败",
+    "fillHint": "按参数填写样例值后渲染（自动补齐正文必需但未注册的占位符）。",
+    "noParams": "该模板没有可填充的占位符",
+    "render": "渲染",
+    "sampleValue": "示例{{name}}"
   },
   "resetConfirm": {
     "cancel": "取消",
     "content": "确定要删除当前账户的自定义副本并恢复系统默认吗？这不会影响其他账户。",
     "ok": "确定",
     "title": "确认重置"
+  },
+  "risk": {
+    "cancel": "取消",
+    "content": "该模板通常由程序按固定结构解析，修改后可能导致生成或解析失败。确认继续编辑吗？",
+    "json": "该模板要求严格 JSON 输出，修改后可能导致解析失败或生成中断。确认继续编辑吗？",
+    "ok": "继续编辑",
+    "title": "确认编辑系统契约模板"
+  },
+  "sections": {
+    "contract": "系统契约模板",
+    "contractHint": "由程序按固定格式解析，默认折叠",
+    "core": "核心创作模板",
+    "coreHint": "高频创作与审校节点，建议优先维护"
   },
   "status": {
     "alwaysEnabled": "始终启用",
@@ -64,12 +165,17 @@
     "all": "全部 ({{n}})"
   },
   "tag": {
+    "contract": "契约",
     "customized": "已自定义",
+    "jsonOutput": "JSON 输出",
+    "legacy": "历史模板",
     "noDescription": "暂无描述",
     "systemDefault": "系统默认"
   },
   "toast": {
     "actionFailed": "操作失败",
+    "deleteFailed": "删除失败",
+    "deleteSuccess": "已删除自定义模板",
     "exportFailed": "导出失败",
     "exportStats": "成功导出 {{total}} 个提示词配置（{{customized}} 个自定义，{{systemDefault}} 个系统默认）",
     "exportSuccess": "导出成功",
@@ -84,6 +190,12 @@
   "usage": {
     "item1": "• <strong>系统默认模板</strong>（灰色头部）：始终启用，无需手动开关。点击\"编辑\"后将创建仅当前账户生效的自定义副本。",
     "item2": "• <strong>已自定义模板</strong>（紫色头部）：仅当前账户生效，可通过开关控制启用/禁用，使用 <code>{variable_name}</code> 格式表示变量占位符。点击\"重置\"可恢复为系统默认。",
+    "item3": "• <strong>系统契约模板</strong>默认折叠；带有「系统基座已更新」徽标时，可点「对比差异」查看上游变更。",
     "title": "使用说明"
+  },
+  "validation": {
+    "extra": "存在系统默认未注册的变量：{{vars}}（保存时由后端校验）",
+    "missing": "缺少必需变量：{{vars}}",
+    "saveBlocked": "请先补齐缺失的必需变量：{{vars}}"
   }
 }

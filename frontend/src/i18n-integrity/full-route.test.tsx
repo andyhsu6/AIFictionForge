@@ -88,6 +88,7 @@ const CANNED: Array<[RegExp, unknown]> = [
   [/^\/projects\/project-1\/agent\/conversations$/, []],
   [/^\/projects\/project-1\/lexicon-config$/, { project_id: 'project-1', genre: 'fantasy', enabled_rule_keys: null, disabled_ban_refs: [], extra_ban_refs: [], extra_forbidden_terms: [], exempt_terms: [], script_mode: 'zh-Hans', enable_style_warnings: true, resolved: { applied_rules: [], effective_ban_refs: {}, allowed_lexicon_keys: [], script_mode: 'zh-Hans', enable_style_warnings: true, hard_ban_term_count: 0, warning_only_term_count: 0 } }],
   [/^\/projects\/project-1\/chapters\/[^/]+\/lexicon-scan$/, { chapter_id: 'chapter-1', chapter_number: 1, title: 'Chapter One', word_count: 22, genre: 'fantasy', script_mode: 'zh-Hans', applied_rules: [], effective_ban_refs: {}, allowed_lexicon_keys: [], hard_hits: [], script_hits: [], warnings: [], summary: { hard_hit_count: 0, script_hit_count: 0, warning_count: 0, has_hard_issues: false }, elapsed_ms: 0.5 }],
+  [/^\/projects\/[^/]+\/prompt-overlays$/, []],
   [/^\/projects$/, []],
   // {total, items} list envelopes (api.ts unwraps `.items`)
   [/^\/outlines\/project\/project-1$/, { total: 0, items: [] }],

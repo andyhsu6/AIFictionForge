@@ -84,6 +84,7 @@ async def _sweep_interrupted_tasks(engine=None) -> int:
         AgentToolCall,
         _naive_utc_now,
     )
+    from app.models.project_prompt_overlay import ProjectPromptOverlay
     from sqlalchemy import text
     from sqlalchemy import update as sql_update
 
@@ -104,6 +105,23 @@ async def _sweep_interrupted_tasks(engine=None) -> int:
             if col not in existing_cols:
                 await conn.execute(text(f"ALTER TABLE background_tasks ADD COLUMN {col} {decl}"))
                 logger.info(f"background_tasks 表已补列: {col}")
+
+        # Phase 3：项目级增量规则块表（新表幂等创建）与 prompt_templates 基座哈希列
+        # （旧库无迁移框架时 ALTER ADD COLUMN，存量行保持 NULL）
+        await conn.run_sync(
+            lambda sync_conn: ProjectPromptOverlay.__table__.create(
+                sync_conn, checkfirst=True
+            )
+        )
+        prompt_template_cols = {
+            row[1]
+            for row in await conn.execute(text("PRAGMA table_info(prompt_templates)"))
+        }
+        if prompt_template_cols and "base_content_hash" not in prompt_template_cols:
+            await conn.execute(
+                text("ALTER TABLE prompt_templates ADD COLUMN base_content_hash VARCHAR(32)")
+            )
+            logger.info("prompt_templates 表已补列: base_content_hash")
 
         swept_bg = await conn.execute(
             sql_update(BackgroundTask)
@@ -269,6 +287,7 @@ from app.api import (
     changelog, foreshadows, book_import,
     project_covers, project_agent, tasks, style_consistency,
     volumes, lexicons, lexicon_rules, project_lexicons,
+    project_prompt_overlays,
 )
 
 app.include_router(auth.router, prefix="/api")
@@ -298,6 +317,7 @@ app.include_router(tasks.router, prefix="/api")  # 后台任务API
 app.include_router(lexicons.router, prefix="/api")  # 词库管理API
 app.include_router(lexicon_rules.router, prefix="/api")  # 禁词规则管理API
 app.include_router(project_lexicons.router, prefix="/api")  # 项目词库配置与体检API
+app.include_router(project_prompt_overlays.router, prefix="/api")  # 项目级提示词增量规则API
 
 if getattr(sys, "frozen", False):
     static_dir = Path(sys._MEIPASS) / "backend" / "static"

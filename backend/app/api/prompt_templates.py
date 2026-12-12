@@ -5,7 +5,6 @@ from sqlalchemy import select, func, delete
 from typing import List, Optional
 from datetime import datetime
 import json
-import hashlib
 
 from app.database import get_db
 from app.models.prompt_template import PromptTemplate
@@ -13,6 +12,7 @@ from app.schemas.prompt_template import (
     PromptTemplateCreate,
     PromptTemplateUpdate,
     PromptTemplateResponse,
+    PromptTemplateDiffResponse,
     PromptTemplateListResponse,
     PromptTemplateCategoryResponse,
     PromptTemplateExport,
@@ -22,15 +22,80 @@ from app.schemas.prompt_template import (
 )
 from app.services.prompt_service import PromptService
 from app.core.errors import ApiError
+from app.core.content_hash import calculate_content_hash
 from app.logger import get_logger
 
 logger = get_logger(__name__)
 
-def calculate_content_hash(content: str) -> str:
-    """计算模板内容的SHA256哈希值"""
-    return hashlib.sha256(content.strip().encode('utf-8')).hexdigest()[:16]
-
 router = APIRouter(prefix="/prompt-templates", tags=["提示词模板管理"])
+
+
+def _system_template_map() -> dict:
+    return {t["template_key"]: t for t in PromptService.get_all_system_templates()}
+
+
+def _validate_or_raise(template_key: str, template_content: str) -> None:
+    """保存前强校验占位符；非法时抛出对应 400 ApiError。"""
+    result = PromptService.validate_template_placeholders(template_key, template_content)
+    if result["syntax_error"]:
+        raise ApiError(
+            code="validation.prompt_template_syntax_error",
+            params={"error": result["syntax_error"]},
+        )
+    if result["missing_required"]:
+        raise ApiError(
+            code="validation.prompt_template_missing_variables",
+            params={"variables": ", ".join(result["missing_required"])},
+        )
+    if result["unknown_placeholders"]:
+        raise ApiError(
+            code="validation.prompt_template_unknown_variables",
+            params={"variables": ", ".join(result["unknown_placeholders"])},
+        )
+
+
+def _base_hash_for(template_key: str, system_map: dict) -> Optional[str]:
+    info = system_map.get(template_key)
+    if not info:
+        return None
+    return calculate_content_hash(info.get("content") or "")
+
+
+def _enrich_template_response(
+    template: PromptTemplate, system_map: dict
+) -> PromptTemplateResponse:
+    """按统一口径填充 tier/漂移/必需变量等派生字段（不修改持久化 ORM 行）。"""
+    info = system_map.get(template.template_key)
+    system_content = info.get("content") if info else None
+    system_hash = calculate_content_hash(system_content) if system_content else None
+    is_system_default = bool(getattr(template, "is_system_default", False))
+    is_legacy = (info is None) and (
+        template.template_key in PromptService.LEGACY_CHAPTER_GENERATION_KEYS
+    )
+
+    base_hash = template.base_content_hash
+    if is_system_default or info is None:
+        is_drifted, base_hash_missing = False, False
+    elif base_hash is None:
+        is_drifted, base_hash_missing = True, True
+    else:
+        is_drifted, base_hash_missing = base_hash != system_hash, False
+
+    response = PromptTemplateResponse.model_validate(template)
+    return response.model_copy(
+        update={
+            "tier": (info.get("tier") or "contract") if info else "contract",
+            "output_contract": info.get("output_contract") if info else None,
+            "system_content_hash": system_hash,
+            "is_drifted": is_drifted,
+            "base_hash_missing": base_hash_missing,
+            "is_legacy": is_legacy,
+            "required_placeholders": PromptService.required_placeholders_for(
+                template.template_key
+            ),
+        }
+    )
+
 
 
 @router.get("", response_model=PromptTemplateListResponse)
@@ -59,7 +124,12 @@ async def get_all_templates(
     
     valid_system_keys = {t["template_key"] for t in PromptService.get_all_system_templates()}
     result = await db.execute(query)
-    templates = [t for t in result.scalars().all() if t.template_key in valid_system_keys]
+    system_map = _system_template_map()
+    templates = [
+        _enrich_template_response(t, system_map)
+        for t in result.scalars().all()
+        if t.template_key in valid_system_keys
+    ]
     
     # 仅返回有效系统模板集合内的分类，静默过滤已下架模板幽灵行
     categories = sorted({t.category for t in templates if t.category})
@@ -102,15 +172,15 @@ async def get_templates_by_category(
     # 3. 构建用户自定义模板的键集合
     user_template_keys = {t.template_key for t in user_templates}
     
-    # 4. 合并模板：用户自定义的 + 未自定义的系统默认
+    # 4. 合并模板：用户自定义的 + 未自定义的系统默认（统一富化为响应模型）
     all_templates = []
     current_time = datetime.now()
-    
+    system_map = _system_template_map()
+
     # 添加用户自定义的模板
     for user_template in user_templates:
-        user_template.is_system_default = False  # 标记为已自定义
-        all_templates.append(user_template)
-    
+        all_templates.append(_enrich_template_response(user_template, system_map))
+
     # 添加未自定义的系统默认模板
     for sys_template in system_templates:
         if sys_template['template_key'] not in user_template_keys:
@@ -129,7 +199,7 @@ async def get_templates_by_category(
                 created_at=current_time,
                 updated_at=current_time
             )
-            all_templates.append(template_obj)
+            all_templates.append(_enrich_template_response(template_obj, system_map))
     
     # 5. 按分类分组
     category_dict = {}
@@ -203,7 +273,7 @@ async def get_template(
             params={"template_key": template_key},
         )
     
-    return template
+    return _enrich_template_response(template, _system_template_map())
 
 
 @router.post("", response_model=PromptTemplateResponse)
@@ -220,6 +290,10 @@ async def create_or_update_template(
     if not user_id:
         raise ApiError(code="auth.unauthorized")
     
+    system_map = _system_template_map()
+    _validate_or_raise(data.template_key, data.template_content)
+    base_hash = _base_hash_for(data.template_key, system_map)
+
     # 查找现有模板
     result = await db.execute(
         select(PromptTemplate).where(
@@ -243,10 +317,11 @@ async def create_or_update_template(
         db.add(template)
         logger.info(f"用户 {user_id} 创建模板 {data.template_key}")
     
+    template.base_content_hash = base_hash
     await db.commit()
     await db.refresh(template)
     
-    return template
+    return _enrich_template_response(template, system_map)
 
 
 @router.put("/{template_key}", response_model=PromptTemplateResponse)
@@ -281,14 +356,21 @@ async def update_template(
     
     # 更新模板
     update_data = data.model_dump(exclude_unset=True)
+    system_map = _system_template_map()
+    content_changed = "template_content" in update_data
+    if content_changed:
+        _validate_or_raise(template_key, update_data["template_content"] or "")
     for key, value in update_data.items():
         setattr(template, key, value)
-    
+    # 仅正文变更时重写基座哈希；元数据编辑不得静默清除漂移
+    if content_changed:
+        template.base_content_hash = _base_hash_for(template_key, system_map)
+
     await db.commit()
     await db.refresh(template)
     logger.info(f"用户 {user_id} 更新模板 {template_key}")
     
-    return template
+    return _enrich_template_response(template, system_map)
 
 
 @router.delete("/{template_key}")
@@ -487,11 +569,39 @@ async def import_templates(
     created_or_updated = 0   # 创建或更新自定义
     converted_to_custom = 0  # 从系统默认转为自定义
     converted_templates = []  # 被转换的模板列表
-    
+    rejected_templates = []  # 校验未通过、被跳过并回报的模板
+
     for template_data in data.templates:
         template_key = template_data.template_key
         is_customized = template_data.is_customized
         imported_content = template_data.template_content.strip()
+
+        validation = PromptService.validate_template_placeholders(
+            template_key, template_data.template_content
+        )
+        if not validation["valid"]:
+            reasons = []
+            if validation["syntax_error"]:
+                reasons.append(f"占位符语法错误: {validation['syntax_error']}")
+            if validation["missing_required"]:
+                reasons.append(
+                    "缺少必需变量: " + ", ".join(validation["missing_required"])
+                )
+            if validation["unknown_placeholders"]:
+                reasons.append(
+                    "未知变量: " + ", ".join(validation["unknown_placeholders"])
+                )
+            rejected_templates.append(
+                {"template_key": template_key, "reason": "; ".join(reasons)}
+            )
+            logger.warning(
+                f"用户 {user_id} 的模板 {template_key} 导入被跳过: {reasons}"
+            )
+            continue
+
+        base_hash = template_data.system_content_hash or _base_hash_for(
+            template_key, system_template_dict
+        )
         
         # 查找当前用户是否已有该模板的自定义版本
         result = await db.execute(
@@ -527,6 +637,7 @@ async def import_templates(
                         existing.category = template_data.category
                         existing.parameters = template_data.parameters
                         existing.is_active = template_data.is_active
+                        existing.base_content_hash = base_hash
                     else:
                         # 创建新自定义
                         new_template = PromptTemplate(
@@ -537,7 +648,8 @@ async def import_templates(
                             description=template_data.description,
                             category=template_data.category,
                             parameters=template_data.parameters,
-                            is_active=template_data.is_active
+                            is_active=template_data.is_active,
+                            base_content_hash=base_hash,
                         )
                         db.add(new_template)
                     
@@ -557,6 +669,7 @@ async def import_templates(
                     existing.category = template_data.category
                     existing.parameters = template_data.parameters
                     existing.is_active = template_data.is_active
+                    existing.base_content_hash = base_hash
                 else:
                     new_template = PromptTemplate(
                         user_id=user_id,
@@ -566,7 +679,8 @@ async def import_templates(
                         description=template_data.description,
                         category=template_data.category,
                         parameters=template_data.parameters,
-                        is_active=template_data.is_active
+                        is_active=template_data.is_active,
+                        base_content_hash=base_hash,
                     )
                     db.add(new_template)
                 created_or_updated += 1
@@ -579,6 +693,7 @@ async def import_templates(
                 existing.category = template_data.category
                 existing.parameters = template_data.parameters
                 existing.is_active = template_data.is_active
+                existing.base_content_hash = base_hash
             else:
                 new_template = PromptTemplate(
                     user_id=user_id,
@@ -588,7 +703,8 @@ async def import_templates(
                     description=template_data.description,
                     category=template_data.category,
                     parameters=template_data.parameters,
-                    is_active=template_data.is_active
+                    is_active=template_data.is_active,
+                    base_content_hash=base_hash,
                 )
                 db.add(new_template)
             created_or_updated += 1
@@ -599,7 +715,8 @@ async def import_templates(
         "total": len(data.templates),
         "kept_system_default": kept_system_default,
         "created_or_updated": created_or_updated,
-        "converted_to_custom": converted_to_custom
+        "converted_to_custom": converted_to_custom,
+        "rejected": len(rejected_templates),
     }
     
     logger.info(f"用户 {user_id} 导入完成: {statistics}")
@@ -607,7 +724,62 @@ async def import_templates(
     return PromptTemplateImportResult(
         message="导入成功",
         statistics=statistics,
-        converted_templates=converted_templates
+        converted_templates=converted_templates,
+        rejected_templates=rejected_templates,
+    )
+
+
+@router.get("/{template_key}/diff", response_model=PromptTemplateDiffResponse)
+async def get_template_diff(
+    template_key: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db)
+):
+    """系统最新基座 vs 用户自定义版的 Diff 数据。"""
+    user_id = getattr(request.state, 'user_id', None)
+    if not user_id:
+        raise ApiError(code="auth.unauthorized")
+
+    system_map = _system_template_map()
+    info = system_map.get(template_key)
+    result = await db.execute(
+        select(PromptTemplate).where(
+            PromptTemplate.user_id == user_id,
+            PromptTemplate.template_key == template_key
+        )
+    )
+    row = result.scalar_one_or_none()
+
+    if not info and not row:
+        raise ApiError(
+            code="not_found.prompt_template",
+            detail=f"模板 {template_key} 不存在",
+            params={"template_key": template_key},
+        )
+
+    system_content = info.get("content") if info else None
+    system_hash = calculate_content_hash(system_content) if system_content else None
+    user_content = row.template_content if row else (system_content or "")
+    base_hash = row.base_content_hash if row else None
+
+    if row is None or info is None:
+        is_drifted, base_hash_missing = False, False
+    elif base_hash is None:
+        is_drifted, base_hash_missing = True, True
+    else:
+        is_drifted, base_hash_missing = base_hash != system_hash, False
+
+    return PromptTemplateDiffResponse(
+        template_key=template_key,
+        template_name=(row.template_name if row else None)
+        or (info["template_name"] if info else template_key),
+        user_content=user_content,
+        system_content=system_content,
+        base_content_hash=base_hash,
+        system_content_hash=system_hash,
+        is_drifted=is_drifted,
+        base_hash_missing=base_hash_missing,
+        output_contract=info.get("output_contract") if info else None,
     )
 
 

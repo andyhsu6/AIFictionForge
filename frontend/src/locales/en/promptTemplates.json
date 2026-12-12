@@ -1,5 +1,6 @@
 {
   "actions": {
+    "delete": "Delete",
     "edit": "Edit",
     "export": "Export Config",
     "import": "Import Config",
@@ -21,6 +22,27 @@
     "plotExpansion": "Plot Expansion",
     "worldBuilding": "World Building"
   },
+  "deleteConfirm": {
+    "cancel": "Cancel",
+    "content": "Delete the custom copy of “{{name}}”? It will fall back to the system default.",
+    "ok": "Delete",
+    "title": "Delete custom template"
+  },
+  "diff": {
+    "close": "Close",
+    "left": "Latest system base",
+    "loadFailed": "Failed to load diff",
+    "noSystem": "The system no longer provides this template; only the historical custom version remains.",
+    "reset": "Reset to system default",
+    "right": "Current custom version",
+    "title": "Diff: {{name}}",
+    "useSystem": "Overwrite editor with system base"
+  },
+  "drift": {
+    "compare": "Compare",
+    "missingBase": "System base may have changed (no base record)",
+    "systemUpdated": "System base updated"
+  },
   "editor": {
     "cancel": "Cancel",
     "contentLabel": "Template Content",
@@ -30,6 +52,8 @@
     "nameLabel": "Template Name",
     "namePlaceholder": "Enter template name",
     "save": "Save",
+    "tabEdit": "Edit",
+    "tabPreview": "Rendered preview",
     "title": "Edit Template: {{name}}",
     "variableHint": "Tip: use {variable_name} format for variable placeholders"
   },
@@ -43,17 +67,94 @@
     "doneTitle": "Import Complete",
     "keptSystemDefault": "• Kept as system default: {{n}}",
     "ok": "Confirm",
+    "rejectedCount": "• Skipped after validation: {{n}}",
+    "rejectedListTitle": "The following templates failed variable validation and were skipped:",
     "successPrefix": "Import successful!"
+  },
+  "mainTabs": {
+    "overlays": "Project overlays",
+    "system": "System prompt templates"
+  },
+  "overlays": {
+    "active": "Active",
+    "add": "Add rule",
+    "boundary": {
+      "item1": "• Applies only to the current project; it never changes system templates or other projects.",
+      "item2": "• Use it for writing preferences, review focus, and outline constraints; it does not replace variables or output formats.",
+      "item3": "• Rules are injected at P1 priority, 1–800 characters each; when an active scope exceeds 2,000 characters, the UI suggests trimming.",
+      "title": "Scope and boundaries"
+    },
+    "delete": "Delete",
+    "deleteConfirm": {
+      "cancel": "Cancel",
+      "content": "Delete the rule “{{name}}”? It will be removed from the generation pipeline immediately.",
+      "ok": "Delete",
+      "title": "Delete rule"
+    },
+    "deleted": "Rule deleted",
+    "deleteFailed": "Failed to delete rule",
+    "edit": "Edit",
+    "editor": {
+      "activeLabel": "Active",
+      "cancel": "Cancel",
+      "contentLabel": "Rule content",
+      "contentPlaceholder": "Enter the supplementary rule for this project (1–800 characters)",
+      "createTitle": "Add {{scope}} rule",
+      "editTitle": "Edit project rule",
+      "required": "Title and content are required",
+      "save": "Save",
+      "titleLabel": "Rule title",
+      "titlePlaceholder": "e.g. Keep a limited third-person perspective"
+    },
+    "empty": "No rules in this scope",
+    "inactive": "Inactive",
+    "loadFailed": "Failed to load project overlays",
+    "moveDown": "Move down",
+    "moveUp": "Move up",
+    "noProjects": "No projects yet; create one first",
+    "placeholder": "Project-level overlay management will be connected in the next step.",
+    "projectLabel": "Select project",
+    "projectPlaceholder": "Select project",
+    "reorderFailed": "Failed to reorder rules",
+    "saved": "Rule saved",
+    "saveFailed": "Failed to save rule",
+    "softLimit": "Active rules in this scope total {{n}} characters; trim to under 2,000 to protect attention.",
+    "tabs": {
+      "chapter_generation": "Chapter generation",
+      "chapter_rewrite": "Chapter rewrite",
+      "outline": "Outline",
+      "plot_analysis": "Plot analysis"
+    }
   },
   "page": {
     "subtitle": "Account-isolated customization of AI generation prompts",
     "title": "Prompt Template Management"
+  },
+  "preview": {
+    "failed": "Render failed",
+    "fillHint": "Fill sample values and render (required but unregistered placeholders are included automatically).",
+    "noParams": "This template has no placeholders to fill",
+    "render": "Render",
+    "sampleValue": "Sample {{name}}"
   },
   "resetConfirm": {
     "cancel": "Cancel",
     "content": "Delete the current account's custom copy and restore the system default? Other accounts are unaffected.",
     "ok": "Confirm",
     "title": "Confirm Reset"
+  },
+  "risk": {
+    "cancel": "Cancel",
+    "content": "This template is parsed by the program with a fixed structure. Editing it may break generation or parsing. Continue?",
+    "json": "This template requires strict JSON output. Editing it may break parsing or interrupt generation. Continue?",
+    "ok": "Continue editing",
+    "title": "Edit system contract template"
+  },
+  "sections": {
+    "contract": "System contract templates",
+    "contractHint": "Parsed by the program with a fixed format; collapsed by default",
+    "core": "Core writing templates",
+    "coreHint": "High-frequency writing and review nodes; maintain these first"
   },
   "status": {
     "alwaysEnabled": "Always Enabled",
@@ -64,12 +165,17 @@
     "all": "All ({{n}})"
   },
   "tag": {
+    "contract": "Contract",
     "customized": "Customized",
+    "jsonOutput": "JSON output",
+    "legacy": "Legacy",
     "noDescription": "No description",
     "systemDefault": "System Default"
   },
   "toast": {
     "actionFailed": "Operation failed",
+    "deleteFailed": "Delete failed",
+    "deleteSuccess": "Custom template deleted",
     "exportFailed": "Export failed",
     "exportStats": "Exported {{total}} prompt configs ({{customized}} custom, {{systemDefault}} system default)",
     "exportSuccess": "Export successful",
@@ -84,6 +190,12 @@
   "usage": {
     "item1": "• <strong>System default templates</strong> (gray header): always enabled, no manual toggle needed. Clicking \"Edit\" creates a custom copy effective only for the current account.",
     "item2": "• <strong>Customized templates</strong> (purple header): effective only for the current account, enable/disable via the switch, use <code>{variable_name}</code> format for variable placeholders. Click \"Reset\" to restore the system default.",
+    "item3": "• <strong>System contract templates</strong> are collapsed by default. When the “System base updated” badge appears, use “Compare” to inspect upstream changes.",
     "title": "Usage Notes"
+  },
+  "validation": {
+    "extra": "Variables not registered in the system default: {{vars}} (validated by the backend on save)",
+    "missing": "Missing required variables: {{vars}}",
+    "saveBlocked": "Fill in the missing required variables first: {{vars}}"
   }
 }

@@ -35,6 +35,7 @@ from app.schemas.outline import (
 from app.services.ai_service import AIService
 from app.services.json_helper import loads_json
 from app.services.prompt_service import prompt_service, PromptService
+from app.services.prompt_overlay_service import load_project_overlays_block
 from app.services.auto_entity_policy import auto_create_missing_entities_enabled
 from app.services.language_resolver import resolve_user_generation_language
 from app.services.memory_service import memory_service
@@ -1114,7 +1115,11 @@ async def new_outline_generator(
             requirements=_merge_volume_requirements(
                 data.get("requirements") or "", volume_context
             ),
-            content_language=generation_language
+            content_language=generation_language,
+            project_overlays_block=await load_project_overlays_block(
+                db, project.id, "outline"
+            ),
+            overlays_before_marker="<output",
         )
         logger.debug(f"大纲生成提示词完成: prompt_length={len(prompt)}")
         # 添加调试日志
@@ -1594,7 +1599,11 @@ async def continue_outline_generator(
                 requirements=_merge_volume_requirements(
                     data.get("requirements", ""), context.get("volume_context")
                 ),
-                content_language=generation_language
+                content_language=generation_language,
+                project_overlays_block=await load_project_overlays_block(
+                    db, project.id, "outline"
+                ),
+                overlays_before_marker="<output",
             )
             logger.debug(f"续写提示词完成: batch={batch_num + 1}, prompt_length={len(prompt)}")
             # 调用AI生成当前批次
@@ -2151,7 +2160,11 @@ async def _run_new_outline_bg(
         requirements=_merge_volume_requirements(
             data.get("requirements") or "", volume_context
         ),
-        content_language=generation_language
+        content_language=generation_language,
+        project_overlays_block=await load_project_overlays_block(
+            db, project.id, "outline"
+        ),
+        overlays_before_marker="<output",
     )
 
     model_param = _resolve_outline_generation_model(data, user_ai_service)
@@ -2402,7 +2415,11 @@ async def _run_continue_outline_bg(
             requirements=_merge_volume_requirements(
                 data.get("requirements", ""), context.get("volume_context")
             ),
-            content_language=generation_language
+            content_language=generation_language,
+            project_overlays_block=await load_project_overlays_block(
+                db, project.id, "outline"
+            ),
+            overlays_before_marker="<output",
         )
 
         accumulated_text = ""

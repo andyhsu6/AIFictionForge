@@ -5,6 +5,7 @@ from app.services.ai_service import AIService
 from app.services.ai_clients.base_client import format_exception_chain
 from app.services.json_helper import loads_json
 from app.services.prompt_service import prompt_service, PromptService
+from app.services.prompt_overlay_service import load_project_overlays_block
 from app.services.constraint_checker import scan_chapter_with_cfl, _extract_snippet
 from cfl.scanner import CompiledScanner
 from app.logger import get_logger, safe_preview
@@ -50,6 +51,7 @@ class PlotAnalyzer:
         genre: str = "",
         script_mode: str = "zh-Hans",
         static_scanner: Optional[CompiledScanner] = None,
+        project_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         分析单章内容（带重试机制）
@@ -92,8 +94,14 @@ class PlotAnalyzer:
         
         # 格式化已有伏笔列表
         foreshadows_text = self._format_existing_foreshadows(existing_foreshadows)
-        
-        # 格式化提示词
+
+        overlays_block = ""
+        if project_id and db is not None:
+            overlays_block = await load_project_overlays_block(
+                db, project_id, "plot_analysis"
+            )
+
+        # 格式化提示词（规则块插在 <output> 之前，避免干扰 JSON 契约）
         prompt = PromptService.format_prompt(
             template,
             chapter_number=chapter_number,
@@ -104,6 +112,8 @@ class PlotAnalyzer:
             characters_info=characters_info if characters_info else "（暂无角色信息）",
             world_context=world_context if world_context else "（暂无世界观设定）",
             previous_context=previous_context if previous_context else "（暂无前文摘要）",
+            project_overlays_block=overlays_block,
+            overlays_before_marker="<output",
         )
         
         last_error = None

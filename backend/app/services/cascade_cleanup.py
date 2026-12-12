@@ -22,6 +22,7 @@ from app.models.lexicon import ProjectLexiconConfig
 from app.models.outline import Outline
 from app.models.memory import PlotAnalysis, StoryMemory
 from app.models.project_default_style import ProjectDefaultStyle
+from app.models.project_prompt_overlay import ProjectPromptOverlay
 from app.models.regeneration_task import RegenerationTask
 from app.models.relationship import (
     CharacterRelationship,
@@ -248,14 +249,16 @@ async def delete_project_children(
     - 删除 plot_analysis / story_memories / analysis_tasks / regeneration_tasks
       （按 project_id）；
     - `include_default_styles=True`（默认，项目删除）时一并删除
-      project_default_styles 与该项目画像行（`preset_id == profile:<project_id>`，
-      issue #254；画像属于项目，不清理会留下用户级孤儿）；覆盖导入传入 `False`，
-      因为项目仍然存活，其默认写作风格与画像行都不是悬空行，必须保留（复用/更新同一行）；
+      project_default_styles、project_prompt_overlays 与该项目画像行
+      （`preset_id == profile:<project_id>`，issue #254；画像属于项目，不清理会留下
+      用户级孤儿）；覆盖导入传入 `False`，因为项目仍然存活，其默认写作风格、项目级
+      增量规则与画像行都不是悬空行，必须保留（复用/更新同一行）；
     - `generation_history.chapter_id` 置空（该项目所有章节即将被删除）；
     - 删除项目下所有角色关系对应的类型关联行。
     """
     counts = {
         "project_default_styles": 0,
+        "project_prompt_overlays": 0,
         "style_profiles": 0,
         "project_lexicon_configs": 0,
         "volumes": 0,
@@ -291,6 +294,15 @@ async def delete_project_children(
             await db.execute(
                 delete(ProjectLexiconConfig).where(
                     ProjectLexiconConfig.project_id == project_id
+                )
+            )
+        ).rowcount or 0
+        # 项目级增量规则块属于项目：项目删除时清理；覆盖导入走 False 分支，
+        # 保留用户规则
+        counts["project_prompt_overlays"] = (
+            await db.execute(
+                delete(ProjectPromptOverlay).where(
+                    ProjectPromptOverlay.project_id == project_id
                 )
             )
         ).rowcount or 0

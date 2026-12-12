@@ -12,6 +12,7 @@ from app.services.ai_service import AIService
 from app.services.json_helper import loads_json
 from app.services.outline_plan_adapter import to_storage_plan
 from app.services.prompt_service import prompt_service, PromptService
+from app.services.prompt_overlay_service import load_project_overlays_block
 from app.services.project_context_pack import ProjectContextPackBuilder
 from app.logger import get_logger, safe_preview
 
@@ -126,7 +127,11 @@ class PlotExpansionService:
             strategy_instruction=expansion_strategy,
             target_chapter_count=target_chapter_count,
             scene_instruction="",  # 暂时为空
-            scene_field=""  # 暂时为空
+            scene_field="",  # 暂时为空
+            project_overlays_block=await load_project_overlays_block(
+                db, project.id, "outline"
+            ),
+            overlays_before_marker="<output",
         )
         
         # 调用AI生成章节规划
@@ -250,7 +255,11 @@ class PlotExpansionService:
                 end_index=current_start_index + current_batch_size - 1,
                 target_chapter_count=current_batch_size,
                 scene_instruction="", # 暂时为空
-                scene_field="" # 暂时为空
+                scene_field="", # 暂时为空
+                project_overlays_block=await load_project_overlays_block(
+                    db, project.id, "outline"
+                ),
+                overlays_before_marker="<output",
             )
             
             # 调用AI生成当前批次

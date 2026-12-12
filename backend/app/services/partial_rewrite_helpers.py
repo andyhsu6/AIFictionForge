@@ -203,6 +203,7 @@ def build_partial_rewrite_prompt(
     style_content: Optional[str] = None,
     world_rules: Optional[str] = None,
     content_language: Optional[str] = None,
+    project_overlays_block: str = "",
 ) -> str:
     """构建局部重写完整 Prompt（纯函数，供 HTTP 局部重写与后续自动定向修复共用）。"""
     prompt = PromptService.format_prompt(
@@ -215,6 +216,7 @@ def build_partial_rewrite_prompt(
         length_requirement=length_requirement,
         style_content=style_content if style_content else "保持与原文一致的叙事风格",
         content_language=content_language,
+        project_overlays_block=project_overlays_block,
     )
     return _append_partial_tail_blocks(
         prompt,

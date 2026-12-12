@@ -57,6 +57,7 @@ from app.models.batch_generation_task import BatchGenerationTask
 from app.models.regeneration_task import RegenerationTask
 from app.models.background_task import BackgroundTask
 from app.services.cascade_cleanup import delete_chapter_children
+from app.services.prompt_overlay_service import load_project_overlays_block
 from app.services.style_anchors import append_project_style_anchors
 from app.services.style_profile import profile_preset_id
 from app.services.partial_rewrite_helpers import (
@@ -726,10 +727,12 @@ def _append_generation_tail_blocks(
     world_rules: Optional[str] = None,
     style_content: Optional[str] = None,
     target_chars: Optional[int] = None,
+    project_overlays_block: str = "",
 ) -> str:
-    """统一装配 3 条正文生成链路的近因尾块（established_names → hard_limits → style_tail）。"""
+    """统一装配 3 条正文生成链路的近因尾块（established_names → overlays → hard_limits → style_tail）。"""
     if established_names:
         prompt = f"{prompt}\n{established_names}"
+    prompt = PromptService.inject_project_overlays(prompt, project_overlays_block)
     prompt = _append_hard_limits_tail(prompt, extract_world_hard_limits(world_rules))
     prompt = _append_style_tail(prompt, style_content, target_chars)
     return prompt
@@ -2025,6 +2028,7 @@ async def _analyze_chapter_background_impl(
             genre=genre,
             script_mode=script_mode,
             static_scanner=static_scanner,
+            project_id=getattr(project, "id", None),
         )
         
         if not analysis_result:
@@ -2734,6 +2738,9 @@ async def generate_chapter_content_stream(
                     world_rules=getattr(project, "world_rules", None),
                     style_content=style_content,
                     target_chars=target_word_count,
+                    project_overlays_block=await load_project_overlays_block(
+                        db_session, project.id, "chapter_generation"
+                    ),
                 )
                 resume_language = getattr(generate_request, "content_language", None) or "zh"
                 # 补写轮次用"未注入续写块"的提示词，避免两份尾块叠加导致模型复述
@@ -4027,6 +4034,9 @@ async def _run_chapter_generation_bg(
         world_rules=getattr(project, "world_rules", None),
         style_content=style_content,
         target_chars=target_word_count,
+        project_overlays_block=await load_project_overlays_block(
+            db, project.id, "chapter_generation"
+        ),
     )
     resume_language = task_input.get("content_language") or "zh"
     prompt_without_resume = prompt
@@ -6173,6 +6183,9 @@ async def generate_single_chapter_for_batch(
         world_rules=getattr(project, "world_rules", None),
         style_content=style_content,
         target_chars=target_word_count,
+        project_overlays_block=await load_project_overlays_block(
+            db_session, project.id, "chapter_generation"
+        ),
     )
     resume_language = content_language or "zh"
     prompt_without_resume = prompt
@@ -7076,6 +7089,9 @@ async def partial_regenerate_stream(
                 user_instructions=partial_request.user_instructions,
                 style_content=style_content or "保持与原文一致的叙事风格",
                 content_language=generation_language,
+                project_overlays_block=await load_project_overlays_block(
+                    db, chapter.project_id, "chapter_rewrite"
+                ),
             )
             prompt = _append_partial_tail_blocks(
                 prompt,
@@ -7221,6 +7237,9 @@ async def partial_regenerate_stream(
                 style_content=style_content,
                 world_rules=getattr(project, "world_rules", None),
                 content_language=generation_language,
+                project_overlays_block=await load_project_overlays_block(
+                    db, chapter.project_id, "chapter_rewrite"
+                ),
             )
             
             yield await tracker.preparing("开始生成...")

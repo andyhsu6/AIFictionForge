@@ -55,7 +55,7 @@
 ### Chapter Generation, Style & Batch Workflow
 - 📖 **Chapter workflow, batch engine & reader**: write via streaming, background tasks, or resilient batch generation (write-lock isolation, heartbeat watchdog, independent analysis retry, and prerequisite-gate hints); support whole-chapter/partial regeneration and polishing, capability-driven output budgets, draft checkpoints, reasoning-budget control, ending-style continuation, established-name lists with per-chapter new-name budgets, and a built-in chapter reader.
 - ✍️ **Writing Style Profile v2 & de-slop**: measure whole-corpus quantitative metrics, identify author signature words and rare AI artifacts, apply single-copy high-recency literary style anchors and style spec tails, and run post-generation style-consistency checks.
-- 🧩 **Custom styles & prompt workshop**: manage reusable writing styles and visually customize system prompt templates in the UI.
+- 🧩 **Custom styles & prompt workshop**: manage reusable writing styles; prompt templates are split into core-writing and system-contract tiers with base-drift diffing, variable validation, rendered previews, and project-level overlay rules.
 
 ### Zero-Token QA, Lexicons & Deterministic Verify Gate
 - 🛡️ **Lexicon & ban-rule management (`/lexicons` & project `/lexicon-config`)**: powered by `chinese-fiction-lexicons` (`cfl`), supporting built-in and copy-on-write custom lexicons, DAG ban rules, project-level overrides and exemptions, interactive test scanning, single-chapter/whole-book zero-token scans, and simplified/traditional script-purity checks (strictly kept out of generation prompts).
