@@ -652,7 +652,7 @@ def test_migration_adds_heartbeat_column(tmp_path, monkeypatch):
         with sqlite3.connect(db_path) as conn:
             return [row[1] for row in conn.execute("PRAGMA table_info(batch_generation_tasks)")]
 
-    command.upgrade(config, "head")
+    command.upgrade(config, "mu_batch_generation_heartbeat")
     assert "heartbeat_at" in _columns()
 
     command.downgrade(config, "-1")
