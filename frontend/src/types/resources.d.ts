@@ -3362,7 +3362,7 @@ export default interface Resources {
         "world_hard_limits": "世界规则硬红线"
       },
       "budget": {
-        "assumedMinWindow": "按 900k 窗口下限估算，可在高级参数覆盖",
+        "assumedMinWindow": "按 900k 窗口下限估算，可在高级参数覆盖；真实生成在无合格缓存窗口时会直接报错",
         "cachedWindow": "按缓存窗口 {{tokens}} tokens 估算",
         "request": "请求指定预算"
       },
@@ -3379,6 +3379,7 @@ export default interface Resources {
       "contentLanguage": "生成语言",
       "copied": "已复制",
       "copy": "复制全文",
+      "copyFailed": "复制失败，请手动选择文本",
       "defaultStyle": "项目默认",
       "empty": "空",
       "emptyPrompt": "该 target 没有内容",

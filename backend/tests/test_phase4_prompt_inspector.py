@@ -475,6 +475,42 @@ async def test_inspect_chapter_rewrite(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_rewrite_matches_real_chain_null_fields_and_style_gate(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db, with_style=False)
+        project = (await db.execute(select(Project))).scalar_one()
+        project.genre = None
+        project.theme = None
+        project.narrative_perspective = None
+        project.world_time_period = None
+        project.world_location = None
+        project.world_atmosphere = None
+        await db.commit()
+
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_rewrite",
+                project_id=PROJECT_ID,
+                chapter_id="chap-1",
+            ),
+        )
+
+    # 真实链把可空字段原样交给模板，模板渲染出 None；透视台不得擅自兜底。
+    assert "**题材**：None" in response.user_prompt
+    assert "- 时代背景：None" in response.user_prompt
+    # 无风格时真实链不追加语感锚点（chapter_regenerator.py:101-110）。
+    assert response.system_prompt == ""
+    assert "【本书原文语感锚点" not in response.user_prompt
+    assert "style_content" not in {b.key for b in response.blocks}
+    assert "style_anchors" not in {b.key for b in response.blocks}
+    assert "system_prompt_empty" in response.notes
+    # 重写请求默认目标字数为 3000，不取章节现有字数。
+    assert "目标字数约3000字" in response.user_prompt
+
+
+@pytest.mark.anyio
 async def test_inspect_partial_continue(tmp_path):
     async with _db(tmp_path) as db:
         await _seed_project(db)
@@ -491,7 +527,7 @@ async def test_inspect_partial_continue(tmp_path):
 
     assert "<system>" in response.user_prompt
     assert "【续写任务】" in response.user_prompt
-    assert "selection_defaulted_to_tail_300" in response.notes
+    assert "selection_defaulted_to_placeholder" in response.notes
     assert "segment_budget_assumed" in response.notes
     keys = {b.key for b in response.blocks}
     assert {"selected_text", "context_before", "context_after", "style_content", "style_tail"} <= keys

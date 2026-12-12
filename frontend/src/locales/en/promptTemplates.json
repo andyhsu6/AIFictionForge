@@ -106,7 +106,7 @@
       "world_hard_limits": "World hard limits"
     },
     "budget": {
-      "assumedMinWindow": "Estimated from the 900k window floor; override in advanced parameters",
+      "assumedMinWindow": "Estimated from the 900k window floor; override in advanced parameters. Real generation fails when no qualified cached window exists.",
       "cachedWindow": "Estimated from cached window of {{tokens}} tokens",
       "request": "Budget provided by request"
     },
@@ -123,6 +123,7 @@
     "contentLanguage": "Generation language",
     "copied": "Copied",
     "copy": "Copy full text",
+    "copyFailed": "Copy failed; select the text manually",
     "defaultStyle": "project default",
     "empty": "Empty",
     "emptyPrompt": "This target has no content",

@@ -234,6 +234,8 @@ export default function PromptInspectorTab({
   }, [projectId, initialChapterId, message, t]);
 
   useEffect(() => {
+    // 项目尚未加载时不要把 URL 里的深链 projectId 抹掉。
+    if (!projectId) return;
     onSelectionChange?.({ projectId, chapterId, scene });
   }, [projectId, chapterId, scene, onSelectionChange]);
 
@@ -531,9 +533,9 @@ export default function PromptInspectorTab({
                     <PromptPanel
                       text={response.user_prompt}
                       copyLabel={t('inspector.copy')}
-                      copiedLabel={t('inspector.copied')}
                       emptyLabel={t('inspector.emptyPrompt')}
                       onCopied={() => message.success(t('inspector.copied'))}
+                      onCopyError={() => message.error(t('inspector.copyFailed'))}
                     />
                   ),
                 },
@@ -544,9 +546,9 @@ export default function PromptInspectorTab({
                     <PromptPanel
                       text={response.system_prompt}
                       copyLabel={t('inspector.copy')}
-                      copiedLabel={t('inspector.copied')}
                       emptyLabel={t('inspector.emptyPrompt')}
                       onCopied={() => message.success(t('inspector.copied'))}
+                      onCopyError={() => message.error(t('inspector.copyFailed'))}
                     />
                   ),
                 },
@@ -607,15 +609,15 @@ export default function PromptInspectorTab({
 function PromptPanel({
   text,
   copyLabel,
-  copiedLabel,
   emptyLabel,
   onCopied,
+  onCopyError,
 }: {
   text: string;
   copyLabel: string;
-  copiedLabel: string;
   emptyLabel: string;
   onCopied: () => void;
+  onCopyError: () => void;
 }) {
   if (!text) {
     return <Empty description={emptyLabel} />;
@@ -625,7 +627,7 @@ function PromptPanel({
       await navigator.clipboard.writeText(text);
       onCopied();
     } catch {
-      onCopied();
+      onCopyError();
     }
   };
   return (
@@ -648,9 +650,6 @@ function PromptPanel({
       >
         {text}
       </Paragraph>
-      <Text type="secondary" style={{ display: 'none' }}>
-        {copiedLabel}
-      </Text>
     </Space>
   );
 }

@@ -126,6 +126,7 @@ class _Collector:
         if not source:
             return 0
         count = rendered.count(source)
+        count = min(count, 1)
         char_count = count * len(source)
         self.add(key, target, char_count, text=source, is_empty=is_empty, is_reserved=is_reserved)
         if count == 0:
@@ -211,27 +212,28 @@ async def _load_characters(db: AsyncSession, project_id: str) -> list[Character]
     return list(result.scalars().all())
 
 
-def _character_filter_for_rewrite(chapter: Chapter, outline: Optional[Outline]) -> Optional[list[str]]:
-    """重写链的角色筛选：1-1 读 outline.structure，1-N 读 expansion_plan。"""
-    if outline is not None and chapter.outline_id:
-        if outline.structure:
-            try:
-                structure = json.loads(outline.structure)
-                names = structure.get("characters") or []
-                if names:
-                    return names
-            except (json.JSONDecodeError, TypeError):
-                pass
-
-    if chapter.expansion_plan:
+def _character_filter_for_rewrite(
+    chapter: Chapter, outline: Optional[Outline], outline_mode: str
+) -> Optional[list[str]]:
+    """重写链的角色筛选：1-1 读 outline.structure，1-N 读 expansion_plan（互斥，与真实链一致）。"""
+    if outline_mode == "one-to-one":
+        if not chapter.outline_id or outline is None or not outline.structure:
+            return None
         try:
-            plan = json.loads(chapter.expansion_plan)
-            focus = plan.get("character_focus") or []
-            if focus:
-                return focus
+            structure = json.loads(outline.structure)
         except (json.JSONDecodeError, TypeError):
-            pass
-    return None
+            return None
+        names = structure.get("characters") or []
+        return names or None
+
+    if not chapter.expansion_plan:
+        return None
+    try:
+        plan = json.loads(chapter.expansion_plan)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    focus = plan.get("character_focus") or []
+    return focus or None
 
 
 async def _inspect_chapter_generation(
@@ -475,6 +477,11 @@ async def _inspect_chapter_generation(
     if aggregated_tail != prompt:
         raise RuntimeError("prompt_inspector: generation tail blocks mismatch")
 
+    from app.services.chapter_generation_guard import should_resume
+
+    if should_resume(chapter.status, chapter.content):
+        notes.append("resume_block_not_modeled")
+
     return system_prompt, prompt, collector, resolved_key
 
 
@@ -505,16 +512,21 @@ async def _inspect_chapter_rewrite(
         user_id,
         use_project_default=True,
     )
-    styled = await append_project_style_anchors(
-        db,
-        project=project,
-        style_content=style_content,
-        before_chapter_number=chapter.chapter_number,
-    )
+    # 真实链仅在解析到风格正文时才追加语感锚点（chapter_regenerator.py:101-110）。
+    styled = style_content
+    if style_content:
+        styled = await append_project_style_anchors(
+            db,
+            project=project,
+            style_content=style_content,
+            before_chapter_number=chapter.chapter_number,
+        )
 
     outline = await _load_outline_for_chapter(db, chapter)
     characters = await _load_characters(db, project.id)
-    filter_names = _character_filter_for_rewrite(chapter, outline)
+    filter_names = _character_filter_for_rewrite(
+        chapter, outline, project.outline_mode or "one-to-many"
+    )
     characters_info = await build_characters_info(
         db=db,
         project_id=project.id,
@@ -535,17 +547,19 @@ async def _inspect_chapter_rewrite(
         modification = "（透视模式：无修改指令）"
         notes.append("modification_instructions_placeholder")
 
-    target_word_count = req.target_word_count or chapter.word_count or 3000
+    target_word_count = req.target_word_count or 3000
     overlays = await load_project_overlays_block(db, project.id, "chapter_rewrite")
 
+    # 与 chapters.py:6507-6519 逐字段同源：可空字段保留 None，模板自己会渲染成 None，
+    # 透视台不得「顺手」补默认值，否则与实发 prompt 不一致。
     project_context = {
-        "project_title": project.title,
-        "genre": project.genre or "未设定",
-        "theme": project.theme or "未设定",
-        "narrative_perspective": project.narrative_perspective or "第三人称",
-        "time_period": project.world_time_period or "未设定",
-        "location": project.world_location or "未设定",
-        "atmosphere": project.world_atmosphere or "未设定",
+        "project_title": project.title if project else "未知",
+        "genre": project.genre if project else "未设定",
+        "theme": project.theme if project else "未设定",
+        "narrative_perspective": project.narrative_perspective if project else "第三人称",
+        "time_period": project.world_time_period if project else "未设定",
+        "location": project.world_location if project else "未设定",
+        "atmosphere": project.world_atmosphere if project else "未设定",
         "world_rules": world_rules,
         "characters_info": characters_info,
         "chapter_outline": chapter_outline,
@@ -634,15 +648,14 @@ async def _inspect_partial_continue(
     generation_language = await resolve_user_generation_language(db, user_id)
 
     content = chapter.content or ""
-    selected_defaulted = not req.selected_text
-    selected_text = req.selected_text or content[-300:]
-    if selected_defaulted:
-        notes.append("selection_defaulted_to_tail_300")
-
-    if req.start_position is not None:
-        start = req.start_position
+    if req.selected_text:
+        selected_text = req.selected_text
     else:
-        start = max(0, len(content) - len(selected_text))
+        # 真实续写链缺省用占位符而不是正文尾部（chapters.py:7040 附近）。
+        selected_text = "（续写起点）"
+        notes.append("selection_defaulted_to_placeholder")
+
+    start = req.start_position if req.start_position is not None else len(content)
     end = req.end_position if req.end_position is not None else len(content)
 
     context_before = content[max(0, start - 3000):start] or "（这是章节开头）"
