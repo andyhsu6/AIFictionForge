@@ -5,6 +5,14 @@ from app.services.language_resolver import (
     GenerationLanguage,
     append_language_instruction,
 )
+from app.services.prompt_guardrails import (
+    CONTINUITY_GUARDRAILS,
+    PLANNING_GUARDRAILS,
+    PROSE_OUTPUT_HYGIENE_GUARDRAILS,
+    PROSE_STYLE_AND_RULE_GUARDRAILS,
+    REWRITE_NATURALIZATION_GUARDRAILS,
+    compose_guardrails,
+)
 
 
 class WritingStyleManager:
@@ -743,7 +751,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 在描述中使用特殊符号
 ❌ 试图在开篇完结故事
 ❌ 节奏过快，信息过载
-</constraints>"""
+</constraints>""" + "\n\n" + PLANNING_GUARDRAILS
     
     # 大纲续写提示词 V2（RTCO框架 - 简化版）
     OUTLINE_CONTINUE = """<system>
@@ -869,7 +877,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 与前文矛盾或脱节
 ❌ 忽略已有角色发展
 ❌ 忽略最近大纲中的情节线索
-</constraints>"""
+</constraints>""" + "\n\n" + PLANNING_GUARDRAILS
     
     # 章节生成 - 1-N模式（第1章）
     CHAPTER_GENERATION_ONE_TO_MANY = """<system>
@@ -1815,7 +1823,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 剧情越界到后续大纲
 ❌ 相邻章节内容重复
 ❌ 关键事件雷同
-</constraints>"""
+</constraints>""" + "\n\n" + PLANNING_GUARDRAILS
 
     # 大纲分批展开提示词 V2（RTCO框架）
     OUTLINE_EXPAND_MULTI = """<system>
@@ -1926,7 +1934,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 剧情越界到后续大纲
 ❌ 相邻章节内容重复
 ❌ 与前序章节key_events雷同
-</constraints>"""
+</constraints>""" + "\n\n" + PLANNING_GUARDRAILS
 
     # 章节重写系统提示词 V2（RTCO框架）
     CHAPTER_REGENERATION_SYSTEM = """<system>
@@ -1959,8 +1967,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 - 如果修改指令提到"冲突"问题，重点强化矛盾和戏剧张力
 
 【硬审与自然化要求】
-- 确保角色语气/称谓贴合年龄、阅历与身份地位，去除网文震惊体、高频机械对话标签与照抄设定词的说明书感
-- **自然文学化改写**：修复问题时须转化为自然克制的文学描写与动作细节，严禁为规避问题而粗暴删光正常场景、环境或人物细节
+- 具体约束见末尾 guardrails / naturalize 段（语气称谓贴合、反照抄、反震惊体；改造时转自然文学化描写，不粗暴删光）
 </guidelines>
 
 <output>
@@ -1970,7 +1977,9 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 - 不要输出任何解释、注释或创作说明
 - 从故事内容直接开始，保持叙事的连贯性
 </output>
-"""
+""" + "\n\n" + compose_guardrails(
+        PROSE_STYLE_AND_RULE_GUARDRAILS, REWRITE_NATURALIZATION_GUARDRAILS
+    )
 
     # 自动角色引入 - 预测性分析提示词 V2（RTCO框架）
     AUTO_CHARACTER_ANALYSIS = """<system>
@@ -2493,8 +2502,6 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ✅ 风格一致：保持与原文相同的叙事风格、语气和人称
 ✅ 要求优先：严格执行用户的修改要求
 ✅ 字数控制：遵循字数要求
-✅ 角色语气/称谓贴合年龄、阅历与身份地位，去除网文震惊体、高频机械对话标签与照抄设定词的说明书感
-✅ 自然文学化改写：修复问题时转化为自然克制的文学描写与动作细节，严禁为规避问题而粗暴删光正常场景、环境或人物细节
 
 【禁止事项】
 ❌ 重复前文内容
@@ -2502,7 +2509,9 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 添加任何元信息或说明
 ❌ 改变叙事人称或视角
 ❌ 偏离用户的修改要求
-</constraints>"""
+</constraints>""" + "\n\n" + compose_guardrails(
+        PROSE_STYLE_AND_RULE_GUARDRAILS, REWRITE_NATURALIZATION_GUARDRAILS
+    )
 
     # 章节内续写提示词（RTCO框架）：输出为插入锚点之后的续写片段
     # content_language 与 PARTIAL_REGENERATE 相同，由 format_prompt 追加式注入，非模板占位符
@@ -2571,7 +2580,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 改变叙事视角、人称或时态
 ❌ 偏离用户的续写要求
 ❌ 为凑足字数注水，或为了接近目标字数而生硬截断
-</constraints>"""
+</constraints>""" + "\n\n" + PROSE_STYLE_AND_RULE_GUARDRAILS
 
     # 拆书导入-反向项目提炼提示词
     BOOK_IMPORT_REVERSE_PROJECT_SUGGESTION = """<system>
