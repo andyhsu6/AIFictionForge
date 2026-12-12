@@ -1513,6 +1513,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 时间背景：{project_world_time_period}
 地理位置：{project_world_location}
 氛围基调：{project_world_atmosphere}
+世界规则：{project_world_rules}
 </project>
 
 <characters priority="P1">
@@ -1622,6 +1623,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 时间背景：{project_world_time_period}
 地理位置：{project_world_location}
 氛围基调：{project_world_atmosphere}
+世界规则：{project_world_rules}
 </project>
 
 <characters priority="P1">
@@ -2920,6 +2922,9 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
             token = "{" + optional_placeholder + "}"
             if token in template and optional_placeholder not in kwargs:
                 kwargs[optional_placeholder] = ""
+        # 旧自定义大纲展开模板没有世界规则占位符时，也不因新增占位符而失败
+        if "{project_world_rules}" in template and "project_world_rules" not in kwargs:
+            kwargs["project_world_rules"] = "未设定"
         try:
             rendered = template.format(**kwargs)
         except KeyError as e:

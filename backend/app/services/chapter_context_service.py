@@ -14,6 +14,7 @@ from app.models.memory import StoryMemory, PlotAnalysis
 from app.models.foreshadow import Foreshadow
 from app.models.relationship import CharacterRelationship, Organization, OrganizationMember
 from app.services.relationship_service import load_and_format_character_relationships
+from app.services.context_pack_types import ProjectContextPack
 from app.services.outline_plan_adapter import (
     from_expansion_plan,
     is_summary_from_draft_content as is_summary_from_content,
@@ -180,6 +181,7 @@ class OneToManyContext:
     # === P2-参考信息 ===
     relevant_memories: Optional[str] = None  # 始终启用（相关度>0.6）
     foreshadow_reminders: Optional[str] = None
+    reference_knowledge: Optional[str] = None  # 外部参考知识卡片（okf-grid 预留槽位）
     
     # === 元信息 ===
     context_stats: Dict[str, Any] = field(default_factory=dict)
@@ -189,12 +191,27 @@ class OneToManyContext:
         total = 0
         for field_name in ['chapter_outline', 'recent_chapters_context', 'continuation_point',
                           'full_book_context', 'world_context', 'volume_context', 'chapter_characters',
-                          'relevant_memories', 'foreshadow_reminders',
+                          'relevant_memories', 'foreshadow_reminders', 'reference_knowledge',
                           'previous_chapter_summary']:
             value = getattr(self, field_name, None)
             if value:
                 total += len(value)
         return total
+
+    def to_context_pack(self) -> ProjectContextPack:
+        """导出为统一项目上下文包（Phase 4 Prompt Inspector 的分块数据来源）。"""
+        previous_parts = [
+            part for part in (self.previous_chapter_summary, self.continuation_point) if part
+        ]
+        return ProjectContextPack(
+            world_summary=self.world_context or "",
+            characters_summary=self.chapter_characters or "",
+            outline_context=self.chapter_outline or "",
+            previous_context="\n\n".join(previous_parts),
+            memories=self.relevant_memories or "",
+            foreshadows=self.foreshadow_reminders or "",
+            reference_knowledge=self.reference_knowledge or "",
+        )
 
 
 @dataclass
@@ -236,6 +253,7 @@ class OneToOneContext:
     # === P2-参考信息 ===
     foreshadow_reminders: Optional[str] = None
     relevant_memories: Optional[str] = None  # 相关度>0.6
+    reference_knowledge: Optional[str] = None  # 外部参考知识卡片（okf-grid 预留槽位）
     
     # === 元信息 ===
     context_stats: Dict[str, Any] = field(default_factory=dict)
@@ -245,11 +263,26 @@ class OneToOneContext:
         total = 0
         for field_name in ['chapter_outline', 'recent_chapters_context', 'continuation_point', 'previous_chapter_summary',
                           'full_book_context', 'world_context', 'volume_context', 'chapter_characters', 'foreshadow_reminders',
-                          'relevant_memories']:
+                          'relevant_memories', 'reference_knowledge']:
             value = getattr(self, field_name, None)
             if value:
                 total += len(value)
         return total
+
+    def to_context_pack(self) -> ProjectContextPack:
+        """导出为统一项目上下文包（Phase 4 Prompt Inspector 的分块数据来源）。"""
+        previous_parts = [
+            part for part in (self.previous_chapter_summary, self.continuation_point) if part
+        ]
+        return ProjectContextPack(
+            world_summary=self.world_context or "",
+            characters_summary=self.chapter_characters or "",
+            outline_context=self.chapter_outline or "",
+            previous_context="\n\n".join(previous_parts),
+            memories=self.relevant_memories or "",
+            foreshadows=self.foreshadow_reminders or "",
+            reference_knowledge=self.reference_knowledge or "",
+        )
 
 
 # ==================== 全书上下文共享函数（1-N / 1-1 双模式共用） ====================

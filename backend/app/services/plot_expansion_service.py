@@ -12,6 +12,7 @@ from app.services.ai_service import AIService
 from app.services.json_helper import loads_json
 from app.services.outline_plan_adapter import to_storage_plan
 from app.services.prompt_service import prompt_service, PromptService
+from app.services.project_context_pack import ProjectContextPackBuilder
 from app.logger import get_logger, safe_preview
 
 logger = get_logger(__name__)
@@ -96,16 +97,10 @@ class PlotExpansionService:
         model: Optional[str]
     ) -> List[Dict[str, Any]]:
         """单批次生成章节规划"""
-        # 获取角色信息
-        characters_result = await db.execute(
-            select(Character).where(Character.project_id == project.id)
+        # 获取角色信息（统一组装器口径，含关系/组织/当前状态）
+        characters_info = await ProjectContextPackBuilder.build_characters_block(
+            db, project_id=project.id
         )
-        characters = characters_result.scalars().all()
-        characters_info = "\n".join([
-            f"- {char.name} ({'组织' if char.is_organization else '角色'}, {char.role_type}): "
-            f"{char.personality[:100] if char.personality else '暂无描述'}"
-            for char in characters
-        ])
         
         # 获取大纲上下文（前后大纲）
         context_info = await self._get_outline_context(outline, project.id, db)
@@ -122,6 +117,7 @@ class PlotExpansionService:
             project_world_time_period=project.world_time_period or '未设定',
             project_world_location=project.world_location or '未设定',
             project_world_atmosphere=project.world_atmosphere or '未设定',
+            project_world_rules=project.world_rules or '未设定',
             characters_info=characters_info or '暂无角色',
             outline_order_index=outline.order_index,
             outline_title=outline.title,
@@ -170,16 +166,10 @@ class PlotExpansionService:
         total_batches = (target_chapter_count + batch_size - 1) // batch_size
         logger.info(f"分批生成计划: 总共{target_chapter_count}章，分{total_batches}批，每批{batch_size}章")
         
-        # 获取角色信息（所有批次共用）
-        characters_result = await db.execute(
-            select(Character).where(Character.project_id == project.id)
+        # 获取角色信息（所有批次共用；统一组装器口径，含关系/组织/当前状态）
+        characters_info = await ProjectContextPackBuilder.build_characters_block(
+            db, project_id=project.id
         )
-        characters = characters_result.scalars().all()
-        characters_info = "\n".join([
-            f"- {char.name} ({'组织' if char.is_organization else '角色'}, {char.role_type}): "
-            f"{char.personality[:100] if char.personality else '暂无描述'}"
-            for char in characters
-        ])
         
         # 获取大纲上下文
         context_info = await self._get_outline_context(outline, project.id, db)
@@ -248,6 +238,7 @@ class PlotExpansionService:
                 project_world_time_period=project.world_time_period or '未设定',
                 project_world_location=project.world_location or '未设定',
                 project_world_atmosphere=project.world_atmosphere or '未设定',
+            project_world_rules=project.world_rules or '未设定',
                 characters_info=characters_info or '暂无角色',
                 outline_order_index=outline.order_index,
                 outline_title=outline.title,
