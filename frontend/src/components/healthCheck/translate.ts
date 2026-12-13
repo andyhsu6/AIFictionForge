@@ -17,5 +17,10 @@ export function tDynamic(
 ): string {
   const translate = t as TranslateLike;
   const value = translate(key, options);
-  return typeof value === 'string' ? value : String(value ?? '');
+  const text = typeof value === 'string' ? value : String(value ?? '');
+  if (text === key) {
+    // 静态键由 CI 的 missingKey 门禁兜底；动态键只能在这里暴露漏配（新增后端 code 时）。
+    console.warn(`[i18n] missing healthCheck key: ${key}`);
+  }
+  return text;
 }

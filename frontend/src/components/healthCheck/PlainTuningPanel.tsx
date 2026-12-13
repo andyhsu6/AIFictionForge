@@ -56,6 +56,13 @@ function splitLines(value: string): string[] {
     .filter(Boolean);
 }
 
+function sourceEntries(proposal: TuningProposal): ExtraTermEntry[] {
+  const entries = (proposal.payload.entries ?? []) as Array<ExtraTermEntry | string>;
+  return entries
+    .map((entry) => (typeof entry === 'string' ? buildEntry(entry) : entry))
+    .filter((entry) => Boolean(entry?.term));
+}
+
 function initialEdit(proposal: TuningProposal): ProposalEdit {
   const payload = proposal.payload;
   let text = '';
@@ -84,8 +91,13 @@ function initialEdit(proposal: TuningProposal): ProposalEdit {
 function buildPayload(proposal: TuningProposal, edit: ProposalEdit): TuningApplyItem['payload'] {
   const lines = splitLines(edit.text);
   switch (proposal.target_bucket) {
-    case 'lexicon_forbidden':
-      return { entries: lines.map(buildEntry) };
+    case 'lexicon_forbidden': {
+      // 保留 AI 给出的非 term 字段（regex 模式、备注、最小出现次数），只按文本重排顺序。
+      const originals = new Map(sourceEntries(proposal).map((entry) => [entry.term, entry]));
+      return {
+        entries: lines.map((term) => ({ ...(originals.get(term) ?? buildEntry(term)), term })),
+      };
+    }
     case 'lexicon_exempt':
       return { terms: lines };
     case 'writing_ban_zone':

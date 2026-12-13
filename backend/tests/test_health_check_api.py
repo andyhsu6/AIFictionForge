@@ -270,14 +270,42 @@ async def test_quick_ban_zone_over_limit_is_red(harness):
 
 
 async def test_quick_ignores_budget_ratio_codes(harness):
-    """受限 20k 预算下，预算比例类告警不得进入体检结论。"""
+    """受限 20k 预算下，预算比例类告警不得进入体检结论。
+
+    为了让断言不流于自证：同一 fixture 直接调一次 `inspect_prompt`，先证明
+    `full_book_budget_usage` 在 20k 预算下**确实会触发**（9 章时全书块约 19,775 字，
+    上一章作为衔接锚点被排除后仍 > 19,000 = 20k×0.95），再断言体检结果里没有它。
+    """
+    from app.schemas.prompt_inspector import PromptInspectRequest
+    from app.services.prompt_inspector_service import inspect_prompt
+
     await _seed_project(
         harness.session_factory,
         genre="不存在的题材占位",
-        chapters=[(number, "占位正文内容。" * 50) for number in range(1, 6)],
+        chapters=[(number, "占位正文内容。" * 400) for number in range(1, 10)],
     )
     async with harness.client() as client:
         payload = await _quick(client)
+
+    async with harness.session_factory() as db:
+        # 全书块只注入「当前章之前」的章节，所以必须取最后一章才能撑出 19k+
+        chapter = (
+            await db.execute(select(Chapter).order_by(Chapter.chapter_number.desc()))
+        ).scalars().first()
+        raw = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_generation",
+                project_id=PROJECT_ID,
+                chapter_id=chapter.id,
+                full_book_budget_chars=20000,
+            ),
+        )
+
+    assert any(item.code == "full_book_budget_usage" for item in raw.anomalies), (
+        "fixture 必须先能在受限预算下触发该告警，否则本用例无意义"
+    )
     codes = _codes(payload)
     assert "prompt.inspect_unavailable" not in codes, "透视链路不可用时不得静默降级"
     assert "prompt.full_book_budget_usage" not in codes
@@ -512,6 +540,240 @@ async def test_apply_style_appends_for_exclusive_custom_style(harness):
         ).scalar_one()
     assert style.prompt_content.startswith("占位文风原文。")
     assert "占位追加句。" in style.prompt_content
+
+
+# ---------------------------------------------------------------------------
+# 2b. 回归：历史裸字符串不丢词 / 批内去重 / 补建红线小节 / 总长拒绝 / 文风门禁
+# ---------------------------------------------------------------------------
+
+
+async def test_apply_preserves_legacy_bare_string_terms(harness):
+    """回归：库里已有的裸字符串禁词必须被**转换**而不是被丢弃。
+
+    旧 PUT 允许 `List[Any]`，扫描器也接受裸字符串；若 apply 只保留 dict 项，
+    作者已有的禁词会在采纳一条新词后被静默删除（该词从此不再拦截）。
+    """
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    async with harness.session_factory() as db:
+        db.add(
+            ProjectLexiconConfig(
+                project_id=PROJECT_ID,
+                enabled_rule_keys=None,
+                disabled_ban_refs=[],
+                extra_ban_refs=[],
+                extra_forbidden_terms=["旧裸字符串禁词"],
+                exempt_terms=[],
+                script_mode="zh-Hans",
+                enable_style_warnings=True,
+            )
+        )
+        await db.commit()
+    invalidate_lexicon_caches()
+
+    async with harness.client() as client:
+        result = await _apply(
+            client,
+            [
+                {
+                    "target_bucket": "lexicon_forbidden",
+                    "payload": {"entries": [{"term": "新词"}]},
+                }
+            ],
+        )
+    assert result["applied_count"] == 1
+
+    async with harness.session_factory() as db:
+        config = (
+            await db.execute(
+                select(ProjectLexiconConfig).where(
+                    ProjectLexiconConfig.project_id == PROJECT_ID
+                )
+            )
+        ).scalar_one()
+        terms = [entry.get("term") if isinstance(entry, dict) else entry for entry in config.extra_forbidden_terms]
+
+    assert "旧裸字符串禁词" in terms, "旧裸字符串禁词被静默删除"
+    assert "新词" in terms
+    assert all(isinstance(entry, dict) for entry in config.extra_forbidden_terms)
+
+
+async def test_apply_dedupes_within_single_payload(harness):
+    """同一次提交内的重复条目只写一条。"""
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    async with harness.client() as client:
+        result = await _apply(
+            client,
+            [
+                {
+                    "target_bucket": "lexicon_forbidden",
+                    "payload": {"entries": [{"term": "占位重复词"}, {"term": "占位重复词"}]},
+                },
+                {
+                    "target_bucket": "writing_ban_zone",
+                    "payload": {"entries": ["占位禁区甲", "占位禁区甲"]},
+                },
+            ],
+        )
+    assert result["applied_count"] == 2
+
+    async with harness.session_factory() as db:
+        config = (
+            await db.execute(
+                select(ProjectLexiconConfig).where(
+                    ProjectLexiconConfig.project_id == PROJECT_ID
+                )
+            )
+        ).scalar_one()
+        project = (
+            await db.execute(select(Project).where(Project.id == PROJECT_ID))
+        ).scalar_one()
+    assert len(config.extra_forbidden_terms) == 1
+    assert (project.world_rules or "").count("占位禁区甲") == 1
+
+
+async def test_apply_creates_ban_zone_section_when_missing(harness):
+    """原文没有 `【硬红线】` 时在末尾补建，且不覆写既有世界观小节。"""
+    await _seed_project(
+        harness.session_factory,
+        world_rules="【世界观】占位甲\n【力量体系】占位乙",
+        chapters=[],
+    )
+    async with harness.client() as client:
+        result = await _apply(
+            client,
+            [
+                {
+                    "target_bucket": "writing_ban_zone",
+                    "payload": {"entries": ["补建后的第一条禁区"]},
+                }
+            ],
+        )
+    assert result["applied_count"] == 1
+
+    async with harness.session_factory() as db:
+        project = (
+            await db.execute(select(Project).where(Project.id == PROJECT_ID))
+        ).scalar_one()
+        merged = project.world_rules or ""
+
+    assert merged.startswith("【世界观】占位甲")
+    assert "【力量体系】占位乙" in merged
+    assert merged.rstrip().endswith("补建后的第一条禁区")
+    assert extract_world_hard_limits(merged) == "补建后的第一条禁区"
+
+
+async def test_apply_rejects_when_world_rules_exceed_frontend_limit(harness):
+    """红线区没超 100 字，但 world_rules 总长会超 1000 字 → 同样前置拒绝。"""
+    filler = "占位规则。" * 190  # ≈ 950 字，追加后总长会越过 1000 字上限
+    await _seed_project(
+        harness.session_factory,
+        world_rules=f"【其他规则】{filler}\n【硬红线】短禁区",
+        chapters=[],
+    )
+    async with harness.client() as client:
+        result = await _apply(
+            client,
+            [
+                {
+                    "target_bucket": "writing_ban_zone",
+                    "payload": {"entries": ["占" * 60]},
+                }
+            ],
+        )
+    assert result["applied_count"] == 0
+    assert result["results"][0]["code"] == "reject.world_rules_too_long"
+
+    async with harness.session_factory() as db:
+        project = (
+            await db.execute(select(Project).where(Project.id == PROJECT_ID))
+        ).scalar_one()
+    assert "占" * 60 not in (project.world_rules or "")
+
+
+async def test_apply_style_gate_reports_each_reason(harness):
+    """文风门禁的三种拒绝码：未绑定 / 系统预设 / 画像行。"""
+    await _seed_project(harness.session_factory, chapters=[])
+    proposal = [
+        {
+            "target_bucket": "writing_style",
+            "payload": {"append_text": "占位追加句。"},
+        }
+    ]
+
+    # 1) 未绑定
+    async with harness.client() as client:
+        unbound = await _apply(client, proposal)
+    assert unbound["results"][0]["code"] == "reject.style_gate.unbound"
+
+    # 2) 系统预设（user_id 为空）
+    async with harness.session_factory() as db:
+        preset = WritingStyle(
+            user_id=None,
+            name="占位预设文风",
+            style_type="preset",
+            prompt_content="占位预设原文。",
+            profile_json=None,
+        )
+        db.add(preset)
+        await db.flush()
+        db.add(ProjectDefaultStyle(project_id=PROJECT_ID, style_id=preset.id))
+        await db.commit()
+    async with harness.client() as client:
+        preset_result = await _apply(client, proposal)
+    assert preset_result["results"][0]["code"] == "reject.style_gate.preset"
+
+    # 3) 画像行（preset_id 带 profile: 前缀，即便 profile_json 为空也不许写）
+    async with harness.session_factory() as db:
+        from sqlalchemy import delete
+
+        await db.execute(
+            delete(ProjectDefaultStyle).where(
+                ProjectDefaultStyle.project_id == PROJECT_ID
+            )
+        )
+        profile_row = WritingStyle(
+            user_id=USER_ID,
+            name="占位画像行",
+            style_type="profile",
+            preset_id=f"profile:{PROJECT_ID}",
+            prompt_content="占位画像原文。",
+            profile_json=None,
+        )
+        db.add(profile_row)
+        await db.flush()
+        db.add(ProjectDefaultStyle(project_id=PROJECT_ID, style_id=profile_row.id))
+        await db.commit()
+    async with harness.client() as client:
+        row_result = await _apply(client, proposal)
+    assert row_result["results"][0]["code"] == "reject.style_gate.profile_row"
+
+
+async def test_zero_llm_endpoints_never_touch_ai_service(harness):
+    """零 LLM 硬约束：quick / apply / triggers 不得产生任何 AI 调用。"""
+    await _seed_project(
+        harness.session_factory,
+        genre="不存在的题材占位",
+        chapters=[(1, "占位正文内容。占位违和词。")],
+    )
+    stub = StubAIService(payload={}, error=AssertionError("零 LLM 端点不应调用 AI"))
+    AIServiceHolder["ai"] = stub
+
+    async with harness.client() as client:
+        assert (await client.post(_base_url("quick"))).status_code == 200
+        assert (
+            await _apply(
+                client,
+                [
+                    {
+                        "target_bucket": "writing_ban_zone",
+                        "payload": {"entries": ["占位禁区"]},
+                    }
+                ],
+            )
+        )["applied_count"] == 1
+        assert (await client.get(_base_url("triggers"))).status_code == 200
+
+    assert stub.calls == 0, "quick / apply / triggers 出现了 AI 调用"
 
 
 # ---------------------------------------------------------------------------

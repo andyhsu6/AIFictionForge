@@ -43,9 +43,13 @@ export default function HealthCheckTriggerBanner({
 
   if (!trigger) return null;
 
+  const attempts = Number(trigger.params.attempts ?? 0);
+  const total = Number(trigger.params.total ?? 0);
   const message =
     trigger.key === 'consecutive_rewrites'
-      ? t('trigger.consecutive_rewrites', { attempts: Number(trigger.params.attempts ?? 0) })
+      ? attempts >= 2
+        ? t('trigger.consecutive_rewrites', { attempts })
+        : t('trigger.consecutive_rewrites_total', { total: Math.max(total, attempts) })
       : trigger.key === 'milestone_chapters'
         ? t('trigger.milestone_chapters', { written: Number(trigger.params.written ?? 0) })
         : trigger.key === 'post_import'

@@ -2008,7 +2008,7 @@ export default interface Resources {
       "coldStart": "当前尚未落笔正文，已自动切换为开书前设定体检",
       "deep": "深度冲突体检",
       "deepEmpty": "AI 没有发现规则互相打架或过于笼统的地方",
-      "deepHint": "需调用 1 次 AI · 消耗少量额度",
+      "deepHint": "需调用 AI · 解析失败会自动重试",
       "deepRunning": "正在请 AI 检查规则冲突…",
       "overall": {
         "green": "状态良好",
@@ -2030,6 +2030,7 @@ export default interface Resources {
     },
     "trigger": {
       "consecutive_rewrites": "这章已经连续重写 {{attempts}} 次，容易越改越偏。要不要把刚提的修改意见固定成写作规范？",
+      "consecutive_rewrites_total": "最近已经重写了 {{total}} 次，容易越改越偏。要不要把刚提的修改意见固定成写作规范？",
       "dismiss": "暂不处理",
       "milestone_chapters": "又写了 {{written}} 章，免费检查一下有没有串味",
       "open": "去体检",
@@ -2067,7 +2068,7 @@ export default interface Resources {
       },
       "empty": "还没有修改方案",
       "generate": "生成修改方案",
-      "generateHint": "调用 1 次 AI",
+      "generateHint": "调用 1 次 AI · 失败会重试",
       "needFeedback": "先用一句话说说你想改什么",
       "nothingSelected": "请至少勾选一条修改",
       "partlyRejected": "有 {{total}} 条没能写入，请按提示调整后再存",

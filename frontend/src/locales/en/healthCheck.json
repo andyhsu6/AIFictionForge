@@ -1,173 +1,209 @@
 {
-  "page": {
-    "title": "Writing health check",
-    "subtitle": "Check whether this book's setup, rules and recent chapters have drifted, gone missing or contradict each other",
-    "quick": "Quick check",
-    "quickHint": "No AI · no credits used · instant, local",
-    "deep": "Deep rule check",
-    "deepHint": "Uses 1 AI call · small credit cost",
-    "rerun": "Run again",
-    "running": "Checking…",
-    "coldStart": "No chapters written yet, so this is a pre-writing setup check",
-    "deepRunning": "Asking the model to look for rule conflicts…",
-    "deepEmpty": "The model found no conflicting or overly vague rules",
-    "overall": {
-      "green": "All good",
-      "yellow": "Worth a look",
-      "red": "Fix these first"
-    },
-    "stats": {
-      "written": "Chapters written",
-      "banZone": "Writing bounds",
-      "banZoneValue": "{{used}} / {{limit}} chars",
-      "overlays": "Active writing rules"
-    }
+  "actions": {
+    "exempt_terms": "Allow for this book",
+    "help_me_fix": "Let AI draft a fix",
+    "open_chapters": "Add the cast",
+    "open_characters": "Open characters",
+    "open_lexicon_config": "Open lexicon config",
+    "open_outline": "Write an outline",
+    "open_world_setting": "Open world setting",
+    "open_writing_styles": "Pick a style"
+  },
+  "error": {
+    "requestFailed": "Request failed, please try again"
   },
   "items": {
-    "lexicon": {
-      "rules_not_enabled": {
-        "title": "Genre anti-drift rules are not active yet",
-        "hint": "Add this book's genre, or pick a few rules under Lexicon config"
+    "ban_zone": {
+      "near_limit": {
+        "hint": "Anything longer will be cut off",
+        "title": "Writing bounds are almost full: {{used}} / {{limit}} chars"
       },
-      "genre_hits": {
-        "title": "{{total}} off-genre words found across {{chapters}} chapters",
-        "hint": "Click a word to allow it for this book"
-      },
-      "script_mixed": {
-        "title": "{{total}} mixed script usages found",
-        "hint": "Stick to one script so the text reads consistently"
-      },
-      "style_warnings": {
-        "title": "{{total}} cliche or phrasing issues in {{chapters}} chapters",
-        "hint": "Tighten the lexicon, or let the plain-language tuning do it"
+      "over_limit": {
+        "hint": "The overflow is not reminded before each chapter, so trim it",
+        "title": "Writing bounds exceed the limit: {{used}} / {{limit}} chars"
       }
     },
     "characters": {
       "focus_missing": {
-        "title": "Chapter {{chapter_number}} does not list its cast yet",
-        "hint": "Adding the cast keeps the model from dropping or swapping characters"
+        "hint": "Adding the cast keeps the model from dropping or swapping characters",
+        "title": "Chapter {{chapter_number}} does not list its cast yet"
       },
       "not_in_library": {
-        "title": "Chapter {{chapter_number}} names characters missing from the library",
-        "hint": "Not found: {{names}}"
+        "hint": "Not found: {{names}}",
+        "title": "Chapter {{chapter_number}} names characters missing from the library"
       },
       "ok": {
-        "title": "Chapter {{chapter_number}} cast matches the character library",
-        "hint": "The cast matches the character library"
-      }
-    },
-    "prompt": {
-      "duplicate_content": {
-        "title": "The same content is injected into the prompt more than once",
-        "hint": "Repeated blocks make the model echo itself"
-      },
-      "source_not_injected": {
-        "title": "Some setup never reaches the prompt",
-        "hint": "Usually a template or rule that silently did not apply"
-      },
-      "inspect_unavailable": {
-        "title": "This check is temporarily unavailable",
-        "hint": "Other checks still work; try again later"
-      }
-    },
-    "ban_zone": {
-      "over_limit": {
-        "title": "Writing bounds exceed the limit: {{used}} / {{limit}} chars",
-        "hint": "The overflow is not reminded before each chapter, so trim it"
-      },
-      "near_limit": {
-        "title": "Writing bounds are almost full: {{used}} / {{limit}} chars",
-        "hint": "Anything longer will be cut off"
-      }
-    },
-    "world_rules": {
-      "too_long": {
-        "title": "World rules are very long: {{chars}} chars",
-        "hint": "Past {{limit}} chars the tail rules may never reach the model"
-      }
-    },
-    "setup": {
-      "world_missing": {
-        "title": "No world setting yet",
-        "hint": "Fill in World setting first so later chapters have guardrails"
-      },
-      "ban_zone_missing": {
-        "title": "No writing bounds yet",
-        "hint": "List the hard no-go items and they will be reminded every chapter"
-      },
-      "style_missing": {
-        "title": "No default writing style selected",
-        "hint": "Pick one so the narrative rhythm stays consistent"
-      },
-      "characters_missing": {
-        "title": "The character library is empty",
-        "hint": "Add a few characters so drafts can refer to them by name"
-      },
-      "outline_missing": {
-        "title": "No outline yet",
-        "hint": "Outline first, then draft, so the model stays on track"
+        "hint": "The cast matches the character library",
+        "title": "Chapter {{chapter_number}} cast matches the character library"
       }
     },
     "deep": {
+      "other": {
+        "title": "One more improvement opportunity"
+      },
       "style_rule_conflict": {
         "title": "Rules contradict each other"
       },
       "vague_instruction": {
         "title": "A requirement is too vague to follow reliably"
+      }
+    },
+    "lexicon": {
+      "genre_hits": {
+        "hint": "Click a word to allow it for this book",
+        "title": "{{total}} off-genre words found across {{chapters}} chapters"
       },
-      "other": {
-        "title": "One more improvement opportunity"
+      "rules_not_enabled": {
+        "hint": "Add this book's genre, or pick a few rules under Lexicon config",
+        "title": "Genre anti-drift rules are not active yet"
+      },
+      "script_mixed": {
+        "hint": "Stick to one script so the text reads consistently",
+        "title": "{{total}} mixed script usages found"
+      },
+      "style_warnings": {
+        "hint": "Tighten the lexicon, or let the plain-language tuning do it",
+        "title": "{{total}} cliche or phrasing issues in {{chapters}} chapters"
+      }
+    },
+    "prompt": {
+      "duplicate_content": {
+        "hint": "Repeated blocks make the model echo itself",
+        "title": "The same content is injected into the prompt more than once"
+      },
+      "inspect_unavailable": {
+        "hint": "Other checks still work; try again later",
+        "title": "This check is temporarily unavailable"
+      },
+      "source_not_injected": {
+        "hint": "Usually a template or rule that silently did not apply",
+        "title": "Some setup never reaches the prompt"
+      }
+    },
+    "setup": {
+      "ban_zone_missing": {
+        "hint": "List the hard no-go items and they will be reminded every chapter",
+        "title": "No writing bounds yet"
+      },
+      "characters_missing": {
+        "hint": "Add a few characters so drafts can refer to them by name",
+        "title": "The character library is empty"
+      },
+      "outline_missing": {
+        "hint": "Outline first, then draft, so the model stays on track",
+        "title": "No outline yet"
+      },
+      "style_missing": {
+        "hint": "Pick one so the narrative rhythm stays consistent",
+        "title": "No default writing style selected"
+      },
+      "world_missing": {
+        "hint": "Fill in World setting first so later chapters have guardrails",
+        "title": "No world setting yet"
+      }
+    },
+    "world_rules": {
+      "too_long": {
+        "hint": "Past {{limit}} chars the tail rules may never reach the model",
+        "title": "World rules are very long: {{chars}} chars"
       }
     }
   },
-  "actions": {
-    "open_lexicon_config": "Open lexicon config",
-    "exempt_terms": "Allow for this book",
-    "open_chapters": "Add the cast",
-    "open_characters": "Open characters",
-    "open_world_setting": "Open world setting",
-    "open_writing_styles": "Pick a style",
-    "open_outline": "Write an outline",
-    "help_me_fix": "Let AI draft a fix"
+  "page": {
+    "coldStart": "No chapters written yet, so this is a pre-writing setup check",
+    "deep": "Deep rule check",
+    "deepEmpty": "The model found no conflicting or overly vague rules",
+    "deepHint": "Uses AI · retried automatically on parse failure",
+    "deepRunning": "Asking the model to look for rule conflicts…",
+    "overall": {
+      "green": "All good",
+      "red": "Fix these first",
+      "yellow": "Worth a look"
+    },
+    "quick": "Quick check",
+    "quickHint": "No AI · no credits used · instant, local",
+    "rerun": "Run again",
+    "running": "Checking…",
+    "stats": {
+      "banZone": "Writing bounds",
+      "banZoneValue": "{{used}} / {{limit}} chars",
+      "overlays": "Active writing rules",
+      "written": "Chapters written"
+    },
+    "subtitle": "Check whether this book's setup, rules and recent chapters have drifted, gone missing or contradict each other",
+    "title": "Writing health check"
+  },
+  "trigger": {
+    "consecutive_rewrites": "This chapter has been rewritten {{attempts}} times, which drifts easily. Turn the latest feedback into a writing rule?",
+    "dismiss": "Not now",
+    "milestone_chapters": "{{written}} chapters in — check for drift for free",
+    "open": "Run the check",
+    "post_import": "Imported an existing book — run a free 3-second check for stray genre words and missing setup?",
+    "post_setup": "Run a free 3-second check before you start drafting?",
+    "consecutive_rewrites_total": "{{total}} rewrites recently — that drifts easily. Turn the latest feedback into a writing rule?"
   },
   "tuning": {
-    "title": "Say it in plain words",
-    "subtitle": "Describe what you want; the AI turns it into rules that can be saved",
-    "placeholder": "e.g. stop repeating stock phrases; do not spell out power levels in prose; keep fights snappier",
-    "generate": "Draft changes",
-    "generateHint": "Uses 1 AI call",
+    "applied": "Saved {{total}} changes",
     "apply": "Apply selected changes",
     "applyHint": "Saves settings only · no AI",
-    "applied": "Saved {{total}} changes",
-    "partlyRejected": "{{total}} could not be saved; adjust them and try again",
-    "nothingSelected": "Select at least one change",
-    "needFeedback": "Describe in one sentence what you want changed",
-    "empty": "No drafted changes yet",
-    "unmapped": "This request does not fit a writing rule; continue in the writing assistant",
-    "chips": {
-      "cliche": "Fewer stock phrases",
-      "numbers": "No power levels in prose",
-      "pacing": "Snappier fight pacing",
-      "dialogue": "More natural dialogue"
-    },
-    "card": {
-      "target": "Saved to",
-      "before": "Before",
-      "after": "After",
-      "scope": "Applies when",
-      "title": "Title",
-      "content": "Requirement",
-      "terms": "Terms (one per line)",
-      "entries": "Bounds (one per line)",
-      "appendText": "Text appended to the style",
-      "downgraded": "Planned for the style, saved as a writing rule instead"
-    },
     "buckets": {
-      "lexicon_forbidden": "Forbidden words",
       "lexicon_exempt": "Allowed for this book",
+      "lexicon_forbidden": "Forbidden words",
       "writing_ban_zone": "Writing bounds",
       "writing_rule": "Writing rules",
       "writing_style": "Style and voice"
+    },
+    "card": {
+      "after": "After",
+      "appendText": "Text appended to the style",
+      "before": "Before",
+      "content": "Requirement",
+      "downgraded": "Planned for the style, saved as a writing rule instead",
+      "entries": "Bounds (one per line)",
+      "scope": "Applies when",
+      "target": "Saved to",
+      "terms": "Terms (one per line)",
+      "title": "Title"
+    },
+    "chips": {
+      "cliche": "Fewer stock phrases",
+      "dialogue": "More natural dialogue",
+      "numbers": "No power levels in prose",
+      "pacing": "Snappier fight pacing"
+    },
+    "empty": "No drafted changes yet",
+    "generate": "Draft changes",
+    "generateHint": "Uses 1 AI call · retried on failure",
+    "needFeedback": "Describe in one sentence what you want changed",
+    "nothingSelected": "Select at least one change",
+    "partlyRejected": "{{total}} could not be saved; adjust them and try again",
+    "placeholder": "e.g. stop repeating stock phrases; do not spell out power levels in prose; keep fights snappier",
+    "reject": {
+      "already_exists": "Already saved, so it was skipped",
+      "ban_zone_over_limit": "Writing bounds would exceed {{limit}} chars; trim it",
+      "content_too_long": "The requirement exceeds {{limit}} chars; shorten it",
+      "empty_payload": "Nothing to save",
+      "style_gate": {
+        "preset": "Built-in preset styles cannot be edited; skipped",
+        "profile_row": "A profile-generated style cannot be edited; skipped",
+        "profiled": "A style with a profile cannot be edited directly; skipped",
+        "shared": "A style shared by several books cannot be edited; skipped",
+        "unbound": "No style bound to this book; skipped"
+      },
+      "style_missing": "The style for this book could not be found",
+      "unknown_target": "Could not tell where to save this, so it was skipped",
+      "world_rules_too_long": "World rules would exceed {{limit}} chars; trim them"
+    },
+    "safety": {
+      "banZoneOverLimit": "Writing bounds would reach {{used}} / {{limit}} chars; trim it or save it as a writing rule",
+      "reasons": {
+        "preset": "it is a built-in preset style",
+        "profile_row": "it is generated from a profile",
+        "profiled": "it already has a style profile",
+        "shared": "several books share it",
+        "unbound": "no style bound to this book"
+      },
+      "styleDowngraded": "This style cannot be edited ({{reason}}), so it was saved as a writing rule"
     },
     "scopes": {
       "chapter_generation": "When drafting",
@@ -175,44 +211,9 @@
       "outline": "When extending the outline",
       "plot_analysis": "When analysing plot"
     },
-    "safety": {
-      "banZoneOverLimit": "Writing bounds would reach {{used}} / {{limit}} chars; trim it or save it as a writing rule",
-      "styleDowngraded": "This style cannot be edited ({{reason}}), so it was saved as a writing rule",
-      "reasons": {
-        "unbound": "no style bound to this book",
-        "preset": "it is a built-in preset style",
-        "shared": "several books share it",
-        "profiled": "it already has a style profile",
-        "profile_row": "it is generated from a profile"
-      }
-    },
-    "reject": {
-      "empty_payload": "Nothing to save",
-      "already_exists": "Already saved, so it was skipped",
-      "ban_zone_over_limit": "Writing bounds would exceed {{limit}} chars; trim it",
-      "world_rules_too_long": "World rules would exceed {{limit}} chars; trim them",
-      "content_too_long": "The requirement exceeds {{limit}} chars; shorten it",
-      "unknown_target": "Could not tell where to save this, so it was skipped",
-      "style_missing": "The style for this book could not be found",
-      "style_gate": {
-        "unbound": "No style bound to this book; skipped",
-        "preset": "Built-in preset styles cannot be edited; skipped",
-        "shared": "A style shared by several books cannot be edited; skipped",
-        "profiled": "A style with a profile cannot be edited directly; skipped",
-        "profile_row": "A profile-generated style cannot be edited; skipped"
-      }
-    },
-    "selectedCount": "{{selected}}/{{total}}"
-  },
-  "trigger": {
-    "dismiss": "Not now",
-    "open": "Run the check",
-    "consecutive_rewrites": "This chapter has been rewritten {{attempts}} times, which drifts easily. Turn the latest feedback into a writing rule?",
-    "post_import": "Imported an existing book — run a free 3-second check for stray genre words and missing setup?",
-    "post_setup": "Run a free 3-second check before you start drafting?",
-    "milestone_chapters": "{{written}} chapters in — check for drift for free"
-  },
-  "error": {
-    "requestFailed": "Request failed, please try again"
+    "selectedCount": "{{selected}}/{{total}}",
+    "subtitle": "Describe what you want; the AI turns it into rules that can be saved",
+    "title": "Say it in plain words",
+    "unmapped": "This request does not fit a writing rule; continue in the writing assistant"
   }
 }

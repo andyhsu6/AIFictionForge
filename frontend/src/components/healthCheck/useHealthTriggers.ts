@@ -146,31 +146,40 @@ export function useHealthTriggers(
   );
   const [loading, setLoading] = useState(false);
   const [dismissedVersion, setDismissedVersion] = useState(0);
+  const [refreshVersion, setRefreshVersion] = useState(0);
 
-  const refresh = useCallback(
-    async (force = false) => {
-      if (!projectId) return;
-      setLoading(true);
-      try {
-        const data = await fetchTriggers(projectId, force);
+  const refresh = useCallback((force = false) => {
+    if (force) {
+      if (projectId) invalidateHealthTriggers(projectId);
+    }
+    setRefreshVersion((value) => value + 1);
+    return Promise.resolve();
+  }, [projectId]);
+
+  // 项目切换/卸载时的过期响应守卫：A→B 快速切换不能让 A 的在途结果覆盖 B。
+  useEffect(() => {
+    if (!enabled || !projectId) return;
+    let cancelled = false;
+    setLoading(true);
+    fetchTriggers(projectId, refreshVersion > 0)
+      .then((data) => {
+        if (cancelled) return;
         const merged = [readImportNotice(projectId), ...data.triggers].filter(
           Boolean,
         ) as HealthTriggerItem[];
         setTriggers(merged);
-      } catch {
+      })
+      .catch(() => {
         // 触发器是锦上添花：接口失败静默不展示，绝不阻塞页面
-        setTriggers([]);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [projectId],
-  );
-
-  useEffect(() => {
-    if (!enabled) return;
-    void refresh(false);
-  }, [enabled, refresh]);
+        if (!cancelled) setTriggers([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, projectId, refreshVersion]);
 
   const trigger = useMemo(() => {
     if (!projectId) return null;

@@ -223,6 +223,7 @@ def merge_ban_zone(world_rules: Optional[str], entries: Sequence[str]) -> str:
     text = world_rules or ""
     cleaned = [sanitize_ban_zone_text(entry) for entry in entries]
     cleaned = [entry for entry in cleaned if entry]
+    cleaned = list(dict.fromkeys(cleaned))  # 同一 payload 的重复条目不写两遍
     if not cleaned:
         return text
 
@@ -1131,9 +1132,21 @@ async def _apply_lexicon_forbidden(
             enable_style_warnings=True,
         )
         db.add(config)
-    current = [dict(item) for item in (config.extra_forbidden_terms or []) if isinstance(item, dict)]
+    # 历史数据可能含裸字符串（旧 PUT 允许 List[Any]，扫描器也接受）；这里必须
+    # **转换**成对象而不是丢弃，否则采纳一条新词会把作者已有的禁词静默删掉。
+    current: list[dict[str, Any]] = []
+    for item in config.extra_forbidden_terms or []:
+        if isinstance(item, dict) and str(item.get("term") or "").strip():
+            current.append(dict(item))
+        elif isinstance(item, str) and item.strip():
+            current.append(build_extra_term(item))
     existing = {str(item.get("term") or "") for item in current}
-    added = [entry for entry in entries if entry["term"] not in existing]
+    added: list[dict[str, Any]] = []
+    for entry in entries:
+        if entry["term"] in existing:
+            continue
+        existing.add(entry["term"])  # 同一 payload 内的重复条目也压掉
+        added.append(entry)
     if not added:
         raise _Rejected("reject.already_exists")
     # JSON 列必须赋新 list 才会触发变更检测。
@@ -1162,7 +1175,7 @@ async def _apply_lexicon_exempt(
         )
         db.add(config)
     current = [str(term) for term in (config.exempt_terms or [])]
-    added = [term for term in cleaned if term not in current]
+    added = [term for term in dict.fromkeys(cleaned) if term not in current]
     if not added:
         raise _Rejected("reject.already_exists")
     config.exempt_terms = current + added
