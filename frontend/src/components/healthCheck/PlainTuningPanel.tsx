@@ -4,7 +4,7 @@
  * 只有「生成修改方案」会调用 AI（副标签明确标注）；「一键采纳」是纯写库。
  * 允许逐条取消勾选与直接改写拟写入文本；写作规范可切换白话生效范围。
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Empty, Input, Select, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { healthCheckApi } from '../../services/healthCheckApi';
@@ -115,6 +115,11 @@ export default function PlainTuningPanel({ projectId, prefillFeedback, onApplied
   const [rejectNotes, setRejectNotes] = useState<string[]>([]);
 
   const language = i18n.language === 'en' ? 'en' : 'zh';
+
+  // 深度体检卡的「让 AI 帮我改」是在页面已挂载后写入预填的，必须同步进输入框。
+  useEffect(() => {
+    if (prefillFeedback) setFeedback(prefillFeedback);
+  }, [prefillFeedback]);
 
   const selectedCount = useMemo(
     () => proposals.filter((proposal) => edits[proposal.proposal_id]?.selected).length,
