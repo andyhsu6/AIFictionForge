@@ -8,7 +8,7 @@
  * `healthCheck` 命名空间的白话文案。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Card, Space, Spin, Statistic, Typography } from 'antd';
+import { Alert, App, Button, Card, Collapse, Space, Spin, Statistic, Typography } from 'antd';
 import { ExperimentOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -106,7 +106,7 @@ export default function WritingHealthCheck() {
     setExempting(term);
     try {
       await api.post(`/projects/${projectId}/lexicon-exempt`, { term });
-      message.success(t('actions.exempt_terms'));
+      message.success(t('actions.exempt_success', { term }));
       await runQuick();
     } catch {
       message.error(t('error.requestFailed'));
@@ -127,11 +127,35 @@ export default function WritingHealthCheck() {
 
   const navigateAction = (path?: string | null) => {
     if (!projectId || !path) return;
-    navigate(`/project/${projectId}/${path.replace(/^\//, '')}`);
+    if (path.startsWith('/')) {
+      navigate(path);
+      return;
+    }
+    navigate(`/project/${projectId}/${path}`);
   };
 
   const stats: HealthCheckStats | null = quick?.stats ?? null;
-  const items = useMemo(() => quick?.items ?? [], [quick]);
+  const items = useMemo(() => {
+    const rank: Record<HealthCheckItem['severity'], number> = {
+      red: 0,
+      yellow: 1,
+      info: 2,
+      green: 3,
+    };
+    return [...(quick?.items ?? [])].sort(
+      (a, b) => (rank[a.severity] ?? 99) - (rank[b.severity] ?? 99),
+    );
+  }, [quick]);
+  const actionableItems = useMemo(
+    () => items.filter((item) => item.severity !== 'info'),
+    [items],
+  );
+  const infoItems = useMemo(
+    () => items.filter((item) => item.severity === 'info'),
+    [items],
+  );
+  const redCount = items.filter((item) => item.severity === 'red').length;
+  const yellowCount = items.filter((item) => item.severity === 'yellow').length;
   const overall = quick?.overall_status ?? 'green';
 
   return (
@@ -199,41 +223,55 @@ export default function WritingHealthCheck() {
           </Card>
         ) : null}
 
-        {items.map((item, index) => {
-          const isLexiconHits = item.code === 'lexicon.genre_hits';
-          const terms = isLexiconHits && Array.isArray(item.params.terms) ? item.params.terms : [];
-          return (
-            <HealthCheckItemCard
-              key={`${item.code}-${index}`}
-              item={item}
-              onClickAction={
-                item.action_path || item.action_code === 'actions.exempt_terms'
-                  ? () => navigateAction(item.action_path)
-                  : undefined
-              }
-              extra={
-                isLexiconHits ? (
-                  <Space size={4} wrap>
-                    {(terms as Array<Record<string, unknown>>).map((entry) => {
-                      const term = String(entry.term ?? '');
-                      if (!term) return null;
-                      return (
-                        <Button
-                          key={term}
-                          size="small"
-                          loading={exempting === term}
-                          onClick={() => handleExempt(term)}
-                        >
-                          {t('actions.exempt_terms')}
-                        </Button>
-                      );
-                    })}
-                  </Space>
-                ) : undefined
-              }
-            />
-          );
-        })}
+        {quick ? (
+          <Space direction="vertical" size={2}>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {t('page.summary.actionable', { red: redCount, yellow: yellowCount })}
+            </Text>
+            {infoItems.length ? (
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {t('page.summary.info', { count: infoItems.length })}
+              </Text>
+            ) : null}
+          </Space>
+        ) : null}
+
+        {actionableItems.map((item, index) => (
+          <HealthCheckItemCard
+            key={`${item.code}-${index}`}
+            item={item}
+            projectId={projectId ?? ''}
+            onClickAction={
+              item.action_path ? () => navigateAction(item.action_path) : undefined
+            }
+            onExemptTerm={item.code === 'lexicon.genre_hits' ? handleExempt : undefined}
+            exemptingTerm={exempting}
+          />
+        ))}
+
+        {infoItems.length ? (
+          <Collapse
+            size="small"
+            items={[
+              {
+                key: 'technical-details',
+                label: t('page.technicalDetails', { count: infoItems.length }),
+                children: infoItems.map((item, index) => (
+                  <HealthCheckItemCard
+                    key={`info-${item.code}-${index}`}
+                    item={item}
+                    projectId={projectId ?? ''}
+                    onClickAction={
+                      item.action_path
+                        ? () => navigateAction(item.action_path)
+                        : undefined
+                    }
+                  />
+                )),
+              },
+            ]}
+          />
+        ) : null}
 
         {deepItems.length ? (
           <Card size="small" title={t('page.deep')}>
@@ -241,6 +279,7 @@ export default function WritingHealthCheck() {
               <HealthCheckItemCard
                 key={`deep-${item.code}-${index}`}
                 item={item}
+                projectId={projectId ?? ''}
                 extra={
                   <Button
                     size="small"

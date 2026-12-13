@@ -1,0 +1,143 @@
+import { App } from 'antd';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ThemeProvider } from '../../theme/ThemeProvider';
+import i18n from '../../i18n';
+
+const healthCheckApiMock = vi.hoisted(() => ({
+  quick: vi.fn(),
+  deep: vi.fn(),
+  tunePlan: vi.fn(),
+  tuneApply: vi.fn(),
+  triggers: vi.fn(),
+}));
+
+vi.mock('../../services/healthCheckApi', () => ({
+  healthCheckApi: healthCheckApiMock,
+}));
+
+const apiMock = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
+vi.mock('../../services/api', () => ({ default: apiMock }));
+
+import WritingHealthCheck from '../WritingHealthCheck';
+
+const stats = {
+  written_chapters: 1,
+  total_chapters: 1,
+  ban_zone_used: 0,
+  ban_zone_limit: 100,
+  world_rules_chars: 0,
+  world_rules_limit: 1000,
+  active_overlays: 0,
+  characters: 1,
+  has_outline: false,
+  has_default_style: false,
+  genre: '',
+};
+
+const evidence = {
+  chapters: [],
+  more_chapters: 0,
+  terms: [],
+  more_terms: 0,
+  chapter_id: 'c1',
+  chapter_number: 1,
+  names: [],
+  more_names: 0,
+  block_keys: ['characters'],
+  pairs: [],
+  inspector: { project_id: 'p1', chapter_id: 'c1', scene: 'chapter_generation' },
+  ban_zone_lines: [],
+  excess_chars: null,
+  genre: null,
+  missing_target: null,
+  reason: null,
+};
+
+describe('WritingHealthCheck', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('zh');
+    healthCheckApiMock.quick.mockReset();
+    apiMock.post.mockReset();
+    apiMock.get.mockReset();
+    healthCheckApiMock.quick.mockResolvedValue({
+      overall_status: 'red',
+      mode: 'normal',
+      items: [
+        {
+          code: 'characters.ok',
+          severity: 'green',
+          params: { chapter_number: 1, matched: 1, total: 1 },
+          source: 'quick',
+          evidence,
+        },
+        {
+          code: 'lexicon.genre_hits',
+          severity: 'red',
+          params: { total: 2, chapters: 1 },
+          source: 'quick',
+          evidence: { ...evidence, terms: [], block_keys: [] },
+          action_code: 'actions.open_lexicon_config',
+          action_path: 'lexicon-config',
+        },
+        {
+          code: 'setup.outline_missing',
+          severity: 'yellow',
+          params: {},
+          source: 'quick',
+          evidence: { ...evidence, block_keys: [], missing_target: 'outline' },
+          action_code: 'actions.open_outline',
+          action_path: 'outline',
+        },
+        {
+          code: 'prompt.duplicate_content',
+          severity: 'info',
+          params: {},
+          source: 'quick',
+          evidence,
+          action_code: 'actions.open_prompt_inspector',
+          action_path: '/prompt-templates?tab=inspector',
+        },
+      ],
+      stats,
+      notes: [],
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('sorts by severity, folds info into technical details and excludes it from counts', async () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={['/project/p1/health-check']}>
+        <App>
+          <ThemeProvider>
+            <Routes>
+              <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+            </Routes>
+          </ThemeProvider>
+        </App>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('1 项建议先修 · 1 项值得留意')).toBeInTheDocument();
+    });
+    expect(screen.getByText('另有 1 项技术详情')).toBeInTheDocument();
+    // 折叠态不渲染 info 卡片。
+    expect(screen.queryByText('有内容被重复塞进了提示词')).not.toBeInTheDocument();
+
+    const text = container.textContent ?? '';
+    expect(text.indexOf('发现 2 处题材违和词，涉及 1 章')).toBeLessThan(
+      text.indexOf('还没有大纲'),
+    );
+    expect(text.indexOf('还没有大纲')).toBeLessThan(
+      text.indexOf('第 1 章的出场人物都对得上'),
+    );
+
+    fireEvent.click(screen.getByText('技术详情 (1)'));
+    expect(await screen.findByText('有内容被重复塞进了提示词')).toBeInTheDocument();
+  });
+});

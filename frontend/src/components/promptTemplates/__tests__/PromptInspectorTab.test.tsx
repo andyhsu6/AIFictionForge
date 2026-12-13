@@ -166,4 +166,32 @@ describe('PromptInspectorTab', () => {
       expect(writeText).toHaveBeenCalledWith('user-占位');
     });
   }, 20000);
+
+  it('auto-runs exactly once when the deep link is ready', async () => {
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab
+          initialProjectId="p1"
+          initialChapterId="c1"
+          initialScene="chapter_generation"
+          autoRun
+        />
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(axiosMock.post).toHaveBeenCalledTimes(1);
+    });
+    const payload = axiosMock.post.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).toMatchObject({
+      scene: 'chapter_generation',
+      project_id: 'p1',
+      chapter_id: 'c1',
+    });
+
+    // 再等一轮事件循环，确认 useEffect 没有重复触发。
+    await waitFor(() => {
+      expect(axiosMock.post).toHaveBeenCalledTimes(1);
+    });
+  }, 20000);
 });

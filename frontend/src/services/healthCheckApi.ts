@@ -9,7 +9,8 @@
  */
 import api from './api';
 
-export type HealthSeverity = 'green' | 'yellow' | 'red';
+export type HealthSeverity = 'green' | 'yellow' | 'red' | 'info';
+export type OverallHealthStatus = 'green' | 'yellow' | 'red';
 export type HealthSource = 'quick' | 'deep_ai';
 export type TuneTargetBucket =
   | 'lexicon_forbidden'
@@ -19,10 +20,69 @@ export type TuneTargetBucket =
   | 'writing_style';
 export type OverlayScope = 'chapter_generation' | 'chapter_rewrite' | 'plot_analysis' | 'outline';
 
+export interface EvidenceChapterRef {
+  chapter_id: string;
+  chapter_number: number;
+  title: string;
+  hit_count: number;
+  samples: string[];
+}
+
+export interface EvidenceTermChapterRef {
+  chapter_id: string;
+  chapter_number: number;
+}
+
+export interface EvidenceTermRef {
+  term: string;
+  count: number;
+  chapters: EvidenceTermChapterRef[];
+  more_chapters: number;
+}
+
+export type EvidenceMissingTarget =
+  | 'lexicon_rules'
+  | 'world_setting'
+  | 'ban_zone'
+  | 'writing_style'
+  | 'characters'
+  | 'outline';
+
+export interface EvidenceInspectorLink {
+  project_id: string;
+  chapter_id: string;
+  scene:
+    | 'chapter_generation'
+    | 'chapter_rewrite'
+    | 'partial_continue'
+    | 'plot_analysis'
+    | 'outline_continue';
+}
+
+export interface HealthCheckEvidence {
+  chapters: EvidenceChapterRef[];
+  more_chapters: number;
+  terms: EvidenceTermRef[];
+  more_terms: number;
+  chapter_id: string | null;
+  chapter_number: number | null;
+  names: string[];
+  more_names: number;
+  block_keys: string[];
+  pairs: [string, string][];
+  inspector: EvidenceInspectorLink | null;
+  ban_zone_lines: string[];
+  excess_chars: number | null;
+  genre: string | null;
+  missing_target: EvidenceMissingTarget | null;
+  reason: 'inspector_error' | null;
+}
+
 export interface HealthCheckItem {
   code: string;
   severity: HealthSeverity;
   params: Record<string, unknown>;
+  evidence?: HealthCheckEvidence | null;
   source: HealthSource;
   title?: string | null;
   detail?: string | null;
@@ -45,7 +105,7 @@ export interface HealthCheckStats {
 }
 
 export interface QuickHealthCheckResponse {
-  overall_status: HealthSeverity;
+  overall_status: OverallHealthStatus;
   mode: 'normal' | 'cold_start';
   items: HealthCheckItem[];
   stats: HealthCheckStats;

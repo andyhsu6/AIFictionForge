@@ -71,6 +71,11 @@ DUPLICATE_EXEMPT_GROUPS = (
     frozenset({"style_content", "style_anchors", "style_tail"}),
     frozenset({"previous_context", "continuity_anchor"}),
     frozenset({"world_context", "world_hard_limits"}),
+    # 语感锚点逐字取自前序章节，而前序章节又在全书块内：这是预期内的
+    # “同一段原文被用作风格示例 + 全书上下文”，不是可修的重复注入。
+    # 注意：上一章正文已从全书块排除（chapter_context_service），因此
+    # previous_context / continuity_anchor 不得并入本组，否则会掩盖真实重复。
+    frozenset({"full_book_context", "style_anchors", "style_tail"}),
 )
 
 _EMPTY_BLOCK_KEYS = {

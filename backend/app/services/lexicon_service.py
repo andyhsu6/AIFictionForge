@@ -1247,6 +1247,7 @@ async def scan_project_chapters(
     top_n: int = 20,
     base_dir: Optional[Path] = None,
     override_dir: Optional[Path] = None,
+    include_chapter_samples: bool = False,
 ) -> dict[str, Any]:
     """对全书章节执行一次项目级扫描并聚合统计。
 
@@ -1266,6 +1267,8 @@ async def scan_project_chapters(
     total_hard_hits = 0
     total_script_hits = 0
     total_warnings = 0
+    hard_hit_chapters = 0
+    script_chapters = 0
     flagged_chapters = 0
     warning_chapters = 0
     term_stats: dict[str, dict[str, Any]] = {}
@@ -1274,6 +1277,7 @@ async def scan_project_chapters(
     for chapter in ordered:
         text = getattr(chapter, "content", None) or ""
         chapter_number = getattr(chapter, "chapter_number", 0)
+        chapter_id = getattr(chapter, "id", None)
         title = getattr(chapter, "title", None) or ""
         report = scanner.scan_text(
             text, label=f"第{chapter_number}章 {title}"
@@ -1285,6 +1289,10 @@ async def scan_project_chapters(
         total_hard_hits += hard_count
         total_script_hits += script_count
         total_warnings += warning_count
+        if hard_count:
+            hard_hit_chapters += 1
+        if script_count:
+            script_chapters += 1
         if report.has_hard_issues:
             flagged_chapters += 1
         if report.warnings:
@@ -1300,6 +1308,7 @@ async def scan_project_chapters(
                     "note": hit.note,
                     "sources": [],
                     "chapters": [],
+                    "chapter_refs": [],
                 }
                 term_stats[hit.term] = bucket
             bucket["count"] += 1
@@ -1313,20 +1322,33 @@ async def scan_project_chapters(
                     bucket["sources"].append(restored)
             if chapter_number not in bucket["chapters"]:
                 bucket["chapters"].append(chapter_number)
+                if chapter_id is not None:
+                    bucket["chapter_refs"].append(
+                        {
+                            "chapter_id": str(chapter_id),
+                            "chapter_number": chapter_number,
+                        }
+                    )
 
         serialized = serialize_scan_report(text, report)
-        chapter_summaries.append(
-            {
-                "chapter_id": getattr(chapter, "id", None),
-                "chapter_number": chapter_number,
-                "title": title,
-                "hard_hit_count": hard_count,
-                "script_hit_count": script_count,
-                "warning_count": warning_count,
-                "has_hard_issues": report.has_hard_issues,
-                "sample_hits": serialized["hard_hits"][:5],
-            }
-        )
+        summary: dict[str, Any] = {
+            "chapter_id": chapter_id,
+            "chapter_number": chapter_number,
+            "title": title,
+            "hard_hit_count": hard_count,
+            "script_hit_count": script_count,
+            "warning_count": warning_count,
+            "has_hard_issues": report.has_hard_issues,
+            "sample_hits": serialized["hard_hits"][:5],
+        }
+        if include_chapter_samples:
+            # 仅快速体检按需展开：审计接口不为每章多背 10 条样例。
+            summary["sample_warnings"] = serialized["warnings"][:5]
+            summary["sample_script_hits"] = serialized["script_hits"][:5]
+        chapter_summaries.append(summary)
+
+    for bucket in term_stats.values():
+        bucket["chapter_count"] = len(bucket["chapters"])
 
     top_terms = sorted(
         term_stats.values(),
@@ -1344,11 +1366,14 @@ async def scan_project_chapters(
         "applied_rules": list(resolved_meta["applied_rules"]),
         "effective_ban_refs": resolved_meta["effective_ban_refs"],
         "total_chapters": len(ordered),
+        "hard_hit_chapters": hard_hit_chapters,
+        "script_chapters": script_chapters,
         "flagged_chapters": flagged_chapters,
         "warning_chapters": warning_chapters,
         "total_hard_hits": total_hard_hits,
         "total_script_hits": total_script_hits,
         "total_warnings": total_warnings,
+        "total_hit_terms": len(term_stats),
         "top_terms": top_terms,
         "chapters": chapter_summaries,
         "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),

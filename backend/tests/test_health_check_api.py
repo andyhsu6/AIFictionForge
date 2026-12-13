@@ -22,6 +22,7 @@ from typing import Any, Optional
 import pytest
 from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -32,14 +33,25 @@ from app.core.errors import register_exception_handlers
 from app.database import Base, get_db
 from app.models.chapter import Chapter
 from app.models.character import Character
-from app.models.lexicon import ProjectLexiconConfig
+from app.models.lexicon import Lexicon, LexiconBanRule, LexiconTerm, ProjectLexiconConfig
 from app.models.outline import Outline
 from app.models.project import Project
 from app.models.project_default_style import ProjectDefaultStyle
 from app.models.project_prompt_overlay import ProjectPromptOverlay
 from app.models.regeneration_task import RegenerationTask
 from app.models.writing_style import WritingStyle
+from app.schemas.health_check import (
+    EvidenceChapterRef,
+    EvidenceInspectorLink,
+    EvidenceTermChapterRef,
+    EvidenceTermRef,
+    HealthCheckEvidence,
+    HealthCheckItem,
+    QUICK_ITEM_CODES,
+    REQUIRED_EVIDENCE_FIELDS,
+)
 from app.services.chapter_context_service import extract_world_hard_limits
+from app.services.health_check_service import _overall_status
 from app.services.lexicon_service import invalidate_lexicon_caches
 
 USER_ID = "user-health-check"
@@ -250,7 +262,8 @@ async def test_quick_red_on_extra_forbidden_term_hit(harness):
     hit = _find(payload, "lexicon.genre_hits")
     assert hit is not None and hit["severity"] == "red"
     assert hit["params"]["total"] >= 1
-    assert hit["params"]["terms"][0]["term"] == "占位违和词"
+    assert hit["evidence"]["terms"][0]["term"] == "占位违和词"
+    assert hit["evidence"]["chapters"][0]["chapter_number"] == 1
     assert payload["overall_status"] == "red"
 
 
@@ -982,3 +995,312 @@ async def test_quick_rejects_foreign_project(harness):
             headers={"x-test-user": USER_ID},
         )
     assert resp.status_code == 404, resp.text
+
+
+# ---------------------------------------------------------------------------
+# 6. 可行动契约（issue #404 / #407）：逐 code 证据 + 动作 + 灯色
+# ---------------------------------------------------------------------------
+
+
+def _full_evidence() -> HealthCheckEvidence:
+    return HealthCheckEvidence(
+        chapters=[
+            EvidenceChapterRef(
+                chapter_id="chapter-1",
+                chapter_number=1,
+                title="占位章节",
+                hit_count=1,
+                samples=["占位词"],
+            )
+        ],
+        more_chapters=1,
+        terms=[
+            EvidenceTermRef(
+                term="占位词",
+                count=1,
+                chapters=[
+                    EvidenceTermChapterRef(chapter_id="chapter-1", chapter_number=1)
+                ],
+                more_chapters=1,
+            )
+        ],
+        more_terms=1,
+        chapter_id="chapter-1",
+        chapter_number=1,
+        names=["占位角色"],
+        more_names=1,
+        block_keys=["characters"],
+        pairs=[("characters", "outline")],
+        inspector=EvidenceInspectorLink(project_id="proj", chapter_id="chapter-1"),
+        ban_zone_lines=["占位禁区条目"],
+        excess_chars=1,
+        genre="占位题材",
+        missing_target="outline",
+        reason="inspector_error",
+    )
+
+
+def _severity_for(code: str) -> str:
+    if code.startswith("prompt."):
+        return "info"
+    if code == "characters.ok":
+        return "green"
+    return "red"
+
+
+_EMPTY_EVIDENCE_FIELD: dict[str, Any] = {
+    "chapters": [],
+    "terms": [],
+    "names": [],
+    "block_keys": [],
+    "pairs": [],
+    "ban_zone_lines": [],
+    "chapter_id": None,
+    "chapter_number": None,
+    "inspector": None,
+    "excess_chars": None,
+    "missing_target": None,
+    "reason": None,
+}
+
+
+def _build_item(code: str, evidence: Optional[HealthCheckEvidence]) -> HealthCheckItem:
+    severity = _severity_for(code)
+    actionable = severity in ("red", "yellow")
+    return HealthCheckItem(
+        code=code,
+        severity=severity,
+        evidence=evidence,
+        action_code="actions.open_outline" if actionable else None,
+        action_path="outline" if actionable else None,
+    )
+
+
+@pytest.mark.parametrize("code", sorted(QUICK_ITEM_CODES))
+def test_registered_quick_code_accepts_required_evidence(code):
+    item = _build_item(code, _full_evidence())
+    assert item.code == code
+
+
+@pytest.mark.parametrize("code", sorted(QUICK_ITEM_CODES))
+def test_registered_quick_code_rejects_each_missing_required_field(code):
+    if not REQUIRED_EVIDENCE_FIELDS[code]:
+        pytest.skip("green 条目不要求证据")
+    for field in REQUIRED_EVIDENCE_FIELDS[code]:
+        broken = _full_evidence().model_copy(
+            update={field: _EMPTY_EVIDENCE_FIELD[field]}
+        )
+        with pytest.raises(ValidationError):
+            _build_item(code, broken)
+
+
+def test_contract_rejects_red_without_evidence():
+    with pytest.raises(ValidationError):
+        _build_item("ban_zone.over_limit", None)
+
+
+def test_contract_rejects_yellow_without_action():
+    evidence = HealthCheckEvidence(
+        chapters=[
+            EvidenceChapterRef(chapter_id="chapter-1", chapter_number=1, hit_count=1)
+        ]
+    )
+    with pytest.raises(ValidationError):
+        HealthCheckItem(
+            code="lexicon.style_warnings",
+            severity="yellow",
+            evidence=evidence,
+        )
+
+
+def test_contract_rejects_info_without_evidence():
+    with pytest.raises(ValidationError):
+        HealthCheckItem(code="prompt.duplicate_content", severity="info")
+    # info 允许没有动作，但必须有证据。
+    item = HealthCheckItem(
+        code="prompt.inspect_unavailable",
+        severity="info",
+        evidence=HealthCheckEvidence(
+            reason="inspector_error", chapter_id="chapter-1"
+        ),
+    )
+    assert item.action_path is None
+
+
+def test_contract_rejects_unregistered_quick_code():
+    with pytest.raises(ValidationError):
+        HealthCheckItem(
+            code="lexicon.unknown",
+            severity="yellow",
+            evidence=HealthCheckEvidence(missing_target="lexicon_rules"),
+            action_code="actions.open_lexicon_config",
+            action_path="lexicon-config",
+        )
+
+
+def test_overall_status_ignores_info_and_green():
+    info = HealthCheckItem(
+        code="prompt.inspect_unavailable",
+        severity="info",
+        evidence=HealthCheckEvidence(
+            reason="inspector_error", chapter_id="chapter-1"
+        ),
+    )
+    green = HealthCheckItem(code="characters.ok", severity="green")
+    assert _overall_status([info, green]) == "green"
+
+    yellow = HealthCheckItem(
+        code="setup.outline_missing",
+        severity="yellow",
+        evidence=HealthCheckEvidence(missing_target="outline"),
+        action_code="actions.open_outline",
+        action_path="outline",
+    )
+    assert _overall_status([info, yellow]) == "yellow"
+
+
+async def _seed_extra_forbidden_term(session_factory, term: str) -> None:
+    async with session_factory() as db:
+        db.add(
+            ProjectLexiconConfig(
+                project_id=PROJECT_ID,
+                enabled_rule_keys=None,
+                disabled_ban_refs=[],
+                extra_ban_refs=[],
+                extra_forbidden_terms=[
+                    {
+                        "term": term,
+                        "match_mode": "literal",
+                        "category": "",
+                        "min_occurrences": 1,
+                        "note": "",
+                        "exemptions": [],
+                        "enabled": True,
+                    }
+                ],
+                exempt_terms=[],
+                script_mode="zh-Hans",
+                enable_style_warnings=True,
+            )
+        )
+        await db.commit()
+    invalidate_lexicon_caches()
+
+
+async def test_quick_items_sorted_by_severity(harness):
+    await _seed_project(
+        harness.session_factory,
+        genre="不存在的题材占位",
+        chapters=[(1, "占位违和词在这里出现。")],
+    )
+    await _seed_extra_forbidden_term(harness.session_factory, "占位违和词")
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    ranks = {"red": 0, "yellow": 1, "info": 2, "green": 3}
+    order = [ranks[item["severity"]] for item in payload["items"]]
+    assert order == sorted(order)
+    assert payload["items"][0]["severity"] == "red"
+
+
+async def test_quick_200_chapters_bounds_evidence(harness):
+    chapters = [
+        (number, f"占位违和词出现在第{number}章。")
+        for number in range(1, 201)
+    ]
+    await _seed_project(
+        harness.session_factory,
+        genre="不存在的题材占位",
+        chapters=chapters,
+    )
+    await _seed_extra_forbidden_term(harness.session_factory, "占位违和词")
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    hit = _find(payload, "lexicon.genre_hits")
+    assert hit is not None
+    evidence = hit["evidence"]
+    assert len(evidence["chapters"]) == 5
+    assert evidence["more_chapters"] == 195
+    assert all(len(chapter["samples"]) <= 3 for chapter in evidence["chapters"])
+    assert len(evidence["terms"]) == 1
+    term = evidence["terms"][0]
+    assert term["term"] == "占位违和词"
+    assert len(term["chapters"]) == 5
+    assert term["more_chapters"] == 195
+    assert evidence["more_terms"] == 0
+
+
+async def test_quick_style_warnings_and_script_mixed_carry_chapter_samples(harness):
+    await _seed_project(
+        harness.session_factory,
+        genre="宫斗",
+        chapters=[(1, "占位套话在剑影中回荡，国破山河。")],
+    )
+    async with harness.session_factory() as db:
+        db.add(
+            Lexicon(
+                id="lex-fixture-warn",
+                user_id=USER_ID,
+                lexicon_key="custom:fixture-warn",
+                lexicon_type="domain",
+                name="占位警示词库",
+                term_count=1,
+                content_hash="fixture",
+            )
+        )
+        await db.flush()
+        db.add(
+            LexiconTerm(
+                lexicon_id="lex-fixture-warn",
+                term="占位套话",
+                term_norm="占位套话",
+            )
+        )
+        db.add(
+            LexiconBanRule(
+                id="rule-fixture-warn",
+                user_id=USER_ID,
+                rule_key="custom:fixture-warn",
+                name="占位警示规则",
+                match_genres=["宫斗"],
+                ban_refs=[
+                    {"lexicon_key": "custom:fixture-warn", "mode": "warning_only"}
+                ],
+                is_active=True,
+            )
+        )
+        db.add(
+            ProjectLexiconConfig(
+                project_id=PROJECT_ID,
+                enabled_rule_keys=None,
+                disabled_ban_refs=[],
+                extra_ban_refs=[],
+                extra_forbidden_terms=[],
+                exempt_terms=[],
+                script_mode="zh-Hant",
+                enable_style_warnings=True,
+            )
+        )
+        await db.commit()
+    invalidate_lexicon_caches()
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    # 纯简繁命中章不得被算进违和词章数。
+    assert "lexicon.genre_hits" not in _codes(payload)
+
+    warnings_item = _find(payload, "lexicon.style_warnings")
+    assert warnings_item is not None
+    warning_chapters = warnings_item["evidence"]["chapters"]
+    assert warning_chapters
+    assert warning_chapters[0]["samples"]
+
+    script_item = _find(payload, "lexicon.script_mixed")
+    assert script_item is not None
+    script_chapters = script_item["evidence"]["chapters"]
+    assert script_chapters
+    assert script_chapters[0]["samples"]

@@ -1895,17 +1895,67 @@ export default interface Resources {
   },
   "healthCheck": {
     "actions": {
+      "copy_term": "复制词条",
+      "copy_term_failed": "复制失败，请手动选中词条",
+      "exempt_success": "已放行「{{term}}」",
+      "exempt_term_named": "放行「{{term}}」",
       "exempt_terms": "本书放行",
       "help_me_fix": "让 AI 帮我改",
       "open_chapters": "去补出场人物",
       "open_characters": "去角色库",
       "open_lexicon_config": "去词库配置",
       "open_outline": "去写大纲",
+      "open_prompt_inspector": "去透视台查看",
       "open_world_setting": "去世界设定",
       "open_writing_styles": "去选文风"
     },
+    "blocks": {
+      "analysis_body": "分析用正文",
+      "base_template": "固定模板指令",
+      "characters": "角色信息",
+      "context_after": "后文片段",
+      "context_before": "前文片段",
+      "continuity_anchor": "上一章衔接段",
+      "established_names": "已出现的名字",
+      "foreshadows": "伏笔提醒",
+      "full_book_context": "已写正文的汇总",
+      "memories": "相关记忆",
+      "original_content": "本章原文",
+      "outline": "本章大纲",
+      "previous_context": "前文摘要",
+      "project_overlays": "本书额外规矩",
+      "recent_outlines": "最近几章大纲",
+      "reference_knowledge": "参考资料",
+      "selected_text": "选中的续写段落",
+      "style_anchors": "语感示例",
+      "style_content": "写作风格",
+      "style_tail": "风格与篇幅提醒",
+      "unknown": "未识别的来源",
+      "volume_context": "分卷背景",
+      "world_context": "世界观规则",
+      "world_hard_limits": "绝对不能写的红线"
+    },
     "error": {
       "requestFailed": "请求失败，请稍后再试"
+    },
+    "evidence": {
+      "chapterLabel": "第 {{number}} 章",
+      "chapterTag": "第 {{number}} 章（{{count}} 处）",
+      "excessChars": "超出 {{count}} 字",
+      "missing": {
+        "ban_zone": "缺：写作禁区",
+        "characters": "缺：角色",
+        "lexicon_rules": "缺：题材规则",
+        "outline": "缺：大纲",
+        "world_setting": "缺：世界设定",
+        "writing_style": "缺：默认文风"
+      },
+      "moreChapters": "还有 {{count}} 章",
+      "moreNames": "还有 {{count}} 人",
+      "moreTerms": "还有 {{count}} 个词",
+      "reason": {
+        "inspector_error": "这次没能读取提示词内容"
+      }
     },
     "items": {
       "ban_zone": {
@@ -2026,6 +2076,11 @@ export default interface Resources {
         "written": "已写章数"
       },
       "subtitle": "检查本书设定、规矩和近期正文有没有串味、漏人或打架",
+      "summary": {
+        "actionable": "{{red}} 项建议先修 · {{yellow}} 项值得留意",
+        "info": "另有 {{count}} 项技术详情"
+      },
+      "technicalDetails": "技术详情 ({{count}})",
       "title": "写作体检"
     },
     "trigger": {
