@@ -153,7 +153,7 @@ describe('WritingHealthCheck', () => {
 
     fireEvent.click(screen.getByText('去透视台查看'));
     expect(await screen.findByTestId('location')).toHaveTextContent(
-      '/prompt-templates?tab=inspector',
+      /^\/prompt-templates\?tab=inspector$/,
     );
   });
 });
