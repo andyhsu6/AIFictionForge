@@ -868,7 +868,10 @@ def test_full_book_context_overlap_with_continuity_anchor_still_flagged():
 
 
 @pytest.mark.parametrize("prior_block", ["continuity_anchor", "previous_context"])
-def test_style_tail_overlap_with_prior_context_is_not_flagged(prior_block: str):
+@pytest.mark.parametrize("style_block", ["style_tail", "style_anchors"])
+def test_style_block_overlap_with_prior_context_is_not_flagged(
+    prior_block: str, style_block: str
+):
     """语感锚点/尾块复用上一章原文或摘要，不应报重复注入。"""
-    anomalies = _two_block_anomalies(prior_block, "style_tail")
+    anomalies = _two_block_anomalies(prior_block, style_block)
     assert not [a for a in anomalies if a.code == "duplicate_content"]
