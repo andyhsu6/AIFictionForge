@@ -135,12 +135,12 @@
   },
   "trigger": {
     "consecutive_rewrites": "这章已经连续重写 {{attempts}} 次，容易越改越偏。要不要把刚提的修改意见固定成写作规范？",
+    "consecutive_rewrites_total": "最近已经重写了 {{total}} 次，容易越改越偏。要不要把刚提的修改意见固定成写作规范？",
     "dismiss": "暂不处理",
     "milestone_chapters": "又写了 {{written}} 章，免费检查一下有没有串味",
     "open": "去体检",
     "post_import": "旧书已导入，先做个 3 秒免费体检，查查题材词和设定有没有漏？",
-    "post_setup": "开书前做个 3 秒免费体检？",
-    "consecutive_rewrites_total": "最近已经重写了 {{total}} 次，容易越改越偏。要不要把刚提的修改意见固定成写作规范？"
+    "post_setup": "开书前做个 3 秒免费体检？"
   },
   "tuning": {
     "applied": "已保存 {{total}} 条修改",

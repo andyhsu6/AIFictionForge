@@ -135,12 +135,12 @@
   },
   "trigger": {
     "consecutive_rewrites": "This chapter has been rewritten {{attempts}} times, which drifts easily. Turn the latest feedback into a writing rule?",
+    "consecutive_rewrites_total": "{{total}} rewrites recently — that drifts easily. Turn the latest feedback into a writing rule?",
     "dismiss": "Not now",
     "milestone_chapters": "{{written}} chapters in — check for drift for free",
     "open": "Run the check",
     "post_import": "Imported an existing book — run a free 3-second check for stray genre words and missing setup?",
-    "post_setup": "Run a free 3-second check before you start drafting?",
-    "consecutive_rewrites_total": "{{total}} rewrites recently — that drifts easily. Turn the latest feedback into a writing rule?"
+    "post_setup": "Run a free 3-second check before you start drafting?"
   },
   "tuning": {
     "applied": "Saved {{total}} changes",
