@@ -52,7 +52,8 @@
         "hint": "找不到的人物：{{names}}"
       },
       "ok": {
-        "title": "第 {{chapter_number}} 章的出场人物都对得上"
+        "title": "第 {{chapter_number}} 章的出场人物都对得上",
+        "hint": "出场人物与角色库一致，不用改"
       }
     },
     "prompt": {
@@ -99,7 +100,8 @@
         "hint": "选一个文风，叙述节奏才稳定"
       },
       "characters_missing": {
-        "title": "角色库还是空的"
+        "title": "角色库还是空的",
+        "hint": "先建几个角色，写作时才好点名"
       },
       "outline_missing": {
         "title": "还没有大纲",

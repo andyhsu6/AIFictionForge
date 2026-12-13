@@ -131,36 +131,36 @@ export interface HealthTriggersResponse {
 
 const base = (projectId: string) => `/projects/${projectId}/health-check`;
 
+// 注意：`services/api.ts` 的响应拦截器已经把 AxiosResponse 拆成 `response.data`，
+// 因此这里**不能**再取一层 `.data`（否则拿到 undefined）。
 export const healthCheckApi = {
   async quick(projectId: string): Promise<QuickHealthCheckResponse> {
-    return (await api.post<QuickHealthCheckResponse>(`${base(projectId)}/quick`)).data;
+    return api.post<QuickHealthCheckResponse>(`${base(projectId)}/quick`) as unknown as QuickHealthCheckResponse;
   },
   async deep(projectId: string, uiLanguage: 'zh' | 'en'): Promise<DeepHealthCheckResponse> {
-    return (
-      await api.post<DeepHealthCheckResponse>(`${base(projectId)}/deep`, {
-        ui_language: uiLanguage,
-      })
-    ).data;
+    return api.post<DeepHealthCheckResponse>(`${base(projectId)}/deep`, {
+      ui_language: uiLanguage,
+    }) as unknown as DeepHealthCheckResponse;
   },
   async tunePlan(
     projectId: string,
     feedback: string,
     options?: { contextHint?: string; uiLanguage?: 'zh' | 'en' },
   ): Promise<TunePlanResponse> {
-    return (
-      await api.post<TunePlanResponse>(`${base(projectId)}/tune/plan`, {
-        feedback,
-        context_hint: options?.contextHint ?? null,
-        ui_language: options?.uiLanguage ?? 'zh',
-      })
-    ).data;
+    return api.post<TunePlanResponse>(`${base(projectId)}/tune/plan`, {
+      feedback,
+      context_hint: options?.contextHint ?? null,
+      ui_language: options?.uiLanguage ?? 'zh',
+    }) as unknown as TunePlanResponse;
   },
   async tuneApply(projectId: string, proposals: TuningApplyItem[]): Promise<TuneApplyResponse> {
-    return (
-      await api.post<TuneApplyResponse>(`${base(projectId)}/tune/apply`, { proposals })
-    ).data;
+    return api.post<TuneApplyResponse>(`${base(projectId)}/tune/apply`, {
+      proposals,
+    }) as unknown as TuneApplyResponse;
   },
   async triggers(projectId: string): Promise<HealthTriggersResponse> {
-    return (await api.get<HealthTriggersResponse>(`${base(projectId)}/triggers`)).data;
+    return api.get<HealthTriggersResponse>(
+      `${base(projectId)}/triggers`,
+    ) as unknown as HealthTriggersResponse;
   },
 };

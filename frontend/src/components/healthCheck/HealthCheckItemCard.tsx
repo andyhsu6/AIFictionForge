@@ -59,9 +59,8 @@ export default function HealthCheckItemCard({ item, extra, onClickAction }: Heal
     : tDynamic(t, `items.${item.code}.title`, item.params);
   const hint = isDeep ? item.detail : tDynamic(t, `items.${item.code}.hint`, item.params);
   const terms = readTerms(item.params);
-  const actionLabel = item.action_code
-    ? tDynamic(t, `actions.${item.action_code}`)
-    : null;
+  // 后端给的是完整键（如 `actions.open_lexicon_config`），这里不再拼前缀。
+  const actionLabel = item.action_code ? tDynamic(t, item.action_code) : null;
 
   return (
     <Card

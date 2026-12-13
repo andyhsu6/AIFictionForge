@@ -52,7 +52,8 @@
         "hint": "Not found: {{names}}"
       },
       "ok": {
-        "title": "Chapter {{chapter_number}} cast matches the character library"
+        "title": "Chapter {{chapter_number}} cast matches the character library",
+        "hint": "The cast matches the character library"
       }
     },
     "prompt": {
@@ -99,7 +100,8 @@
         "hint": "Pick one so the narrative rhythm stays consistent"
       },
       "characters_missing": {
-        "title": "The character library is empty"
+        "title": "The character library is empty",
+        "hint": "Add a few characters so drafts can refer to them by name"
       },
       "outline_missing": {
         "title": "No outline yet",

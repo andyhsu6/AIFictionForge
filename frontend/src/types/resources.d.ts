@@ -1928,6 +1928,7 @@ export default interface Resources {
           "title": "第 {{chapter_number}} 章的出场人物在角色库里找不到"
         },
         "ok": {
+          "hint": "出场人物与角色库一致，不用改",
           "title": "第 {{chapter_number}} 章的出场人物都对得上"
         }
       },
@@ -1980,6 +1981,7 @@ export default interface Resources {
           "title": "还没有写作禁区"
         },
         "characters_missing": {
+          "hint": "先建几个角色，写作时才好点名",
           "title": "角色库还是空的"
         },
         "outline_missing": {

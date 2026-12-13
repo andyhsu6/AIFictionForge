@@ -419,12 +419,12 @@ async def _lexicon_items(
             }
             for entry in list(report.get("top_terms") or [])[:5]
         ]
+        # 不放 action_code：逐词「本书放行」由卡片自己渲染按钮，避免出现无词可放行的空动作。
         items.append(
             _item(
                 "lexicon.genre_hits",
                 "red",
-                action_code="actions.exempt_terms",
-                count=hard_hits,
+                total=hard_hits,
                 chapters=int(report.get("flagged_chapters") or 0),
                 terms=top_terms,
             )
@@ -432,7 +432,7 @@ async def _lexicon_items(
 
     script_hits = int(report.get("total_script_hits") or 0)
     if script_hits:
-        items.append(_item("lexicon.script_mixed", "yellow", count=script_hits))
+        items.append(_item("lexicon.script_mixed", "yellow", total=script_hits))
 
     warnings = int(report.get("total_warnings") or 0)
     if warnings:
@@ -442,7 +442,7 @@ async def _lexicon_items(
                 "yellow",
                 action_code="actions.open_lexicon_config",
                 action_path="lexicon-config",
-                count=warnings,
+                total=warnings,
                 chapters=int(report.get("warning_chapters") or 0),
             )
         )

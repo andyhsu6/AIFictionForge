@@ -249,7 +249,7 @@ async def test_quick_red_on_extra_forbidden_term_hit(harness):
         payload = await _quick(client)
     hit = _find(payload, "lexicon.genre_hits")
     assert hit is not None and hit["severity"] == "red"
-    assert hit["params"]["count"] >= 1
+    assert hit["params"]["total"] >= 1
     assert hit["params"]["terms"][0]["term"] == "占位违和词"
     assert payload["overall_status"] == "red"
 
