@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { List, Button, Modal, Form, Input, Select, App, Empty, Space, Badge, Tag, Card, InputNumber, Alert, Radio, Descriptions, Collapse, Popconfirm, Pagination, Switch, theme } from 'antd';
 import { EditOutlined, FileTextOutlined, ThunderboltOutlined, LockOutlined, DownloadOutlined, SettingOutlined, FundOutlined, SyncOutlined, CheckCircleOutlined, CloseCircleOutlined, RocketOutlined, StopOutlined, InfoCircleOutlined, CaretRightOutlined, DeleteOutlined, BookOutlined, FormOutlined, PlusOutlined, ReadOutlined, FileSearchOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useStore } from '../store';
 import { eventBus, EventNames } from '../store/eventBus';
 import { useChapterSync, useVolumeSync } from '../store/hooks';
@@ -59,6 +59,7 @@ const setCachedWordCount = (value: number): void => {
 
 export default function Chapters() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { message } = App.useApp();
   const { currentProject, chapters, outlines, setCurrentChapter, setCurrentProject, volumes } = useStore();
   const { refreshVolumes } = useVolumeSync();
@@ -552,7 +553,7 @@ export default function Chapters() {
     }
   };
 
-  const loadAvailableModels = async () => {
+  const loadAvailableModels = useCallback(async () => {
     try {
       // 从设置API获取用户配置的模型列表
       const settingsResponse = await fetch('/api/settings');
@@ -583,7 +584,7 @@ export default function Chapters() {
       console.error('load available models failed:', error);
     }
     return null;
-  };
+  }, []);
 
   // 检查并恢复批量生成任务
   const checkAndRestoreBatchTask = async () => {
@@ -1107,6 +1108,67 @@ export default function Chapters() {
                 </div>
               </List.Item>
   );
+
+  // 深链：写作体检证据里的 /chapters?chapterId=...&open=plan 一次性打开编辑器/规划弹窗。
+  const handledDeepLinkRef = useRef<string | null>(null);
+  useEffect(() => {
+    const chapterIdParam = searchParams.get('chapterId');
+    const chapterNumberParam = searchParams.get('chapterNumber');
+    const openParam = searchParams.get('open');
+    if (!chapterIdParam && !chapterNumberParam) return;
+    if (!currentProject) return;
+
+    const projectChapters = chapters.filter(
+      (chapter) => chapter.project_id === currentProject.id,
+    );
+    let target = chapterIdParam
+      ? projectChapters.find((chapter) => chapter.id === chapterIdParam)
+      : undefined;
+    if (!target && chapterNumberParam) {
+      const number = Number(chapterNumberParam);
+      if (Number.isFinite(number)) {
+        target = projectChapters.find(
+          (chapter) => chapter.chapter_number === number,
+        );
+      }
+    }
+    if (!target) return;
+
+    const linkKey = `${currentProject.id}:${target.id}:${openParam ?? ''}`;
+    if (handledDeepLinkRef.current === linkKey) return;
+    handledDeepLinkRef.current = linkKey;
+
+    if (openParam === 'plan') {
+      setEditingPlanChapter(target);
+      setPlanEditorVisible(true);
+    } else {
+      const initialContent = target.content ?? '';
+      setCurrentChapter(target);
+      editorForm.setFieldsValue({ title: target.title, content: initialContent });
+      setLastSyncedEditorContent(initialContent);
+      setEnableContractL2(false);
+      resetGateReportState();
+      setEditingId(target.id);
+      setTemporaryNarrativePerspective(undefined);
+      setIsEditorOpen(true);
+      loadAvailableModels();
+    }
+    // 一次性参数用完即清，保留页面上的其它 query（只删本次消费的键）。
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('chapterId');
+    nextParams.delete('chapterNumber');
+    nextParams.delete('open');
+    setSearchParams(nextParams, { replace: true });
+  }, [
+    chapters,
+    currentProject,
+    editorForm,
+    loadAvailableModels,
+    resetGateReportState,
+    searchParams,
+    setCurrentChapter,
+    setSearchParams,
+  ]);
 
   if (!currentProject) return null;
 

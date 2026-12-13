@@ -823,3 +823,55 @@ async def test_api_valid_request_and_outline_continue(tmp_path):
     assert outline.status_code == 200
     assert outline.json()["scene"] == "outline_continue"
 
+
+
+# ---------------------------------------------------------------------------
+# 跨块重复：全书块与语感锚点的预期重叠（issue #404 上游误报修复）
+# ---------------------------------------------------------------------------
+
+
+def _two_block_anomalies(first: str, second: str):
+    duplicate_line = (
+        "这是一段长度超过四十个字符并且在不同块中重复出现的占位文本内容，"
+        "用于验证跨块重复检测的预期重叠豁免。"
+    )
+    blocks = [
+        PromptBlockStat(
+            key=first, target="user", char_count=len(duplicate_line),
+            estimated_tokens=len(duplicate_line), ratio=0.5,
+        ),
+        PromptBlockStat(
+            key=second, target="user", char_count=len(duplicate_line),
+            estimated_tokens=len(duplicate_line), ratio=0.5,
+        ),
+    ]
+    return detect_prompt_anomalies(
+        scene="chapter_generation",
+        blocks=blocks,
+        block_texts={first: duplicate_line, second: duplicate_line},
+        system_prompt="",
+        user_prompt="x" * (len(duplicate_line) * 2),
+        budget_chars=1_000,
+    )
+
+
+def test_full_book_context_overlap_with_style_tail_is_not_flagged():
+    """语感锚点逐字取自前序章节，而前序章节在全书块内：这是预期重叠。"""
+    anomalies = _two_block_anomalies("full_book_context", "style_tail")
+    assert not [a for a in anomalies if a.code == "duplicate_content"]
+
+
+def test_full_book_context_overlap_with_continuity_anchor_still_flagged():
+    """上一章正文已从全书块排除；二者重复是真实问题，不得整类豁免。"""
+    anomalies = _two_block_anomalies("full_book_context", "continuity_anchor")
+    assert [a for a in anomalies if a.code == "duplicate_content"]
+
+
+@pytest.mark.parametrize("prior_block", ["continuity_anchor", "previous_context"])
+@pytest.mark.parametrize("style_block", ["style_tail", "style_anchors"])
+def test_style_block_overlap_with_prior_context_is_not_flagged(
+    prior_block: str, style_block: str
+):
+    """语感锚点/尾块复用上一章原文或摘要，不应报重复注入。"""
+    anomalies = _two_block_anomalies(prior_block, style_block)
+    assert not [a for a in anomalies if a.code == "duplicate_content"]

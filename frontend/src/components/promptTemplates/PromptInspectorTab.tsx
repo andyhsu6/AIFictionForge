@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   App,
@@ -122,6 +122,8 @@ interface PromptInspectorTabProps {
   initialProjectId?: string | null;
   initialChapterId?: string | null;
   initialScene?: string | null;
+  /** 深链 `?autoRun=1`：项目/章节加载完成后自动跑一次透视（仅一次）。 */
+  autoRun?: boolean;
   onSelectionChange?: (selection: {
     projectId: string | null;
     chapterId: string | null;
@@ -136,6 +138,7 @@ export default function PromptInspectorTab({
   initialProjectId,
   initialChapterId,
   initialScene,
+  autoRun = false,
   onSelectionChange,
 }: PromptInspectorTabProps) {
   const { message } = App.useApp();
@@ -160,6 +163,8 @@ export default function PromptInspectorTab({
   const [targetChars, setTargetChars] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [response, setResponse] = useState<InspectResponse | null>(null);
+  const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
+  const autoRunRef = useRef(false);
 
   const chapterRequired = scene !== 'outline_continue';
 
@@ -193,6 +198,7 @@ export default function PromptInspectorTab({
       setChapterId(null);
       setStyles([]);
       setStyleId(null);
+      setLoadedProjectId(null);
       return;
     }
     let cancelled = false;
@@ -221,6 +227,7 @@ export default function PromptInspectorTab({
           if (prev && styleItems.some((item) => item.id === prev)) return prev;
           return styleItems.find((item) => item.is_default)?.id ?? styleItems[0]?.id ?? null;
         });
+        setLoadedProjectId(projectId);
       } catch (error: unknown) {
         if (cancelled) return;
         const err = error as { response?: { data?: { detail?: string } } };
@@ -278,6 +285,26 @@ export default function PromptInspectorTab({
       setLoading(false);
     }
   };
+
+  // 深链 autoRun：等目标项目与目标章节都就绪后只跑一次 0-Token 透视。
+  useEffect(() => {
+    if (!autoRun || autoRunRef.current) return;
+    if (!initialProjectId || !projectId) return;
+    if (loadedProjectId !== initialProjectId) return;
+    if (chapterRequired && (!initialChapterId || chapterId !== initialChapterId)) return;
+    autoRunRef.current = true;
+    void runInspect();
+    // runInspect 依赖当前选择的可变状态，故意只在就绪时触发一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    autoRun,
+    chapterId,
+    chapterRequired,
+    initialChapterId,
+    initialProjectId,
+    loadedProjectId,
+    projectId,
+  ]);
 
   const blockLabel = (key: string): string =>
     (BLOCK_KEYS as readonly string[]).includes(key)

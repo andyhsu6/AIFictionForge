@@ -120,6 +120,11 @@ function initialInspectorSelection() {
   return { chapterId: params.get('chapterId'), scene: params.get('scene') };
 }
 
+function initialAutoRun(): boolean {
+  if (typeof window === 'undefined') return false;
+  return new URLSearchParams(window.location.search).get('autoRun') === '1';
+}
+
 export default function PromptTemplates() {
   const { message } = App.useApp();
   const { t } = useTranslation('promptTemplates');
@@ -145,6 +150,8 @@ export default function PromptTemplates() {
       ? new URLSearchParams(window.location.search).get('projectId')
       : null;
   const initialInspector = initialInspectorSelection();
+  // 一次性深链参数：必须在首帧捕获，URL 被清理后不再回读（否则父组件重渲染会把 true 变 false）。
+  const [autoRunOnce] = useState(initialAutoRun);
 
   // 顶层 Tab 同步到 URL，便于从项目页 / 章节页深链到项目级规则或实发透视
   useEffect(() => {
@@ -161,6 +168,7 @@ export default function PromptTemplates() {
       url.searchParams.delete('chapterId');
       url.searchParams.delete('scene');
     }
+    url.searchParams.delete('autoRun');
     window.history.replaceState({}, '', url);
   }, [mainTab]);
 
@@ -184,6 +192,7 @@ export default function PromptTemplates() {
         url.searchParams.delete('chapterId');
       }
       url.searchParams.set('scene', selection.scene);
+      url.searchParams.delete('autoRun');
       window.history.replaceState({}, '', url);
     },
     [mainTab]
@@ -816,6 +825,7 @@ export default function PromptTemplates() {
                         initialProjectId={initialProjectId}
                         initialChapterId={initialInspector.chapterId}
                         initialScene={initialInspector.scene}
+                        autoRun={autoRunOnce}
                         onSelectionChange={handleInspectorSelection}
                       />
                     )

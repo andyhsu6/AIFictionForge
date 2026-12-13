@@ -35,10 +35,16 @@ from app.models.regeneration_task import RegenerationTask
 from app.models.writing_style import WritingStyle
 from app.schemas.health_check import (
     DeepHealthCheckResponse,
+    EvidenceChapterRef,
+    EvidenceInspectorLink,
+    EvidenceTermChapterRef,
+    EvidenceTermRef,
+    HealthCheckEvidence,
     HealthCheckItem,
     HealthCheckStats,
     HealthTriggerItem,
     HealthTriggersResponse,
+    OverallHealthStatus,
     QuickHealthCheckResponse,
     TuneApplyRequest,
     TuneApplyResponse,
@@ -122,6 +128,7 @@ def _item(
     code: str,
     severity: HealthSeverity,
     *,
+    evidence: Optional[HealthCheckEvidence] = None,
     action_code: Optional[str] = None,
     action_path: Optional[str] = None,
     **params: Any,
@@ -130,6 +137,7 @@ def _item(
         code=code,
         severity=severity,
         params={key: value for key, value in params.items() if value is not None},
+        evidence=evidence,
         action_code=action_code,
         action_path=action_path,
     )
@@ -140,12 +148,20 @@ def _naive_utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _overall_status(items: Sequence[HealthCheckItem]) -> HealthSeverity:
+def _overall_status(items: Sequence[HealthCheckItem]) -> OverallHealthStatus:
     if any(item.severity == "red" for item in items):
         return "red"
     if any(item.severity == "yellow" for item in items):
         return "yellow"
     return "green"
+
+
+_SEVERITY_RANK: dict[str, int] = {
+    "red": 0,
+    "yellow": 1,
+    "info": 2,
+    "green": 3,
+}
 
 
 def _raw_ban_zone_body(world_rules: Optional[str]) -> str:
@@ -383,6 +399,78 @@ async def _active_overlays(
 # ---------------------------------------------------------------------------
 
 
+def _chapter_evidence(
+    summaries: Sequence[dict[str, Any]],
+    *,
+    count_key: str,
+    sample_key: Optional[str] = None,
+    sample_builder: Optional[Any] = None,
+) -> tuple[list[EvidenceChapterRef], int]:
+    """按命中数降序取前 5 章，样例最多 3 条；返回 (证据章列表, 剩余章数)。"""
+    rows = [row for row in summaries if int(row.get(count_key) or 0) > 0]
+    rows.sort(
+        key=lambda row: (
+            -int(row.get(count_key) or 0),
+            int(row.get("chapter_number") or 0),
+        )
+    )
+    chapters: list[EvidenceChapterRef] = []
+    for row in rows[:5]:
+        samples: list[str] = []
+        if sample_key and sample_builder is not None:
+            for hit in list(row.get(sample_key) or []):
+                try:
+                    value = str(sample_builder(hit) or "")
+                except (TypeError, AttributeError):
+                    value = ""
+                if value and value not in samples:
+                    samples.append(value)
+                if len(samples) >= 3:
+                    break
+        chapters.append(
+            EvidenceChapterRef(
+                chapter_id=str(row.get("chapter_id") or ""),
+                chapter_number=int(row.get("chapter_number") or 0),
+                title=str(row.get("title") or ""),
+                hit_count=int(row.get(count_key) or 0),
+                samples=samples,
+            )
+        )
+    return chapters, max(0, len(rows) - 5)
+
+
+def _term_evidence(
+    report: dict[str, Any], limit: int = 5
+) -> tuple[list[EvidenceTermRef], int]:
+    """从 ``top_terms`` 取前 N 个词条；more_chapters 用截断前的章数计算。"""
+    terms: list[EvidenceTermRef] = []
+    for entry in list(report.get("top_terms") or [])[:limit]:
+        refs: list[EvidenceTermChapterRef] = []
+        for ref in list(entry.get("chapter_refs") or [])[:5]:
+            chapter_id = str(ref.get("chapter_id") or "")
+            if not chapter_id:
+                continue
+            refs.append(
+                EvidenceTermChapterRef(
+                    chapter_id=chapter_id,
+                    chapter_number=int(ref.get("chapter_number") or 0),
+                )
+            )
+        chapter_count = int(
+            entry.get("chapter_count") or len(entry.get("chapters") or [])
+        )
+        terms.append(
+            EvidenceTermRef(
+                term=str(entry.get("term") or ""),
+                count=int(entry.get("count") or 1),
+                chapters=refs,
+                more_chapters=max(0, chapter_count - len(refs)),
+            )
+        )
+    more_terms = max(0, int(report.get("total_hit_terms") or 0) - len(terms))
+    return terms, more_terms
+
+
 async def _lexicon_items(
     db: AsyncSession,
     user_id: str,
@@ -390,7 +478,13 @@ async def _lexicon_items(
     chapters: Sequence[Chapter],
     config: Optional[ProjectLexiconConfig],
 ) -> list[HealthCheckItem]:
-    report = await scan_project_chapters(user_id, project, chapters, db)
+    report = await scan_project_chapters(
+        user_id,
+        project,
+        chapters,
+        db,
+        include_chapter_samples=True,
+    )
     items: list[HealthCheckItem] = []
     applied_rules = list(report.get("applied_rules") or [])
     has_extra_terms = bool(
@@ -402,6 +496,10 @@ async def _lexicon_items(
             _item(
                 "lexicon.rules_not_enabled",
                 "yellow",
+                evidence=HealthCheckEvidence(
+                    missing_target="lexicon_rules",
+                    genre=(project.genre or None),
+                ),
                 action_code="actions.open_lexicon_config",
                 action_path="lexicon-config",
             )
@@ -410,37 +508,76 @@ async def _lexicon_items(
     if not chapters:
         return items
 
+    summaries = list(report.get("chapters") or [])
+
     hard_hits = int(report.get("total_hard_hits") or 0)
     if hard_hits:
-        top_terms = [
-            {
-                "term": str(entry.get("term") or ""),
-                "count": int(entry.get("count") or 0),
-                "chapters": list(entry.get("chapters") or [])[:10],
-            }
-            for entry in list(report.get("top_terms") or [])[:5]
-        ]
-        # 不放 action_code：逐词「本书放行」由卡片自己渲染按钮，避免出现无词可放行的空动作。
+        ev_chapters, more_chapters = _chapter_evidence(
+            summaries,
+            count_key="hard_hit_count",
+            sample_key="sample_hits",
+            sample_builder=lambda hit: hit.get("matched_text") or hit.get("term"),
+        )
+        terms, more_terms = _term_evidence(report)
         items.append(
             _item(
                 "lexicon.genre_hits",
                 "red",
+                evidence=HealthCheckEvidence(
+                    chapters=ev_chapters,
+                    more_chapters=more_chapters,
+                    terms=terms,
+                    more_terms=more_terms,
+                ),
+                action_code="actions.open_lexicon_config",
+                action_path="lexicon-config",
                 total=hard_hits,
-                chapters=int(report.get("flagged_chapters") or 0),
-                terms=top_terms,
+                chapters=int(report.get("hard_hit_chapters") or 0),
             )
         )
 
     script_hits = int(report.get("total_script_hits") or 0)
     if script_hits:
-        items.append(_item("lexicon.script_mixed", "yellow", total=script_hits))
+        ev_chapters, more_chapters = _chapter_evidence(
+            summaries,
+            count_key="script_hit_count",
+            sample_key="sample_script_hits",
+            sample_builder=lambda hit: (
+                f"{hit.get('char')}→{hit.get('suggested')}"
+                if hit.get("char") and hit.get("suggested")
+                else ""
+            ),
+        )
+        items.append(
+            _item(
+                "lexicon.script_mixed",
+                "yellow",
+                evidence=HealthCheckEvidence(
+                    chapters=ev_chapters,
+                    more_chapters=more_chapters,
+                ),
+                action_code="actions.open_lexicon_config",
+                action_path="lexicon-config",
+                total=script_hits,
+            )
+        )
 
     warnings = int(report.get("total_warnings") or 0)
     if warnings:
+        ev_chapters, more_chapters = _chapter_evidence(
+            summaries,
+            count_key="warning_count",
+            sample_key="sample_warnings",
+            sample_builder=lambda hit: hit.get("term"),
+        )
         items.append(
             _item(
                 "lexicon.style_warnings",
                 "yellow",
+                evidence=HealthCheckEvidence(
+                    chapters=ev_chapters,
+                    more_chapters=more_chapters,
+                ),
                 action_code="actions.open_lexicon_config",
                 action_path="lexicon-config",
                 total=warnings,
@@ -464,33 +601,80 @@ def _character_focus_names(
 async def _character_item(
     db: AsyncSession, project: Project, chapter: Chapter
 ) -> Optional[HealthCheckItem]:
+    outline_mode = project.outline_mode or "one-to-many"
     outline = await _load_outline_for_chapter(db, chapter)
-    names = _character_focus_names(chapter, outline, project.outline_mode or "one-to-many")
+    names = _character_focus_names(chapter, outline, outline_mode)
+    chapter_id = str(chapter.id)
+    chapter_number = int(chapter.chapter_number)
     if not names:
+        if outline_mode == "one-to-one":
+            action_code = "actions.open_outline"
+            action_path = "outline"
+        else:
+            action_code = "actions.open_chapters"
+            action_path = f"chapters?chapterId={chapter_id}&open=plan"
         return _item(
             "characters.focus_missing",
             "yellow",
-            action_code="actions.open_chapters",
-            action_path="chapters",
-            chapter_number=chapter.chapter_number,
+            evidence=HealthCheckEvidence(
+                chapter_id=chapter_id,
+                chapter_number=chapter_number,
+            ),
+            action_code=action_code,
+            action_path=action_path,
+            chapter_number=chapter_number,
         )
     known = {item.name.strip() for item in await _load_characters(db, project.id)}
-    missing = [name for name in names if name not in known]
+    missing = list(
+        dict.fromkeys(name for name in names if name not in known)
+    )
     if len(missing) == len(names):
         return _item(
             "characters.not_in_library",
             "yellow",
+            evidence=HealthCheckEvidence(
+                chapter_id=chapter_id,
+                chapter_number=chapter_number,
+                names=missing[:5],
+                more_names=max(0, len(missing) - 5),
+            ),
             action_code="actions.open_characters",
             action_path="characters",
-            chapter_number=chapter.chapter_number,
+            chapter_number=chapter_number,
             names="、".join(missing[:5]),
         )
     return _item(
         "characters.ok",
         "green",
-        chapter_number=chapter.chapter_number,
+        evidence=HealthCheckEvidence(
+            chapter_id=chapter_id,
+            chapter_number=chapter_number,
+        ),
+        chapter_number=chapter_number,
         matched=len(names) - len(missing),
         total=len(names),
+    )
+
+
+def _dedupe_strings(values: Sequence[str], limit: int) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for value in values:
+        key = (value or "").strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(key)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _inspector_path(project_id: str, chapter_id: str) -> str:
+    return (
+        "/prompt-templates?tab=inspector"
+        f"&projectId={project_id}&chapterId={chapter_id}"
+        "&scene=chapter_generation&autoRun=1"
     )
 
 
@@ -504,34 +688,89 @@ async def _prompt_items(
         chapter_id=chapter.id,
         full_book_budget_chars=QUICK_FULL_BOOK_BUDGET_CHARS,
     )
-    # 说明：这里的宽 except 只兜「透视链路自身不可用」，会产出显式黄灯而不是静默降级；
+    # 说明：这里的宽 except 只兜「透视链路自身不可用」，会产出显式条目而不是静默降级；
     # 冷启动分支由调用方用“是否存在章节”判定，绝不靠吞 inspector_chapter_required。
+    chapter_id = str(chapter.id)
     try:
         response = await inspect_prompt(db, user_id=user_id, req=request)
     except Exception as exc:  # noqa: BLE001 - 体检项不可用必须显式可见
         logger.warning("health_check: inspect_prompt 失败，跳过 prompt 类体检项: %s", exc)
-        return [_item("prompt.inspect_unavailable", "yellow")]
+        return [
+            _item(
+                "prompt.inspect_unavailable",
+                "info",
+                evidence=HealthCheckEvidence(
+                    reason="inspector_error",
+                    chapter_id=chapter_id,
+                    chapter_number=int(chapter.chapter_number),
+                ),
+            )
+        ]
 
+    inspector = EvidenceInspectorLink(
+        project_id=project.id,
+        chapter_id=chapter_id,
+        scene="chapter_generation",
+    )
+    action_path = _inspector_path(project.id, chapter_id)
     items: list[HealthCheckItem] = []
+
     duplicates = [item for item in response.anomalies if item.code == "duplicate_content"]
     if duplicates:
+        pairs: list[tuple[str, str]] = []
+        seen_pairs: set[tuple[str, str]] = set()
+        flattened: list[str] = []
+        for item in duplicates:
+            keys = [key for key in item.block_keys if key]
+            if len(keys) >= 2:
+                pair = (keys[0], keys[1])
+                if pair not in seen_pairs:
+                    seen_pairs.add(pair)
+                    pairs.append(pair)
+            flattened.extend(keys)
         items.append(
             _item(
                 "prompt.duplicate_content",
-                "yellow",
-                block_keys=[key for item in duplicates for key in item.block_keys][:6],
+                "info",
+                evidence=HealthCheckEvidence(
+                    pairs=pairs[:5],
+                    block_keys=_dedupe_strings(flattened, 6),
+                    inspector=inspector,
+                ),
+                action_code="actions.open_prompt_inspector",
+                action_path=action_path,
             )
         )
-    missing_sources = [item for item in response.anomalies if item.code == "source_not_injected"]
+
+    missing_sources = [
+        item for item in response.anomalies if item.code == "source_not_injected"
+    ]
     if missing_sources:
         items.append(
             _item(
                 "prompt.source_not_injected",
-                "yellow",
-                block_keys=[key for item in missing_sources for key in item.block_keys][:6],
+                "info",
+                evidence=HealthCheckEvidence(
+                    block_keys=_dedupe_strings(
+                        [key for item in missing_sources for key in item.block_keys], 6
+                    ),
+                    inspector=inspector,
+                ),
+                action_code="actions.open_prompt_inspector",
+                action_path=action_path,
             )
         )
     return items
+
+
+def _ban_zone_evidence_lines(project: Project) -> list[str]:
+    """把禁区正文拆成可核对的条目预览（≤5 条，单行 >60 字截断）。"""
+    body = _raw_ban_zone_body(project.world_rules)
+    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    if not lines and body.strip():
+        lines = [body.strip()]
+    unique = list(dict.fromkeys(lines))
+    return [line if len(line) <= 60 else f"{line[:60]}…" for line in unique[:5]]
 
 
 def _ban_zone_items(project: Project) -> list[HealthCheckItem]:
@@ -543,6 +782,10 @@ def _ban_zone_items(project: Project) -> list[HealthCheckItem]:
             _item(
                 "ban_zone.over_limit",
                 "red",
+                evidence=HealthCheckEvidence(
+                    ban_zone_lines=_ban_zone_evidence_lines(project),
+                    excess_chars=max(0, used - BAN_ZONE_LIMIT),
+                ),
                 action_code="actions.open_world_setting",
                 action_path="world-setting",
                 used=used,
@@ -554,6 +797,9 @@ def _ban_zone_items(project: Project) -> list[HealthCheckItem]:
             _item(
                 "ban_zone.near_limit",
                 "yellow",
+                evidence=HealthCheckEvidence(
+                    ban_zone_lines=_ban_zone_evidence_lines(project),
+                ),
                 action_code="actions.open_world_setting",
                 action_path="world-setting",
                 used=used,
@@ -565,6 +811,9 @@ def _ban_zone_items(project: Project) -> list[HealthCheckItem]:
             _item(
                 "world_rules.too_long",
                 "yellow",
+                evidence=HealthCheckEvidence(
+                    excess_chars=max(0, world_rules_chars - WORLD_RULES_FRONT_LIMIT),
+                ),
                 action_code="actions.open_world_setting",
                 action_path="world-setting",
                 chars=world_rules_chars,
@@ -603,7 +852,10 @@ async def build_quick_report(
 
     # 3. 规则重复 / 上下文拥挤度（仅存在章节时；受限于 20k 预算）。
     if target_chapter is not None:
-        items.extend(await _prompt_items(db, user_id, project, target_chapter))
+        prompt_items = await _prompt_items(db, user_id, project, target_chapter)
+        items.extend(prompt_items)
+        if any(item.code == "prompt.inspect_unavailable" for item in prompt_items):
+            notes.append("inspector_unavailable")
 
     # 4. 写作禁区容量与世界规则总长。
     items.extend(_ban_zone_items(project))
@@ -614,6 +866,7 @@ async def build_quick_report(
             _item(
                 "setup.world_missing",
                 "yellow",
+                evidence=HealthCheckEvidence(missing_target="world_setting"),
                 action_code="actions.open_world_setting",
                 action_path="world-setting",
             )
@@ -623,6 +876,7 @@ async def build_quick_report(
             _item(
                 "setup.ban_zone_missing",
                 "yellow",
+                evidence=HealthCheckEvidence(missing_target="ban_zone"),
                 action_code="actions.open_world_setting",
                 action_path="world-setting",
             )
@@ -633,6 +887,7 @@ async def build_quick_report(
             _item(
                 "setup.style_missing",
                 "yellow",
+                evidence=HealthCheckEvidence(missing_target="writing_style"),
                 action_code="actions.open_writing_styles",
                 action_path="writing-styles",
             )
@@ -643,6 +898,7 @@ async def build_quick_report(
             _item(
                 "setup.characters_missing",
                 "yellow",
+                evidence=HealthCheckEvidence(missing_target="characters"),
                 action_code="actions.open_characters",
                 action_path="characters",
             )
@@ -653,6 +909,7 @@ async def build_quick_report(
             _item(
                 "setup.outline_missing",
                 "yellow",
+                evidence=HealthCheckEvidence(missing_target="outline"),
                 action_code="actions.open_outline",
                 action_path="outline",
             )
@@ -661,6 +918,8 @@ async def build_quick_report(
     mode = "cold_start" if not written else "normal"
     if mode == "cold_start":
         notes.append("cold_start_no_written_chapter")
+
+    items.sort(key=lambda item: _SEVERITY_RANK.get(item.severity, 99))
 
     stats = HealthCheckStats(
         written_chapters=len(written),

@@ -1,16 +1,66 @@
 {
   "actions": {
+    "copy_term": "Copy term",
+    "copy_term_failed": "Copy failed, select the term manually",
+    "exempt_success": "Allowed \"{{term}}\" for this book",
+    "exempt_term_named": "Allow \"{{term}}\"",
     "exempt_terms": "Allow for this book",
     "help_me_fix": "Let AI draft a fix",
     "open_chapters": "Add the cast",
     "open_characters": "Open characters",
     "open_lexicon_config": "Open lexicon config",
     "open_outline": "Write an outline",
+    "open_prompt_inspector": "Open the inspector",
     "open_world_setting": "Open world setting",
     "open_writing_styles": "Pick a style"
   },
+  "blocks": {
+    "analysis_body": "Analysis text",
+    "base_template": "Fixed template instructions",
+    "characters": "Characters",
+    "context_after": "Following excerpt",
+    "context_before": "Preceding excerpt",
+    "continuity_anchor": "Previous chapter link",
+    "established_names": "Established names",
+    "foreshadows": "Foreshadow reminders",
+    "full_book_context": "Summary of written chapters",
+    "memories": "Relevant memories",
+    "original_content": "Original chapter text",
+    "outline": "Chapter outline",
+    "previous_context": "Previous chapter summary",
+    "project_overlays": "Book-specific rules",
+    "recent_outlines": "Recent chapter outlines",
+    "reference_knowledge": "Reference material",
+    "selected_text": "Selected passage",
+    "style_anchors": "Voice examples",
+    "style_content": "Writing style",
+    "style_tail": "Style and length reminder",
+    "unknown": "Unrecognised source",
+    "volume_context": "Volume background",
+    "world_context": "World rules",
+    "world_hard_limits": "Hard limits"
+  },
   "error": {
     "requestFailed": "Request failed, please try again"
+  },
+  "evidence": {
+    "chapterLabel": "Ch. {{number}}",
+    "chapterTag": "Ch. {{number}} ({{hits}} hits)",
+    "excessChars": "{{total}} chars over",
+    "missing": {
+      "ban_zone": "Missing: writing bounds",
+      "characters": "Missing: characters",
+      "lexicon_rules": "Missing: genre rules",
+      "outline": "Missing: outline",
+      "world_setting": "Missing: world setting",
+      "writing_style": "Missing: default style"
+    },
+    "moreChapters": "{{total}} more chapters",
+    "moreNames": "{{total}} more names",
+    "moreTerms": "{{total}} more terms",
+    "reason": {
+      "inspector_error": "The prompt content could not be read this time"
+    }
   },
   "items": {
     "ban_zone": {
@@ -131,7 +181,15 @@
       "written": "Chapters written"
     },
     "subtitle": "Check whether this book's setup, rules and recent chapters have drifted, gone missing or contradict each other",
+    "summary": {
+      "actionable": "{{red}} to fix first · {{yellow}} worth a look",
+      "info": "{{total}} technical details"
+    },
+    "technicalDetails": "Technical details ({{total}})",
     "title": "Writing health check"
+  },
+  "severity": {
+    "info": "Technical detail"
   },
   "trigger": {
     "consecutive_rewrites": "This chapter has been rewritten {{attempts}} times, which drifts easily. Turn the latest feedback into a writing rule?",

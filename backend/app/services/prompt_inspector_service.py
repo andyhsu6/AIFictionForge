@@ -69,8 +69,14 @@ _DUPLICATE_MIN_LINE_CHARS = 40
 
 DUPLICATE_EXEMPT_GROUPS = (
     frozenset({"style_content", "style_anchors", "style_tail"}),
-    frozenset({"previous_context", "continuity_anchor"}),
+    # 语感锚点可能取自已写章节（含上一章）的原文，而衔接锚点/前文承接块也会
+    # 重复携带上一章尾部或摘要：这属于“同一段原文被复用为风格/衔接示例”，
+    # 不是可修的重复注入。
+    frozenset({"previous_context", "continuity_anchor", "style_anchors", "style_tail"}),
     frozenset({"world_context", "world_hard_limits"}),
+    # 全书块与语感锚点的预期重叠；上一章正文已从全书块排除，因此
+    # 不把 previous_context / continuity_anchor 并入本组，避免掩盖真实重复。
+    frozenset({"full_book_context", "style_anchors", "style_tail"}),
 )
 
 _EMPTY_BLOCK_KEYS = {
