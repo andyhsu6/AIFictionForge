@@ -625,7 +625,9 @@ async def _character_item(
             chapter_number=chapter_number,
         )
     known = {item.name.strip() for item in await _load_characters(db, project.id)}
-    missing = [name for name in names if name not in known]
+    missing = list(
+        dict.fromkeys(name for name in names if name not in known)
+    )
     if len(missing) == len(names):
         return _item(
             "characters.not_in_library",
@@ -767,7 +769,8 @@ def _ban_zone_evidence_lines(project: Project) -> list[str]:
     lines = [line.strip() for line in body.splitlines() if line.strip()]
     if not lines and body.strip():
         lines = [body.strip()]
-    return [line if len(line) <= 60 else f"{line[:60]}…" for line in lines[:5]]
+    unique = list(dict.fromkeys(lines))
+    return [line if len(line) <= 60 else f"{line[:60]}…" for line in unique[:5]]
 
 
 def _ban_zone_items(project: Project) -> list[HealthCheckItem]:

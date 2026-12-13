@@ -188,6 +188,9 @@
     "technicalDetails": "技术详情 ({{count}})",
     "title": "写作体检"
   },
+  "severity": {
+    "info": "技术详情"
+  },
   "trigger": {
     "consecutive_rewrites": "这章已经连续重写 {{attempts}} 次，容易越改越偏。要不要把刚提的修改意见固定成写作规范？",
     "consecutive_rewrites_total": "最近已经重写了 {{total}} 次，容易越改越偏。要不要把刚提的修改意见固定成写作规范？",

@@ -188,6 +188,9 @@
     "technicalDetails": "Technical details ({{count}})",
     "title": "Writing health check"
   },
+  "severity": {
+    "info": "Technical detail"
+  },
   "trigger": {
     "consecutive_rewrites": "This chapter has been rewritten {{attempts}} times, which drifts easily. Turn the latest feedback into a writing rule?",
     "consecutive_rewrites_total": "{{total}} rewrites recently — that drifts easily. Turn the latest feedback into a writing rule?",

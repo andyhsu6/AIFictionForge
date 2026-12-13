@@ -121,18 +121,34 @@ describe('HealthCheckItemCard', () => {
     expect(screen.getByText('Missing: default style')).toBeInTheDocument();
   });
 
-  it('renders the setup locator instead of leaving an empty shell', () => {
+  it('renders ban-zone lines, excess chars and names', () => {
     renderCard({
-      code: 'setup.style_missing',
-      severity: 'yellow',
-      params: {},
+      code: 'ban_zone.over_limit',
+      severity: 'red',
+      params: { used: 120, limit: 100 },
       source: 'quick',
-      evidence: { ...baseEvidence, chapters: [], terms: [], pairs: [], block_keys: [], missing_target: 'writing_style' },
-      action_code: 'actions.open_writing_styles',
-      action_path: 'writing-styles',
+      evidence: {
+        ...baseEvidence,
+        chapters: [],
+        terms: [],
+        pairs: [],
+        block_keys: [],
+        chapter_id: null,
+        chapter_number: null,
+        ban_zone_lines: ['Placeholder bound one', 'Placeholder bound two'],
+        excess_chars: 20,
+        names: ['Placeholder name'],
+        more_names: 3,
+      },
+      action_code: 'actions.open_world_setting',
+      action_path: 'world-setting',
     });
 
-    expect(screen.getByText('Missing: default style')).toBeInTheDocument();
+    expect(screen.getByText('· Placeholder bound one')).toBeInTheDocument();
+    expect(screen.getByText('· Placeholder bound two')).toBeInTheDocument();
+    expect(screen.getByText('20 chars over')).toBeInTheDocument();
+    expect(screen.getByText('Placeholder name')).toBeInTheDocument();
+    expect(screen.getByText('3 more names')).toBeInTheDocument();
   });
 
   it('keeps the info action clickable', () => {

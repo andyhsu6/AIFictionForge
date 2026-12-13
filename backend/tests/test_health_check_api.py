@@ -1304,3 +1304,189 @@ async def test_quick_style_warnings_and_script_mixed_carry_chapter_samples(harne
     script_chapters = script_item["evidence"]["chapters"]
     assert script_chapters
     assert script_chapters[0]["samples"]
+
+
+# ---------------------------------------------------------------------------
+# 7. 构造分支覆盖：setup / 禁区临界 / 出场人物 / prompt 映射
+# ---------------------------------------------------------------------------
+
+
+from pathlib import Path
+
+from app.schemas.prompt_inspector import PromptAnomaly, PromptInspectResponse
+
+
+async def test_quick_setup_items_carry_locator_and_action(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    expected = {
+        "setup.world_missing": "world_setting",
+        "setup.ban_zone_missing": "ban_zone",
+        "setup.style_missing": "writing_style",
+        "setup.characters_missing": "characters",
+        "setup.outline_missing": "outline",
+    }
+    for code, target in expected.items():
+        item = _find(payload, code)
+        assert item is not None, code
+        assert item["severity"] == "yellow"
+        assert item["evidence"]["missing_target"] == target
+        assert item["action_code"] and item["action_path"]
+
+
+async def test_quick_ban_zone_near_limit_carries_lines(harness):
+    body = "占位禁区条目。" * 13  # 91 chars：>85 且 <=100
+    await _seed_project(
+        harness.session_factory,
+        world_rules=f"【硬红线】{body}\n【其他规则】占位。",
+        chapters=[],
+    )
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "ban_zone.near_limit")
+    assert item is not None and item["severity"] == "yellow"
+    assert item["evidence"]["ban_zone_lines"]
+    assert all(len(line) <= 61 for line in item["evidence"]["ban_zone_lines"])
+
+
+async def test_quick_character_focus_missing_links_to_chapter_plan(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "characters.focus_missing")
+    assert item is not None and item["severity"] == "yellow"
+    assert item["evidence"]["chapter_id"]
+    assert item["evidence"]["chapter_number"] == 1
+    assert item["action_path"].startswith("chapters?chapterId=")
+    assert "open=plan" in item["action_path"]
+
+
+async def test_quick_character_not_in_library_carries_names(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    async with harness.session_factory() as db:
+        chapter = (
+            await db.execute(select(Chapter).where(Chapter.project_id == PROJECT_ID))
+        ).scalar_one()
+        chapter.expansion_plan = json.dumps(
+            {"character_focus": ["占位角色甲", "占位角色乙"]},
+            ensure_ascii=False,
+        )
+        await db.commit()
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "characters.not_in_library")
+    assert item is not None and item["severity"] == "yellow"
+    assert item["evidence"]["names"] == ["占位角色甲", "占位角色乙"]
+    assert item["evidence"]["chapter_id"]
+    assert item["params"]["names"]
+
+
+async def test_quick_prompt_anomalies_become_info_with_pairs_and_inspector(
+    harness, monkeypatch
+):
+    from app.services import health_check_service as service
+
+    fake = PromptInspectResponse(
+        scene="chapter_generation",
+        system_prompt="",
+        user_prompt="",
+        blocks=[],
+        anomalies=[
+            PromptAnomaly(
+                code="duplicate_content",
+                severity="warning",
+                block_keys=["characters", "outline"],
+            ),
+            PromptAnomaly(
+                code="source_not_injected",
+                severity="info",
+                block_keys=["memories"],
+            ),
+        ],
+        system_chars=0,
+        user_chars=0,
+        total_chars=0,
+        total_estimated_tokens=0,
+        full_book_budget_chars=20_000,
+        budget_source="request",
+    )
+
+    async def fake_inspect(*args, **kwargs):
+        return fake
+
+    monkeypatch.setattr(service, "inspect_prompt", fake_inspect)
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    duplicate = _find(payload, "prompt.duplicate_content")
+    assert duplicate is not None and duplicate["severity"] == "info"
+    assert duplicate["evidence"]["pairs"] == [["characters", "outline"]]
+    assert duplicate["evidence"]["block_keys"] == ["characters", "outline"]
+    assert duplicate["evidence"]["inspector"]["project_id"] == PROJECT_ID
+    assert duplicate["action_path"].startswith("/prompt-templates?")
+    assert "autoRun=1" in duplicate["action_path"]
+
+    missing = _find(payload, "prompt.source_not_injected")
+    assert missing is not None and missing["severity"] == "info"
+    assert missing["evidence"]["block_keys"] == ["memories"]
+    assert missing["action_path"].startswith("/prompt-templates?")
+
+
+async def test_inspector_unavailable_adds_note(harness, monkeypatch):
+    from app.services import health_check_service as service
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("placeholder inspector failure")
+
+    monkeypatch.setattr(service, "inspect_prompt", boom)
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "prompt.inspect_unavailable")
+    assert item is not None and item["severity"] == "info"
+    assert item["evidence"]["reason"] == "inspector_error"
+    assert item["evidence"]["chapter_id"]
+    assert "inspector_unavailable" in payload["notes"]
+
+
+def _locale_lookup(data: dict[str, Any], code: str) -> Any:
+    current: Any = data
+    for part in code.split("."):
+        current = current[part]
+    return current
+
+
+def test_quick_item_codes_and_blocks_have_zh_en_i18n():
+    root = Path(__file__).resolve().parents[2]
+    locales = {
+        lang: json.loads(
+            (root / "frontend" / "src" / "locales" / lang / "healthCheck.json").read_text()
+        )
+        for lang in ("zh", "en")
+    }
+    prompt_templates = json.loads(
+        (root / "frontend" / "src" / "locales" / "zh" / "promptTemplates.json").read_text()
+    )
+
+    for code in QUICK_ITEM_CODES:
+        for lang, data in locales.items():
+            assert _locale_lookup(data, f"items.{code}.title"), f"{lang}:{code}"
+
+    block_keys = set(locales["zh"]["blocks"]) - {"unknown"}
+    assert block_keys == set(locales["en"]["blocks"]) - {"unknown"}
+    assert block_keys == set(prompt_templates["inspector"]["blocks"])
+    assert "unknown" in locales["zh"]["blocks"]
+    assert "unknown" in locales["en"]["blocks"]

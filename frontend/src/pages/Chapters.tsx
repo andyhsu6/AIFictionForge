@@ -1153,8 +1153,12 @@ export default function Chapters() {
       setIsEditorOpen(true);
       loadAvailableModels();
     }
-    // 一次性参数用完即清，避免刷新/返回时重复弹窗。
-    setSearchParams({}, { replace: true });
+    // 一次性参数用完即清，保留页面上的其它 query（只删本次消费的键）。
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('chapterId');
+    nextParams.delete('chapterNumber');
+    nextParams.delete('open');
+    setSearchParams(nextParams, { replace: true });
   }, [
     chapters,
     currentProject,

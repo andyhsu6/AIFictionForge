@@ -1,6 +1,6 @@
 import { App } from 'antd';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../theme/ThemeProvider';
 import i18n from '../../i18n';
@@ -54,6 +54,16 @@ const evidence = {
   missing_target: null,
   reason: null,
 };
+
+function LocationView() {
+  const location = useLocation();
+  return (
+    <div data-testid="location">
+      {location.pathname}
+      {location.search}
+    </div>
+  );
+}
 
 describe('WritingHealthCheck', () => {
   beforeEach(async () => {
@@ -116,6 +126,7 @@ describe('WritingHealthCheck', () => {
           <ThemeProvider>
             <Routes>
               <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+              <Route path="*" element={<LocationView />} />
             </Routes>
           </ThemeProvider>
         </App>
@@ -139,5 +150,10 @@ describe('WritingHealthCheck', () => {
 
     fireEvent.click(screen.getByText('技术详情 (1)'));
     expect(await screen.findByText('有内容被重复塞进了提示词')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('去透视台查看'));
+    expect(await screen.findByTestId('location')).toHaveTextContent(
+      '/prompt-templates?tab=inspector',
+    );
   });
 });
