@@ -35,6 +35,7 @@ HTTP_ERROR_FALLBACK_CODE = "http_error"
 # {{param}}，参数化站点 raise 时必须显式传原文案 detail 以保证旧客户端 byte-identity）。
 ERROR_REGISTRY: Dict[str, Tuple[str, int]] = {
     "ai.content_filtered": ("本次生成被上游内容审核拦截，请更换模型通道或跳过该部分内容", 400),
+    "ai.health_check_parse_failed": ("体检分析结果解析失败，请稍后重试或换个模型通道", 502),
     "ai.merge_empty": ("AI 未返回有效的融合结果，请重试或手动编辑", 502),
     "ai.merge_timeout": ("AI 融合响应超时，请稍后重试", 504),
     "ai.output_truncated": ("模型输出因 token 预算耗尽被截断，请提高最大输出或拆分内容", 400),

@@ -1,6 +1,7 @@
 {
   "ai": {
     "content_filtered": "本次生成被上游内容审核拦截，请更换模型通道或跳过该部分内容",
+    "health_check_parse_failed": "体检分析结果解析失败，请稍后重试或换个模型通道",
     "merge_empty": "AI 未返回有效的融合结果，请重试或手动编辑",
     "merge_timeout": "AI 融合响应超时，请稍后重试",
     "output_truncated": "模型输出因 token 预算耗尽被截断，请提高最大输出或拆分内容",

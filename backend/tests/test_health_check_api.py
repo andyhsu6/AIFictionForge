@@ -1,0 +1,722 @@
+"""写作体检 + 白话调教 API 集成测试（issue #400）。
+
+覆盖设计稿 v7 的硬约束：
+1. `quick` 零 LLM：未配置模型可用、冷启动不假警、未启用题材规则给黄灯而非假绿灯、
+   受限 20k 预算下预算比例类告警不参与灯色、`quick` 条目不得携带后端硬编码文案。
+2. `tune/apply` 零 LLM：额外禁词写对象形态（配置页读回不丢词）、幂等去重、
+   `【硬红线】` 精准拼接与 `【】` 清洗、超 100 字前置硬拒绝且其它提案照常落库、
+   文风四条件不满足时拒绝、锁内重读不走陈旧快照。
+3. `triggers` 零 LLM：仅统计 `status=completed` 且 UTC `created_at` 24h 内，
+   `failed` 不计入。
+4. `deep` / `tune/plan` 解析耗尽返回 `ai.health_check_parse_failed`（502），不抛 500。
+
+测试数据全部为中性占位（AGENTS.md 脱敏硬约束）。
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+
+import pytest
+from fastapi import FastAPI, Request
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+import app.models  # noqa: E402,F401  确保全部模型注册到 Base.metadata
+from app.api import health_check as health_check_api
+from app.api.settings import get_user_ai_service
+from app.core.errors import register_exception_handlers
+from app.database import Base, get_db
+from app.models.chapter import Chapter
+from app.models.character import Character
+from app.models.lexicon import ProjectLexiconConfig
+from app.models.outline import Outline
+from app.models.project import Project
+from app.models.project_default_style import ProjectDefaultStyle
+from app.models.project_prompt_overlay import ProjectPromptOverlay
+from app.models.regeneration_task import RegenerationTask
+from app.models.writing_style import WritingStyle
+from app.services.chapter_context_service import extract_world_hard_limits
+from app.services.lexicon_service import invalidate_lexicon_caches
+
+USER_ID = "user-health-check"
+PROJECT_ID = "proj-health-check"
+CJK = re.compile(r"[\u4e00-\u9fff]")
+
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+class Harness:
+    def __init__(self, app: FastAPI, session_factory):
+        self.app = app
+        self.session_factory = session_factory
+
+    def client(self) -> AsyncClient:
+        return AsyncClient(transport=ASGITransport(app=self.app), base_url="http://test")
+
+
+class StubAIService:
+    """替代 get_user_ai_service：可配「返回 payload」或「抛异常」。"""
+
+    def __init__(self, payload: Optional[Any] = None, error: Optional[Exception] = None):
+        self.payload = payload
+        self.error = error
+        self.calls = 0
+
+    async def call_with_json_retry(self, **kwargs: Any):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return self.payload
+
+
+AIServiceHolder: dict[str, StubAIService] = {}
+
+
+@pytest.fixture
+async def harness(tmp_path):
+    db_path = tmp_path / "health_check.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+
+    async def override_get_db():
+        async with session_factory() as session:
+            yield session
+
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(health_check_api.router, prefix="/api")
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_user_ai_service] = lambda: AIServiceHolder["ai"]
+
+    @app.middleware("http")
+    async def fake_auth(request: Request, call_next):
+        request.state.user_id = request.headers.get("x-test-user", USER_ID)
+        request.state.is_admin = False
+        return await call_next(request)
+
+    AIServiceHolder["ai"] = StubAIService()
+    invalidate_lexicon_caches()
+    try:
+        yield Harness(app, session_factory)
+    finally:
+        app.dependency_overrides.clear()
+        invalidate_lexicon_caches()
+        await engine.dispose()
+
+
+async def _seed_project(
+    session_factory,
+    *,
+    genre: str = "",
+    world_rules: Optional[str] = None,
+    chapters: Optional[list[tuple[int, str]]] = None,
+    extra_chapters: Optional[list[tuple[int, str]]] = None,
+) -> None:
+    async with session_factory() as db:
+        db.add(
+            Project(
+                id=PROJECT_ID,
+                user_id=USER_ID,
+                title="占位项目",
+                genre=genre,
+                world_rules=world_rules,
+            )
+        )
+        for number, content in (chapters or []) + (extra_chapters or []):
+            db.add(
+                Chapter(
+                    project_id=PROJECT_ID,
+                    chapter_number=number,
+                    title=f"占位章节{number}",
+                    content=content,
+                    word_count=len(content),
+                )
+            )
+        await db.commit()
+
+
+def _base_url(path: str) -> str:
+    return f"/api/projects/{PROJECT_ID}/health-check/{path}"
+
+
+async def _quick(client: AsyncClient) -> dict[str, Any]:
+    resp = await client.post(_base_url("quick"))
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _codes(payload: dict[str, Any]) -> list[str]:
+    return [item["code"] for item in payload["items"]]
+
+
+def _find(payload: dict[str, Any], code: str) -> Optional[dict[str, Any]]:
+    for item in payload["items"]:
+        if item["code"] == code:
+            return item
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 1. quick：零 LLM / 冷启动 / 防假绿灯 / 零硬编码
+# ---------------------------------------------------------------------------
+
+
+async def test_quick_cold_start_without_chapters_and_model(harness):
+    """零章节冷启动：200、cold_start、不调用 inspector、响应无 CJK。"""
+    await _seed_project(harness.session_factory, chapters=[])
+    async with harness.client() as client:
+        resp = await client.post(_base_url("quick"))
+    assert resp.status_code == 200, resp.text
+    assert not CJK.search(resp.text), "零 LLM 体检响应不得含后端硬编码中文"
+    payload = resp.json()
+    assert payload["mode"] == "cold_start"
+    assert payload["stats"]["total_chapters"] == 0
+    # 冷启动不得伪装成「透视链路不可用」，也不得抛 inspector_chapter_required
+    assert "prompt.inspect_unavailable" not in _codes(payload)
+    assert payload["overall_status"] in ("yellow", "red")
+
+
+async def test_quick_items_carry_no_backend_copy(harness):
+    """quick 条目只允许 code + params；title/detail 必须为空。"""
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文内容。")])
+    async with harness.client() as client:
+        payload = await _quick(client)
+    for item in payload["items"]:
+        assert item["source"] == "quick"
+        assert item.get("title") is None
+        assert item.get("detail") is None
+        assert isinstance(item["params"], dict)
+
+
+async def test_quick_yellow_when_genre_rules_not_applied(harness):
+    """未命中题材规则且无额外禁词：黄灯，不得给「0 命中」假绿灯。"""
+    await _seed_project(
+        harness.session_factory, genre="不存在的题材占位", chapters=[(1, "占位正文内容。")]
+    )
+    async with harness.client() as client:
+        payload = await _quick(client)
+    assert "lexicon.rules_not_enabled" in _codes(payload)
+    assert _find(payload, "lexicon.rules_not_enabled")["severity"] == "yellow"
+    assert "lexicon.genre_hits" not in _codes(payload)
+
+
+async def test_quick_red_on_extra_forbidden_term_hit(harness):
+    """额外禁词命中 → 红灯，且 top_terms 带词与章号。"""
+    await _seed_project(
+        harness.session_factory,
+        genre="不存在的题材占位",
+        chapters=[(1, "占位违和词在这里出现。")],
+    )
+    async with harness.session_factory() as db:
+        db.add(
+            ProjectLexiconConfig(
+                project_id=PROJECT_ID,
+                enabled_rule_keys=None,
+                disabled_ban_refs=[],
+                extra_ban_refs=[],
+                extra_forbidden_terms=[
+                    {
+                        "term": "占位违和词",
+                        "match_mode": "literal",
+                        "category": "",
+                        "min_occurrences": 1,
+                        "note": "",
+                        "exemptions": [],
+                        "enabled": True,
+                    }
+                ],
+                exempt_terms=[],
+                script_mode="zh-Hans",
+                enable_style_warnings=True,
+            )
+        )
+        await db.commit()
+    invalidate_lexicon_caches()
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+    hit = _find(payload, "lexicon.genre_hits")
+    assert hit is not None and hit["severity"] == "red"
+    assert hit["params"]["count"] >= 1
+    assert hit["params"]["terms"][0]["term"] == "占位违和词"
+    assert payload["overall_status"] == "red"
+
+
+async def test_quick_ban_zone_over_limit_is_red(harness):
+    """禁区正文超 100 字 → 红灯（源码语义是静默截断，体检必须显式暴露）。"""
+    await _seed_project(
+        harness.session_factory,
+        world_rules="【硬红线】" + ("占位禁区条目。" * 20) + "\n【其他规则】占位。",
+        chapters=[],
+    )
+    async with harness.client() as client:
+        payload = await _quick(client)
+    item = _find(payload, "ban_zone.over_limit")
+    assert item is not None and item["severity"] == "red"
+    assert item["params"]["used"] > 100
+    assert payload["stats"]["ban_zone_used"] > 100
+
+
+async def test_quick_ignores_budget_ratio_codes(harness):
+    """受限 20k 预算下，预算比例类告警不得进入体检结论。"""
+    await _seed_project(
+        harness.session_factory,
+        genre="不存在的题材占位",
+        chapters=[(number, "占位正文内容。" * 50) for number in range(1, 6)],
+    )
+    async with harness.client() as client:
+        payload = await _quick(client)
+    codes = _codes(payload)
+    assert "prompt.inspect_unavailable" not in codes, "透视链路不可用时不得静默降级"
+    assert "prompt.full_book_budget_usage" not in codes
+    assert "prompt.over_budget_block" not in codes
+
+
+# ---------------------------------------------------------------------------
+# 2. tune/apply：写入形态 / 幂等 / 红线合并 / 硬拒绝 / 文风门禁
+# ---------------------------------------------------------------------------
+
+
+async def _apply(client: AsyncClient, proposals: list[dict[str, Any]]) -> dict[str, Any]:
+    resp = await client.post(_base_url("tune/apply"), json={"proposals": proposals})
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def test_apply_writes_extra_term_as_object_and_config_page_keeps_it(harness):
+    """额外禁词必须写对象形态：配置页 hydrate→save 一轮后词条不丢。"""
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    async with harness.client() as client:
+        result = await _apply(
+            client,
+            [
+                {
+                    "target_bucket": "lexicon_forbidden",
+                    "payload": {"entries": [{"term": "占位套话"}]},
+                }
+            ],
+        )
+    assert result["applied_count"] == 1
+    assert "lexicons" in result["affected_resources"]
+
+    async with harness.session_factory() as db:
+        config = (
+            await db.execute(
+                select(ProjectLexiconConfig).where(
+                    ProjectLexiconConfig.project_id == PROJECT_ID
+                )
+            )
+        ).scalar_one()
+        entries = config.extra_forbidden_terms
+
+    assert isinstance(entries, list) and len(entries) == 1
+    entry = entries[0]
+    assert isinstance(entry, dict)
+    for field in (
+        "term",
+        "match_mode",
+        "category",
+        "min_occurrences",
+        "note",
+        "exemptions",
+        "enabled",
+    ):
+        assert field in entry, f"缺少规范字段 {field}"
+    # 模拟前端 ProjectLexiconPanel：hydrate 取 item.term，保存按 term 重建
+    hydrated = "\n".join(item["term"] for item in entries)
+    assert hydrated == "占位套话"
+
+
+async def test_apply_is_idempotent_on_repeat(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    body = [
+        {
+            "target_bucket": "lexicon_forbidden",
+            "payload": {"entries": [{"term": "占位套话"}]},
+        }
+    ]
+    async with harness.client() as client:
+        first = await _apply(client, body)
+        second = await _apply(client, body)
+    assert first["applied_count"] == 1
+    assert second["applied_count"] == 0
+    assert second["results"][0]["status"] == "rejected"
+    assert second["results"][0]["code"] == "reject.already_exists"
+
+
+async def test_apply_ban_zone_merges_in_first_section_and_sanitizes(harness):
+    """拼到首个小节末尾（下一个 【 之前），清洗 【】 且不破坏后续小节。"""
+    await _seed_project(
+        harness.session_factory,
+        world_rules="【世界观】占位甲\n【硬红线】旧红线。\n【其他规则】占位乙",
+        chapters=[],
+    )
+    async with harness.client() as client:
+        result = await _apply(
+            client,
+            [
+                {
+                    "target_bucket": "writing_ban_zone",
+                    "payload": {"entries": ["新红线【不要】这样写"]},
+                }
+            ],
+        )
+    assert result["applied_count"] == 1
+
+    async with harness.session_factory() as db:
+        project = (
+            await db.execute(select(Project).where(Project.id == PROJECT_ID))
+        ).scalar_one()
+        merged = project.world_rules or ""
+
+    assert "【" not in merged.split("【硬红线】", 1)[1].split("【其他规则】", 1)[0]
+    assert "「不要」" in merged
+    body = extract_world_hard_limits(merged)
+    assert "旧红线。" in body and "新红线" in body
+    # 后续小节与世界观小节原样保留
+    assert merged.count("【其他规则】占位乙") == 1
+    assert "【世界观】占位甲" in merged
+    # 红线正文完整读回（未被 【 截断）
+    assert body.endswith("新红线「不要」这样写")
+
+
+async def test_apply_rejects_over_limit_ban_zone_but_applies_others(harness):
+    """超 100 字红线提案前置硬拒绝，其它提案照常落库。"""
+    await _seed_project(
+        harness.session_factory,
+        world_rules="【硬红线】" + ("占位红线。" * 20),
+        chapters=[(1, "占位正文。")],
+    )
+    async with harness.client() as client:
+        result = await _apply(
+            client,
+            [
+                {
+                    "target_bucket": "writing_ban_zone",
+                    "payload": {"entries": ["再来一条占位红线。"]},
+                },
+                {
+                    "target_bucket": "lexicon_forbidden",
+                    "payload": {"entries": [{"term": "占位套话"}]},
+                },
+            ],
+        )
+    assert result["applied_count"] == 1
+    rejected = [item for item in result["results"] if item["status"] == "rejected"]
+    assert len(rejected) == 1
+    assert rejected[0]["target_bucket"] == "writing_ban_zone"
+    assert rejected[0]["code"] == "reject.ban_zone_over_limit"
+
+
+async def test_apply_writing_rule_dedupes_same_scope_and_content(harness):
+    await _seed_project(harness.session_factory, chapters=[])
+    body = [
+        {
+            "target_bucket": "writing_rule",
+            "payload": {
+                "scope": "chapter_generation",
+                "title": "占位规范",
+                "content": "占位规范正文。",
+            },
+        }
+    ]
+    async with harness.client() as client:
+        first = await _apply(client, body)
+        second = await _apply(client, body)
+    assert first["applied_count"] == 1
+    assert second["applied_count"] == 0
+    async with harness.session_factory() as db:
+        total = (
+            await db.execute(
+                select(func.count(ProjectPromptOverlay.id)).where(
+                    ProjectPromptOverlay.project_id == PROJECT_ID
+                )
+            )
+        ).scalar_one()
+    assert total == 1
+
+
+async def test_apply_style_written_only_when_four_conditions_hold(harness):
+    """有 profile_json（或画像行）时禁止追加文风，返回门禁拒绝码。"""
+    await _seed_project(harness.session_factory, chapters=[])
+    async with harness.session_factory() as db:
+        style = WritingStyle(
+            user_id=USER_ID,
+            name="占位文风",
+            style_type="custom",
+            prompt_content="占位文风原文。",
+            profile_json=json.dumps({"version": 1}),
+        )
+        db.add(style)
+        await db.flush()
+        db.add(ProjectDefaultStyle(project_id=PROJECT_ID, style_id=style.id))
+        await db.commit()
+
+    async with harness.client() as client:
+        result = await _apply(
+            client,
+            [
+                {
+                    "target_bucket": "writing_style",
+                    "payload": {"append_text": "占位追加句。"},
+                }
+            ],
+        )
+    assert result["applied_count"] == 0
+    assert result["results"][0]["code"] == "reject.style_gate.profiled"
+
+
+async def test_apply_style_appends_for_exclusive_custom_style(harness):
+    await _seed_project(harness.session_factory, chapters=[])
+    async with harness.session_factory() as db:
+        style = WritingStyle(
+            user_id=USER_ID,
+            name="占位文风",
+            style_type="custom",
+            prompt_content="占位文风原文。",
+            profile_json=None,
+            preset_id=None,
+        )
+        db.add(style)
+        await db.flush()
+        db.add(ProjectDefaultStyle(project_id=PROJECT_ID, style_id=style.id))
+        await db.commit()
+        style_id = style.id
+
+    async with harness.client() as client:
+        result = await _apply(
+            client,
+            [
+                {
+                    "target_bucket": "writing_style",
+                    "payload": {"append_text": "占位追加句。"},
+                }
+            ],
+        )
+    assert result["applied_count"] == 1
+    async with harness.session_factory() as db:
+        style = (
+            await db.execute(select(WritingStyle).where(WritingStyle.id == style_id))
+        ).scalar_one()
+    assert style.prompt_content.startswith("占位文风原文。")
+    assert "占位追加句。" in style.prompt_content
+
+
+# ---------------------------------------------------------------------------
+# 3. triggers：仅 completed + UTC created_at 24h 内
+# ---------------------------------------------------------------------------
+
+
+async def _seed_regeneration_tasks(session_factory, rows: list[tuple[str, str, datetime, Optional[str]]]) -> None:
+    async with session_factory() as db:
+        chapter = (await db.execute(select(Chapter).limit(1))).scalars().first()
+        chapter_id = chapter.id if chapter else "chapter-placeholder"
+        for index, (status, custom, created_at, completed_at) in enumerate(rows):
+            db.add(
+                RegenerationTask(
+                    id=f"task-{index}",
+                    chapter_id=chapter_id,
+                    user_id=USER_ID,
+                    project_id=PROJECT_ID,
+                    modification_instructions="占位指令",
+                    custom_instructions=custom,
+                    status=status,
+                    created_at=created_at,
+                    completed_at=completed_at,
+                )
+            )
+        await db.commit()
+
+
+async def test_triggers_counts_only_completed_within_utc_window(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    await _seed_regeneration_tasks(
+        harness.session_factory,
+        [
+            ("completed", "占位意见一", now - timedelta(hours=1), now - timedelta(hours=1)),
+            ("completed", "占位意见二", now - timedelta(hours=2), now - timedelta(hours=2)),
+            ("failed", "占位失败", now - timedelta(hours=1), now - timedelta(hours=1)),
+            ("completed", "占位过期", now - timedelta(hours=30), now - timedelta(hours=30)),
+        ],
+    )
+    async with harness.client() as client:
+        resp = await client.get(_base_url("triggers"))
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    trigger = next(
+        (item for item in payload["triggers"] if item["key"] == "consecutive_rewrites"),
+        None,
+    )
+    assert trigger is not None
+    assert trigger["params"]["total"] == 2, "失败行与 24h 外行都不得计入"
+    assert trigger["params"]["attempts"] == 2
+    assert trigger["params"]["instructions"][0].startswith("占位意见")
+
+
+async def test_triggers_no_consecutive_when_all_failed(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    await _seed_regeneration_tasks(
+        harness.session_factory,
+        [
+            ("failed", "占位失败一", now - timedelta(hours=1), now - timedelta(hours=1)),
+            ("failed", "占位失败二", now - timedelta(hours=1), now - timedelta(hours=1)),
+            ("failed", "占位失败三", now - timedelta(hours=2), now - timedelta(hours=2)),
+        ],
+    )
+    async with harness.client() as client:
+        payload = (await client.get(_base_url("triggers"))).json()
+    assert all(item["key"] != "consecutive_rewrites" for item in payload["triggers"])
+
+
+async def test_triggers_milestone_and_priority_order(harness):
+    await _seed_project(
+        harness.session_factory,
+        chapters=[(number, f"占位正文{number}。") for number in range(1, 7)],
+    )
+    async with harness.client() as client:
+        payload = (await client.get(_base_url("triggers"))).json()
+    milestone = next(
+        (item for item in payload["triggers"] if item["key"] == "milestone_chapters"),
+        None,
+    )
+    assert milestone is not None
+    assert milestone["params"]["written"] == 6
+    assert milestone["fingerprint"] == "milestone:1"
+    priorities = [item["priority"] for item in payload["triggers"]]
+    assert priorities == sorted(priorities)
+
+
+# ---------------------------------------------------------------------------
+# 4. deep / tune-plan：解析失败走注册错误码（502），绝不 500
+# ---------------------------------------------------------------------------
+
+
+async def test_deep_parse_failure_returns_registered_502(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    AIServiceHolder["ai"] = StubAIService(error=ValueError("JSON 解析失败: 占位"))
+    async with harness.client() as client:
+        resp = await client.post(_base_url("deep"), json={"ui_language": "zh"})
+    assert resp.status_code == 502, resp.text
+    body = resp.json()
+    assert body["code"] == "ai.health_check_parse_failed"
+
+
+async def test_deep_success_only_carries_model_text(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    AIServiceHolder["ai"] = StubAIService(
+        payload={
+            "items": [
+                {
+                    "code": "style_rule_conflict",
+                    "severity": "yellow",
+                    "title": "Rules conflict",
+                    "detail": "Style wants long sentences, rule wants short ones.",
+                }
+            ],
+            "checked_scopes": ["style", "overlays"],
+        }
+    )
+    async with harness.client() as client:
+        resp = await client.post(_base_url("deep"), json={"ui_language": "en"})
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["items"][0]["source"] == "deep_ai"
+    assert payload["items"][0]["code"] == "deep.style_rule_conflict"
+    assert payload["items"][0]["title"] == "Rules conflict"
+    assert payload["checked_scopes"] == ["style", "overlays"]
+
+
+async def test_tune_plan_parse_failure_returns_registered_502(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    AIServiceHolder["ai"] = StubAIService(error=ValueError("JSON 调用失败"))
+    async with harness.client() as client:
+        resp = await client.post(
+            _base_url("tune/plan"), json={"feedback": "少用套话", "ui_language": "zh"}
+        )
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["code"] == "ai.health_check_parse_failed"
+
+
+async def test_tune_plan_downgrades_shared_style_proposal(harness):
+    """文风条件不满足时，plan 阶段就应降级为写作规范并标注原因。"""
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    # 「多书共用」= 同一个 style_id 被两个项目同时绑定为默认文风
+    async with harness.session_factory() as db:
+        style = WritingStyle(
+            user_id=USER_ID,
+            name="占位共用文风",
+            style_type="custom",
+            prompt_content="占位文风原文。",
+            profile_json=None,
+        )
+        db.add(style)
+        await db.flush()
+        db.add(Project(id="proj-other", user_id=USER_ID, title="占位他书"))
+        db.add(ProjectDefaultStyle(project_id=PROJECT_ID, style_id=style.id))
+        db.add(ProjectDefaultStyle(project_id="proj-other", style_id=style.id))
+        await db.commit()
+
+    AIServiceHolder["ai"] = StubAIService(
+        payload={
+            "proposals": [
+                {
+                    "target_bucket": "writing_style",
+                    "title": "占位提案",
+                    "summary": "占位说明",
+                    "payload": {"append_text": "占位追加句。"},
+                    "before_preview": "",
+                    "after_preview": "",
+                }
+            ],
+            "unmapped_note": "",
+        }
+    )
+    async with harness.client() as client:
+        resp = await client.post(
+            _base_url("tune/plan"), json={"feedback": "节奏更短促", "ui_language": "zh"}
+        )
+    assert resp.status_code == 200, resp.text
+    proposal = resp.json()["proposals"][0]
+    assert proposal["target_bucket"] == "writing_rule"
+    assert proposal["downgraded_from"] == "writing_style"
+    assert proposal["safety_note_code"].startswith("safety.style_downgraded.")
+
+
+# ---------------------------------------------------------------------------
+# 5. 路由注册与鉴权
+# ---------------------------------------------------------------------------
+
+
+def test_router_exposes_all_endpoints():
+    paths = {route.path for route in health_check_api.router.routes}
+    assert paths == {
+        "/projects/{project_id}/health-check/quick",
+        "/projects/{project_id}/health-check/deep",
+        "/projects/{project_id}/health-check/tune/plan",
+        "/projects/{project_id}/health-check/tune/apply",
+        "/projects/{project_id}/health-check/triggers",
+    }
+
+
+async def test_quick_rejects_foreign_project(harness):
+    await _seed_project(harness.session_factory, chapters=[])
+    async with harness.client() as client:
+        resp = await client.post(
+            "/api/projects/proj-other/health-check/quick",
+            headers={"x-test-user": USER_ID},
+        )
+    assert resp.status_code == 404, resp.text

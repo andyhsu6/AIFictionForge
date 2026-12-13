@@ -1,0 +1,1416 @@
+"""「写作体检」与「大白话调教」的聚合服务。
+
+设计约束（设计稿 v7）：
+- ``quick`` / ``triggers`` / ``tune/apply`` 全程零 LLM；``deep`` / ``tune/plan``
+  各只调用一次 AI（复用 ``AIService.call_with_json_retry``）。
+- 零 LLM 端点只产出结构化 ``code`` + ``params``（``HealthCheckItem.title`` /
+  ``detail`` 仅允许 ``deep_ai`` 来源携带模型生成的本地化文案）。
+- 受限预算：快速体检复用 ``inspect_prompt`` 时固定 20,000 字全书预算，
+  且**只用**与预算无关的告警码（``duplicate_content`` / ``source_not_injected``）；
+  ``full_book_budget_usage``（阈值 ``budget×0.95``）与 ``over_budget_block``
+  （50,000 字硬下限）在受限预算下会结构性误报或永不可达，禁止参与灯色判定。
+- 写入只做增量：禁词写对象形态、红线只维护首个小节并清洗 ``【】``、
+  规范按 ``(scope, content)`` 去重、文风四条条件全满足才追加。
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional, Sequence
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db_write_lock import db_write_lock
+from app.core.errors import ApiError
+from app.logger import get_logger
+from app.models.chapter import Chapter
+from app.models.character import Character
+from app.models.lexicon import ProjectLexiconConfig
+from app.models.outline import Outline
+from app.models.project import Project
+from app.models.project_default_style import ProjectDefaultStyle
+from app.models.project_prompt_overlay import ProjectPromptOverlay
+from app.models.regeneration_task import RegenerationTask
+from app.models.writing_style import WritingStyle
+from app.schemas.health_check import (
+    DeepHealthCheckResponse,
+    HealthCheckItem,
+    HealthCheckStats,
+    HealthTriggerItem,
+    HealthTriggersResponse,
+    QuickHealthCheckResponse,
+    TuneApplyRequest,
+    TuneApplyResponse,
+    TunePlanResponse,
+    TuningApplyResult,
+    TuningProposal,
+    HealthSeverity,
+)
+from app.schemas.prompt_inspector import PromptInspectRequest
+from app.services.chapter_context_service import (
+    WORLD_HARD_LIMITS_HEADER,
+    extract_world_hard_limits,
+    normalize_character_filter_names,
+)
+from app.services.lexicon_service import (
+    invalidate_lexicon_caches,
+    scan_project_chapters,
+)
+from app.services.prompt_inspector_service import inspect_prompt
+from app.services.style_profile import is_profile_preset_id
+from app.services.style_volumes import parse_volume_preset_id
+
+logger = get_logger(__name__)
+
+#: 快速体检复用的全书注入预算（受限，避免大书构建 540,000 字 prompt）。
+QUICK_FULL_BOOK_BUDGET_CHARS = 20_000
+#: 写作禁区生效上限（与 ``extract_world_hard_limits`` 默认值一致）。
+BAN_ZONE_LIMIT = 100
+#: 写作禁区接近上限的提醒阈值。
+BAN_ZONE_WARN = 85
+#: 前端世界设定编辑框上限 / 上下文注入上限。
+WORLD_RULES_FRONT_LIMIT = 1000
+WORLD_RULES_INJECT_LIMIT = 1200
+#: 单轮拆解最多保留的提案数。
+MAX_PROPOSALS = 4
+#: 深度体检最多回传的问题数。
+MAX_DEEP_ITEMS = 8
+#: 连续重写探测窗口（小时）。
+REWRITE_WINDOW_HOURS = 24
+#: 触发器优先级（数值越小越优先，每页只展示最高优先的一条）。
+TRIGGER_PRIORITY: dict[str, int] = {
+    "consecutive_rewrites": 1,
+    "post_import": 2,
+    "post_setup": 3,
+    "milestone_chapters": 4,
+}
+#: 里程碑间隔（每多写 N 章提醒一次）。
+MILESTONE_STEP = 5
+
+VALID_OVERLAY_SCOPES = (
+    "chapter_generation",
+    "chapter_rewrite",
+    "plot_analysis",
+    "outline",
+)
+VALID_TARGET_BUCKETS = (
+    "lexicon_forbidden",
+    "lexicon_exempt",
+    "writing_ban_zone",
+    "writing_rule",
+    "writing_style",
+)
+#: 额外禁词的规范写入形态（与前端 ``ExtraTermItem`` 完全一致；禁止裸字符串）。
+EXTRA_TERM_FIELDS = (
+    "term",
+    "match_mode",
+    "category",
+    "min_occurrences",
+    "note",
+    "exemptions",
+    "enabled",
+)
+
+
+# ---------------------------------------------------------------------------
+# 通用小工具
+# ---------------------------------------------------------------------------
+
+
+def _item(
+    code: str,
+    severity: HealthSeverity,
+    *,
+    action_code: Optional[str] = None,
+    action_path: Optional[str] = None,
+    **params: Any,
+) -> HealthCheckItem:
+    return HealthCheckItem(
+        code=code,
+        severity=severity,
+        params={key: value for key, value in params.items() if value is not None},
+        action_code=action_code,
+        action_path=action_path,
+    )
+
+
+def _naive_utcnow() -> datetime:
+    """naive UTC：与 SQLite ``CURRENT_TIMESTAMP`` 同基准（禁止 tz-aware 参与比较）。"""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _overall_status(items: Sequence[HealthCheckItem]) -> HealthSeverity:
+    if any(item.severity == "red" for item in items):
+        return "red"
+    if any(item.severity == "yellow" for item in items):
+        return "yellow"
+    return "green"
+
+
+def _raw_ban_zone_body(world_rules: Optional[str]) -> str:
+    """取首个 ``【硬红线】`` 小节正文（**不做 100 字截断**，用于容量体检）。"""
+    text = world_rules or ""
+    index = text.find(WORLD_HARD_LIMITS_HEADER)
+    if index < 0:
+        return ""
+    body = text[index + len(WORLD_HARD_LIMITS_HEADER):]
+    next_section = body.find("【")
+    if next_section >= 0:
+        body = body[:next_section]
+    return body.strip()
+
+
+def sanitize_ban_zone_text(text: str) -> str:
+    """把红线条目里的 ``【】`` 换成 ``「」``，防止 ``extract_world_hard_limits`` 被截断。"""
+    return (text or "").replace("【", "「").replace("】", "」").strip()
+
+
+def build_extra_term(term: str, *, note: str = "") -> dict[str, Any]:
+    """构造规范 ``ExtraTermItem``（裸字符串会让「词库配置」页静默丢词）。"""
+    return {
+        "term": (term or "").strip(),
+        "match_mode": "literal",
+        "category": "",
+        "min_occurrences": 1,
+        "note": note or "",
+        "exemptions": [],
+        "enabled": True,
+    }
+
+
+def _coerce_extra_terms(raw: Any) -> list[dict[str, Any]]:
+    """把 AI/前端给的词条统一成对象形态（兼容裸字符串输入）。"""
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return []
+    result: list[dict[str, Any]] = []
+    for entry in raw:
+        if isinstance(entry, str):
+            term = entry.strip()
+            if term:
+                result.append(build_extra_term(term))
+            continue
+        if not isinstance(entry, dict):
+            continue
+        term = str(entry.get("term") or "").strip()
+        if not term:
+            continue
+        item = build_extra_term(term, note=str(entry.get("note") or ""))
+        mode = entry.get("match_mode")
+        if mode in ("literal", "regex"):
+            item["match_mode"] = mode
+        count = entry.get("min_occurrences")
+        if isinstance(count, int) and not isinstance(count, bool) and count >= 1:
+            item["min_occurrences"] = count
+        if isinstance(entry.get("category"), str):
+            item["category"] = entry["category"]
+        if isinstance(entry.get("enabled"), bool):
+            item["enabled"] = entry["enabled"]
+        result.append(item)
+    return result
+
+
+def merge_ban_zone(world_rules: Optional[str], entries: Sequence[str]) -> str:
+    """把条目增量并进首个 ``【硬红线】`` 小节（无该小节则在末尾补建）。
+
+    - 已存在的条目按“小节正文内包含”去重；
+    - 已有小节时插到该小节末尾（下一个 ``【`` 之前），绝不写到整段 ``world_rules``
+      末尾，避免错位进后续小节；
+    - 绝不覆写或删改作者原有的其它规则文本。
+    """
+    text = world_rules or ""
+    cleaned = [sanitize_ban_zone_text(entry) for entry in entries]
+    cleaned = [entry for entry in cleaned if entry]
+    if not cleaned:
+        return text
+
+    index = text.find(WORLD_HARD_LIMITS_HEADER)
+    if index < 0:
+        head = text.rstrip()
+        block = "\n".join(cleaned)
+        prefix = f"{head}\n\n" if head else ""
+        return f"{prefix}{WORLD_HARD_LIMITS_HEADER}\n{block}"
+
+    body_start = index + len(WORLD_HARD_LIMITS_HEADER)
+    next_section = text.find("【", body_start)
+    body_end = len(text) if next_section < 0 else next_section
+    body = text[body_start:body_end]
+    additions = [entry for entry in cleaned if entry not in body]
+    if not additions:
+        return text
+
+    addition_block = "\n".join(additions)
+    if next_section < 0:
+        head = text[:body_end].rstrip()
+        return f"{head}\n{addition_block}"
+    head = text[:body_end].rstrip()
+    tail = text[body_end:]
+    return f"{head}\n{addition_block}\n\n{tail.lstrip()}"
+
+
+def _parse_json_dict(raw: Optional[str]) -> dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+# ---------------------------------------------------------------------------
+# 数据读取
+# ---------------------------------------------------------------------------
+
+
+async def _load_project(db: AsyncSession, project_id: str) -> Project:
+    project = (
+        await db.execute(select(Project).where(Project.id == project_id))
+    ).scalar_one_or_none()
+    if project is None:
+        raise ApiError(code="not_found.project")
+    return project
+
+
+async def _load_project_fresh(db: AsyncSession, project_id: str) -> Project:
+    """锁内重读：``populate_existing`` 绕过 ORM 身份映射，避免拿到陈旧快照。"""
+    result = await db.execute(
+        select(Project)
+        .where(Project.id == project_id)
+        .execution_options(populate_existing=True)
+    )
+    project = result.scalar_one_or_none()
+    if project is None:
+        raise ApiError(code="not_found.project")
+    return project
+
+
+async def _load_chapters(db: AsyncSession, project_id: str) -> list[Chapter]:
+    result = await db.execute(
+        select(Chapter)
+        .where(Chapter.project_id == project_id)
+        .order_by(Chapter.chapter_number)
+    )
+    return list(result.scalars().all())
+
+
+def _written_chapters(chapters: Sequence[Chapter]) -> list[Chapter]:
+    return [chapter for chapter in chapters if (chapter.content or "").strip()]
+
+
+async def _load_outline_for_chapter(
+    db: AsyncSession, chapter: Chapter
+) -> Optional[Outline]:
+    if chapter.outline_id:
+        result = await db.execute(select(Outline).where(Outline.id == chapter.outline_id))
+    else:
+        result = await db.execute(
+            select(Outline)
+            .where(Outline.project_id == chapter.project_id)
+            .where(Outline.order_index == chapter.chapter_number)
+        )
+    return result.scalar_one_or_none()
+
+
+async def _load_config(
+    db: AsyncSession, project_id: str, *, fresh: bool = False
+) -> Optional[ProjectLexiconConfig]:
+    statement = select(ProjectLexiconConfig).where(
+        ProjectLexiconConfig.project_id == project_id
+    )
+    if fresh:
+        statement = statement.execution_options(populate_existing=True)
+    return (await db.execute(statement)).scalar_one_or_none()
+
+
+async def _has_outline(db: AsyncSession, project_id: str) -> bool:
+    total = (
+        await db.execute(
+            select(func.count(Outline.id)).where(Outline.project_id == project_id)
+        )
+    ).scalar_one()
+    return bool(total)
+
+
+async def _load_characters(db: AsyncSession, project_id: str) -> list[Character]:
+    result = await db.execute(
+        select(Character).where(Character.project_id == project_id)
+    )
+    return list(result.scalars().all())
+
+
+async def _default_style_row(
+    db: AsyncSession, project_id: str, *, fresh: bool = False
+) -> tuple[Optional[str], Optional[WritingStyle]]:
+    """返回 (绑定关系是否存在, 文风行)；绑定关系存在但行缺失时行返回 None。"""
+    bind_statement = select(ProjectDefaultStyle.style_id).where(
+        ProjectDefaultStyle.project_id == project_id
+    )
+    if fresh:
+        bind_statement = bind_statement.execution_options(populate_existing=True)
+    style_id = (await db.execute(bind_statement)).scalar_one_or_none()
+    if style_id is None:
+        return False, None
+    style_statement = select(WritingStyle).where(WritingStyle.id == style_id)
+    if fresh:
+        style_statement = style_statement.execution_options(populate_existing=True)
+    style = (await db.execute(style_statement)).scalar_one_or_none()
+    return True, style
+
+
+async def _active_overlays(
+    db: AsyncSession, project_id: str, *, fresh: bool = False
+) -> list[ProjectPromptOverlay]:
+    statement = (
+        select(ProjectPromptOverlay)
+        .where(
+            ProjectPromptOverlay.project_id == project_id,
+            ProjectPromptOverlay.is_active.is_(True),
+        )
+        .order_by(ProjectPromptOverlay.scope, ProjectPromptOverlay.sort_order)
+    )
+    if fresh:
+        statement = statement.execution_options(populate_existing=True)
+    result = await db.execute(statement)
+    return list(result.scalars().all())
+
+
+# ---------------------------------------------------------------------------
+# 快速体检（零 LLM）
+# ---------------------------------------------------------------------------
+
+
+async def _lexicon_items(
+    db: AsyncSession,
+    user_id: str,
+    project: Project,
+    chapters: Sequence[Chapter],
+    config: Optional[ProjectLexiconConfig],
+) -> list[HealthCheckItem]:
+    report = await scan_project_chapters(user_id, project, chapters, db)
+    items: list[HealthCheckItem] = []
+    applied_rules = list(report.get("applied_rules") or [])
+    has_extra_terms = bool(
+        config is not None and (config.extra_forbidden_terms or [])
+    )
+
+    if not applied_rules and not has_extra_terms:
+        items.append(
+            _item(
+                "lexicon.rules_not_enabled",
+                "yellow",
+                action_code="actions.open_lexicon_config",
+                action_path="lexicon-config",
+            )
+        )
+
+    if not chapters:
+        return items
+
+    hard_hits = int(report.get("total_hard_hits") or 0)
+    if hard_hits:
+        top_terms = [
+            {
+                "term": str(entry.get("term") or ""),
+                "count": int(entry.get("count") or 0),
+                "chapters": list(entry.get("chapters") or [])[:10],
+            }
+            for entry in list(report.get("top_terms") or [])[:5]
+        ]
+        items.append(
+            _item(
+                "lexicon.genre_hits",
+                "red",
+                action_code="actions.exempt_terms",
+                count=hard_hits,
+                chapters=int(report.get("flagged_chapters") or 0),
+                terms=top_terms,
+            )
+        )
+
+    script_hits = int(report.get("total_script_hits") or 0)
+    if script_hits:
+        items.append(_item("lexicon.script_mixed", "yellow", count=script_hits))
+
+    warnings = int(report.get("total_warnings") or 0)
+    if warnings:
+        items.append(
+            _item(
+                "lexicon.style_warnings",
+                "yellow",
+                action_code="actions.open_lexicon_config",
+                action_path="lexicon-config",
+                count=warnings,
+                chapters=int(report.get("warning_chapters") or 0),
+            )
+        )
+    return items
+
+
+def _character_focus_names(
+    chapter: Chapter, outline: Optional[Outline], outline_mode: str
+) -> list[str]:
+    """1-1 读 ``outline.structure.characters``；1-N 读 ``chapter.expansion_plan.character_focus``。"""
+    if outline_mode == "one-to-one":
+        structure = _parse_json_dict(outline.structure if outline else None)
+        return normalize_character_filter_names(structure.get("characters"))
+    plan = _parse_json_dict(chapter.expansion_plan)
+    return normalize_character_filter_names(plan.get("character_focus"))
+
+
+async def _character_item(
+    db: AsyncSession, project: Project, chapter: Chapter
+) -> Optional[HealthCheckItem]:
+    outline = await _load_outline_for_chapter(db, chapter)
+    names = _character_focus_names(chapter, outline, project.outline_mode or "one-to-many")
+    if not names:
+        return _item(
+            "characters.focus_missing",
+            "yellow",
+            action_code="actions.open_chapters",
+            action_path="chapters",
+            chapter_number=chapter.chapter_number,
+        )
+    known = {item.name.strip() for item in await _load_characters(db, project.id)}
+    missing = [name for name in names if name not in known]
+    if len(missing) == len(names):
+        return _item(
+            "characters.not_in_library",
+            "yellow",
+            action_code="actions.open_characters",
+            action_path="characters",
+            chapter_number=chapter.chapter_number,
+            names="、".join(missing[:5]),
+        )
+    return _item(
+        "characters.ok",
+        "green",
+        chapter_number=chapter.chapter_number,
+        matched=len(names) - len(missing),
+        total=len(names),
+    )
+
+
+async def _prompt_items(
+    db: AsyncSession, user_id: str, project: Project, chapter: Chapter
+) -> list[HealthCheckItem]:
+    """复用 ``inspect_prompt``（零 LLM），只翻译与预算无关的告警码。"""
+    request = PromptInspectRequest(
+        scene="chapter_generation",
+        project_id=project.id,
+        chapter_id=chapter.id,
+        full_book_budget_chars=QUICK_FULL_BOOK_BUDGET_CHARS,
+    )
+    # 说明：这里的宽 except 只兜「透视链路自身不可用」，会产出显式黄灯而不是静默降级；
+    # 冷启动分支由调用方用“是否存在章节”判定，绝不靠吞 inspector_chapter_required。
+    try:
+        response = await inspect_prompt(db, user_id=user_id, req=request)
+    except Exception as exc:  # noqa: BLE001 - 体检项不可用必须显式可见
+        logger.warning("health_check: inspect_prompt 失败，跳过 prompt 类体检项: %s", exc)
+        return [_item("prompt.inspect_unavailable", "yellow")]
+
+    items: list[HealthCheckItem] = []
+    duplicates = [item for item in response.anomalies if item.code == "duplicate_content"]
+    if duplicates:
+        items.append(
+            _item(
+                "prompt.duplicate_content",
+                "yellow",
+                block_keys=[key for item in duplicates for key in item.block_keys][:6],
+            )
+        )
+    missing_sources = [item for item in response.anomalies if item.code == "source_not_injected"]
+    if missing_sources:
+        items.append(
+            _item(
+                "prompt.source_not_injected",
+                "yellow",
+                block_keys=[key for item in missing_sources for key in item.block_keys][:6],
+            )
+        )
+    return items
+
+
+def _ban_zone_items(project: Project) -> list[HealthCheckItem]:
+    used = len(_raw_ban_zone_body(project.world_rules))
+    world_rules_chars = len((project.world_rules or "").strip())
+    items: list[HealthCheckItem] = []
+    if used > BAN_ZONE_LIMIT:
+        items.append(
+            _item(
+                "ban_zone.over_limit",
+                "red",
+                action_code="actions.open_world_setting",
+                action_path="world-setting",
+                used=used,
+                limit=BAN_ZONE_LIMIT,
+            )
+        )
+    elif used > BAN_ZONE_WARN:
+        items.append(
+            _item(
+                "ban_zone.near_limit",
+                "yellow",
+                action_code="actions.open_world_setting",
+                action_path="world-setting",
+                used=used,
+                limit=BAN_ZONE_LIMIT,
+            )
+        )
+    if world_rules_chars > WORLD_RULES_FRONT_LIMIT:
+        items.append(
+            _item(
+                "world_rules.too_long",
+                "yellow",
+                action_code="actions.open_world_setting",
+                action_path="world-setting",
+                chars=world_rules_chars,
+                limit=WORLD_RULES_FRONT_LIMIT,
+                inject_limit=WORLD_RULES_INJECT_LIMIT,
+            )
+        )
+    return items
+
+
+def _world_is_empty(project: Project) -> bool:
+    return not any(
+        (getattr(project, field, None) or "").strip()
+        for field in ("world_time_period", "world_location", "world_atmosphere", "world_rules")
+    )
+
+
+async def build_quick_report(
+    db: AsyncSession, user_id: str, project: Project
+) -> QuickHealthCheckResponse:
+    chapters = await _load_chapters(db, project.id)
+    written = _written_chapters(chapters)
+    config = await _load_config(db, project.id)
+    notes: list[str] = []
+    items: list[HealthCheckItem] = []
+
+    # 1. 词库体检：无正文时只做“规则是否启用”判定，不做命中统计。
+    items.extend(await _lexicon_items(db, user_id, project, written, config))
+
+    # 2. 出场人物核对（仅最新一章；零章节冷启动跳过）。
+    target_chapter = written[-1] if written else (chapters[-1] if chapters else None)
+    if target_chapter is not None:
+        character_item = await _character_item(db, project, target_chapter)
+        if character_item is not None:
+            items.append(character_item)
+
+    # 3. 规则重复 / 上下文拥挤度（仅存在章节时；受限于 20k 预算）。
+    if target_chapter is not None:
+        items.extend(await _prompt_items(db, user_id, project, target_chapter))
+
+    # 4. 写作禁区容量与世界规则总长。
+    items.extend(_ban_zone_items(project))
+
+    # 5. 设定完整度。
+    if _world_is_empty(project):
+        items.append(
+            _item(
+                "setup.world_missing",
+                "yellow",
+                action_code="actions.open_world_setting",
+                action_path="world-setting",
+            )
+        )
+    if not _raw_ban_zone_body(project.world_rules):
+        items.append(
+            _item(
+                "setup.ban_zone_missing",
+                "yellow",
+                action_code="actions.open_world_setting",
+                action_path="world-setting",
+            )
+        )
+    has_style, style = await _default_style_row(db, project.id)
+    if not has_style or style is None:
+        items.append(
+            _item(
+                "setup.style_missing",
+                "yellow",
+                action_code="actions.open_writing_styles",
+                action_path="writing-styles",
+            )
+        )
+    characters = await _load_characters(db, project.id)
+    if not characters:
+        items.append(
+            _item(
+                "setup.characters_missing",
+                "yellow",
+                action_code="actions.open_characters",
+                action_path="characters",
+            )
+        )
+    has_outline = await _has_outline(db, project.id)
+    if not has_outline:
+        items.append(
+            _item(
+                "setup.outline_missing",
+                "yellow",
+                action_code="actions.open_outline",
+                action_path="outline",
+            )
+        )
+
+    mode = "cold_start" if not written else "normal"
+    if mode == "cold_start":
+        notes.append("cold_start_no_written_chapter")
+
+    stats = HealthCheckStats(
+        written_chapters=len(written),
+        total_chapters=len(chapters),
+        ban_zone_used=len(_raw_ban_zone_body(project.world_rules)),
+        ban_zone_limit=BAN_ZONE_LIMIT,
+        world_rules_chars=len((project.world_rules or "").strip()),
+        world_rules_limit=WORLD_RULES_FRONT_LIMIT,
+        active_overlays=len(await _active_overlays(db, project.id)),
+        characters=len(characters),
+        has_outline=has_outline,
+        has_default_style=bool(has_style and style is not None),
+        genre=project.genre or "",
+    )
+    return QuickHealthCheckResponse(
+        overall_status=_overall_status(items),
+        mode=mode,
+        items=items,
+        stats=stats,
+        notes=notes,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 深度冲突体检（1 次 AI）
+# ---------------------------------------------------------------------------
+
+_DEEP_SYSTEM_PROMPT = (
+    "你是网络小说创作规则审校助手。只输出 JSON，不输出任何解释性前后缀。"
+)
+
+_DEEP_PROMPT_TEMPLATE = """请检查下面这本小说的创作规则之间是否存在冲突或难以执行之处。
+
+【本次界面语言】{language}
+（所有 title / detail 必须使用该语言书写，不要混入其他语言。）
+
+【文风与语感（精简）】
+{style}
+
+【写作禁区与世界观规则】
+{world_rules}
+
+【写作规范（按生效范围）】
+{overlays}
+
+【禁词与避讳摘要】
+{lexicon}
+
+请只输出如下 JSON：
+{{
+  "items": [
+    {{
+      "code": "style_rule_conflict" | "vague_instruction" | "other",
+      "severity": "yellow" | "red",
+      "title": "不超过 40 字的结论标题",
+      "detail": "不超过 160 字的说明，指出具体哪两条规则打架或哪句要求太虚"
+    }}
+  ],
+  "checked_scopes": ["style", "world_rules", "overlays", "lexicon"]
+}}
+
+要求：
+1. 只报真实存在的问题，最多 {max_items} 条；没有问题时 items 返回空数组。
+2. 不要复述原文长句，不要给出改写后的规则全文。
+3. 不要输出任何 JSON 之外的字符。
+"""
+
+
+def _format_language(ui_language: str) -> str:
+    return "中文" if ui_language == "zh" else "English"
+
+
+def _deep_validator(data: Any) -> None:
+    if not isinstance(data, dict):
+        raise ValueError("顶层必须是对象")
+    items = data.get("items")
+    if not isinstance(items, list):
+        raise ValueError("items 必须是数组")
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise ValueError(f"items[{index}] 必须是对象")
+        if item.get("severity") not in ("yellow", "red"):
+            raise ValueError(f"items[{index}].severity 必须是 yellow/red")
+        title = item.get("title")
+        if not isinstance(title, str) or not title.strip() or len(title) > 200:
+            raise ValueError(f"items[{index}].title 缺失或超长")
+
+
+def _format_style_block(style: Optional[WritingStyle]) -> str:
+    if style is None or not (style.prompt_content or "").strip():
+        return "（未配置文风）"
+    return (style.prompt_content or "").strip()[:1200]
+
+
+def _format_overlay_block(overlays: Sequence[ProjectPromptOverlay]) -> str:
+    if not overlays:
+        return "（未配置写作规范）"
+    lines = []
+    for overlay in overlays:
+        content = (overlay.content or "").strip()
+        if not content:
+            continue
+        lines.append(f"- [{overlay.scope}] {overlay.title}：{content[:300]}")
+    return "\n".join(lines) or "（未配置写作规范）"
+
+
+def _format_lexicon_block(
+    config: Optional[ProjectLexiconConfig], applied_rules: Sequence[str]
+) -> str:
+    parts = []
+    if applied_rules:
+        parts.append(f"生效规则：{'、'.join(applied_rules[:10])}")
+    if config is not None:
+        forbidden = [
+            str(entry.get("term") or "")
+            for entry in (config.extra_forbidden_terms or [])
+            if isinstance(entry, dict) and entry.get("term")
+        ]
+        if forbidden:
+            parts.append(f"本书额外禁词：{'、'.join(forbidden[:20])}")
+        exempt = [str(term) for term in (config.exempt_terms or []) if str(term).strip()]
+        if exempt:
+            parts.append(f"本书放行词：{'、'.join(exempt[:20])}")
+    return "\n".join(parts) or "（未配置禁词）"
+
+
+async def build_deep_report(
+    db: AsyncSession,
+    user_id: str,
+    project: Project,
+    ai_service: Any,
+    ui_language: str = "zh",
+) -> DeepHealthCheckResponse:
+    _, style = await _default_style_row(db, project.id)
+    overlays = await _active_overlays(db, project.id)
+    config = await _load_config(db, project.id)
+    report = await scan_project_chapters(user_id, project, [], db)
+    prompt = _DEEP_PROMPT_TEMPLATE.format(
+        language=_format_language(ui_language),
+        style=_format_style_block(style),
+        world_rules=(project.world_rules or "（未配置世界观规则）")[:1200],
+        overlays=_format_overlay_block(overlays),
+        lexicon=_format_lexicon_block(config, list(report.get("applied_rules") or [])),
+        max_items=MAX_DEEP_ITEMS,
+    )
+    try:
+        payload = await ai_service.call_with_json_retry(
+            prompt=prompt,
+            system_prompt=_DEEP_SYSTEM_PROMPT,
+            expected_type="object",
+            validator=_deep_validator,
+            max_retries=2,
+            temperature=0.2,
+        )
+    except Exception as exc:  # noqa: BLE001 - 统一转成注册错误码，绝不 500
+        raise ApiError(
+            code="ai.health_check_parse_failed",
+            raw=str(exc)[:500],
+        ) from exc
+
+    items: list[HealthCheckItem] = []
+    for entry in (payload.get("items") or [])[:MAX_DEEP_ITEMS]:
+        if not isinstance(entry, dict):
+            continue
+        code = str(entry.get("code") or "other")
+        severity = entry.get("severity")
+        items.append(
+            HealthCheckItem(
+                code=f"deep.{code}",
+                severity="red" if severity == "red" else "yellow",
+                source="deep_ai",
+                title=str(entry.get("title") or "").strip()[:200] or None,
+                detail=str(entry.get("detail") or "").strip()[:500] or None,
+                params={},
+            )
+        )
+    scopes = payload.get("checked_scopes")
+    checked = [str(scope) for scope in scopes] if isinstance(scopes, list) else []
+    return DeepHealthCheckResponse(
+        items=items,
+        checked_scopes=checked or ["style", "world_rules", "overlays", "lexicon"],
+        notes=["deep_ai_single_call"],
+    )
+
+
+# ---------------------------------------------------------------------------
+# 白话调教：单轮拆解（1 次 AI）
+# ---------------------------------------------------------------------------
+
+_TUNE_SYSTEM_PROMPT = "你是小说写作规则整理助手。只输出 JSON，不输出任何解释性前后缀。"
+
+_TUNE_PROMPT_TEMPLATE = """作者用日常语言提了一条写作意见，请把它拆成最多 {max_proposals} 条可落库的定向修改。
+
+【本次界面语言】{language}
+（title / summary / payload 内的说明文字必须使用该语言。）
+
+【作者原话】
+{feedback}
+
+【补充上下文】
+{context_hint}
+
+【本书现状摘要】
+文风：{style}
+写作禁区：{ban_zone}
+写作规范条数：{overlay_count}
+本书额外禁词：{forbidden_terms}
+
+请只输出如下 JSON：
+{{
+  "proposals": [
+    {{
+      "target_bucket": "lexicon_forbidden" | "lexicon_exempt" | "writing_ban_zone" | "writing_rule" | "writing_style",
+      "title": "不超过 30 字的标题",
+      "summary": "一句话说明为什么要放在这里",
+      "payload": {{ }},
+      "before_preview": "变更前（可为空字符串）",
+      "after_preview": "变更后"
+    }}
+  ],
+  "unmapped_note": "无法映射到上述五类时的说明，否则为空字符串"
+}}
+
+各落点的 payload 形状（必须严格遵守）：
+- lexicon_forbidden: {{"entries":[{{"term":"词","match_mode":"literal","category":"","min_occurrences":1,"note":"","exemptions":[],"enabled":true}}]}}
+- lexicon_exempt:    {{"terms":["词"]}}
+- writing_ban_zone:  {{"entries":["一句不超过 40 字的禁区；不要使用【】符号"]}}
+- writing_rule:      {{"scope":"chapter_generation|chapter_rewrite|plot_analysis|outline","title":"不超过 60 字","content":"不超过 300 字的具体要求"}}
+- writing_style:     {{"append_text":"一到两句可追加到文风里的描述"}}
+
+要求：
+1. 只做作者明确要求的修改，不要顺手加别的规则。
+2. 意见无法落到上述五类时，proposals 返回空数组并说明 unmapped_note。
+3. 不要输出任何 JSON 之外的字符。
+"""
+
+
+def _tune_validator(data: Any) -> None:
+    if not isinstance(data, dict):
+        raise ValueError("顶层必须是对象")
+    proposals = data.get("proposals")
+    if not isinstance(proposals, list):
+        raise ValueError("proposals 必须是数组")
+    for index, item in enumerate(proposals):
+        if not isinstance(item, dict):
+            raise ValueError(f"proposals[{index}] 必须是对象")
+        if item.get("target_bucket") not in VALID_TARGET_BUCKETS:
+            raise ValueError(f"proposals[{index}].target_bucket 非法")
+        if not isinstance(item.get("payload"), dict):
+            raise ValueError(f"proposals[{index}].payload 必须是对象")
+        title = item.get("title")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError(f"proposals[{index}].title 缺失")
+
+
+async def _style_write_gate(
+    db: AsyncSession, project_id: str
+) -> tuple[bool, Optional[str]]:
+    """文风落点四条条件；返回 (是否允许追加, 拒绝原因码)。"""
+    bound, style = await _default_style_row(db, project_id)
+    if not bound or style is None:
+        return False, "unbound"
+    if style.user_id is None or (style.style_type or "") == "preset":
+        return False, "preset"
+    shared = (
+        await db.execute(
+            select(func.count(ProjectDefaultStyle.project_id)).where(
+                ProjectDefaultStyle.style_id == style.id
+            )
+        )
+    ).scalar_one()
+    if int(shared or 0) > 1:
+        return False, "shared"
+    if (style.profile_json or "").strip():
+        return False, "profiled"
+    preset_id = style.preset_id
+    if is_profile_preset_id(preset_id) or parse_volume_preset_id(preset_id) is not None:
+        return False, "profile_row"
+    return True, None
+
+
+def _normalize_proposal(
+    entry: dict[str, Any], index: int
+) -> Optional[TuningProposal]:
+    bucket = entry.get("target_bucket")
+    if bucket not in VALID_TARGET_BUCKETS:
+        return None
+    payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else {}
+    title = str(entry.get("title") or "").strip()[:200]
+    summary = str(entry.get("summary") or "").strip()[:400]
+    if not title:
+        return None
+
+    if bucket == "lexicon_forbidden":
+        entries = _coerce_extra_terms(payload.get("entries") or payload.get("terms"))
+        if not entries:
+            return None
+        payload = {"entries": entries}
+    elif bucket == "lexicon_exempt":
+        terms = payload.get("terms")
+        terms = [terms] if isinstance(terms, str) else terms
+        cleaned = [
+            str(term).strip() for term in (terms or []) if str(term).strip()
+        ][:20]
+        if not cleaned:
+            return None
+        payload = {"terms": cleaned}
+    elif bucket == "writing_ban_zone":
+        entries = payload.get("entries")
+        entries = [entries] if isinstance(entries, str) else entries
+        cleaned = [
+            sanitize_ban_zone_text(str(item))[:80]
+            for item in (entries or [])
+            if str(item).strip()
+        ][:5]
+        if not cleaned:
+            return None
+        payload = {"entries": cleaned}
+    elif bucket == "writing_rule":
+        scope = payload.get("scope")
+        scope = scope if scope in VALID_OVERLAY_SCOPES else "chapter_generation"
+        content = str(payload.get("content") or "").strip()[:800]
+        rule_title = str(payload.get("title") or title).strip()[:200]
+        if not content:
+            return None
+        payload = {"scope": scope, "title": rule_title, "content": content}
+    else:  # writing_style
+        append_text = str(payload.get("append_text") or "").strip()[:600]
+        if not append_text:
+            return None
+        payload = {"append_text": append_text}
+
+    return TuningProposal(
+        proposal_id=f"p{index + 1}",
+        target_bucket=bucket,
+        title=title,
+        summary=summary,
+        payload=payload,
+        before_preview=str(entry.get("before_preview") or "")[:400],
+        after_preview=str(entry.get("after_preview") or "")[:400],
+    )
+
+
+async def build_tune_plan(
+    db: AsyncSession,
+    project: Project,
+    ai_service: Any,
+    feedback: str,
+    context_hint: Optional[str] = None,
+    ui_language: str = "zh",
+) -> TunePlanResponse:
+    _, style = await _default_style_row(db, project.id)
+    overlays = await _active_overlays(db, project.id)
+    config = await _load_config(db, project.id)
+    forbidden_terms = [
+        str(entry.get("term") or "")
+        for entry in (config.extra_forbidden_terms or []) if isinstance(entry, dict)
+    ][:20] if config is not None else []
+    prompt = _TUNE_PROMPT_TEMPLATE.format(
+        max_proposals=MAX_PROPOSALS,
+        language=_format_language(ui_language),
+        feedback=(feedback or "").strip()[:1000],
+        context_hint=(context_hint or "").strip()[:1000] or "（无）",
+        style=_format_style_block(style)[:600],
+        ban_zone=_raw_ban_zone_body(project.world_rules)[:200] or "（未设置写作禁区）",
+        overlay_count=len(overlays),
+        forbidden_terms="、".join(forbidden_terms) or "（无）",
+    )
+    try:
+        payload = await ai_service.call_with_json_retry(
+            prompt=prompt,
+            system_prompt=_TUNE_SYSTEM_PROMPT,
+            expected_type="object",
+            validator=_tune_validator,
+            max_retries=2,
+            temperature=0.3,
+        )
+    except Exception as exc:  # noqa: BLE001 - 统一转成注册错误码，绝不 500
+        raise ApiError(
+            code="ai.health_check_parse_failed",
+            raw=str(exc)[:500],
+        ) from exc
+
+    proposals: list[TuningProposal] = []
+    for index, entry in enumerate((payload.get("proposals") or [])[:MAX_PROPOSALS]):
+        if not isinstance(entry, dict):
+            continue
+        proposal = _normalize_proposal(entry, index)
+        if proposal is None:
+            continue
+        if proposal.target_bucket == "writing_style":
+            allowed, reason = await _style_write_gate(db, project.id)
+            if not allowed:
+                proposal = _downgrade_style_proposal(proposal, reason or "unbound")
+        if proposal.target_bucket == "writing_ban_zone":
+            merged = merge_ban_zone(
+                project.world_rules, list(proposal.payload.get("entries") or [])
+            )
+            if len(_raw_ban_zone_body(merged)) > BAN_ZONE_LIMIT:
+                proposal = proposal.model_copy(
+                    update={
+                        "safety_note_code": "safety.ban_zone_over_limit",
+                        "safety_note_params": {
+                            "limit": BAN_ZONE_LIMIT,
+                            "used": len(_raw_ban_zone_body(merged)),
+                        },
+                    }
+                )
+        proposals.append(proposal)
+
+    unmapped = payload.get("unmapped_note")
+    unmapped_note = str(unmapped).strip()[:400] if isinstance(unmapped, str) else None
+    if not proposals and not unmapped_note:
+        unmapped_note = "tune_unmapped_default"
+    return TunePlanResponse(
+        proposals=proposals, unmapped_note=unmapped_note or None
+    )
+
+
+def _downgrade_style_proposal(
+    proposal: TuningProposal, reason: str
+) -> TuningProposal:
+    """文风不可写时降级为「写作规范」，保留原意图文本。"""
+    append_text = str(proposal.payload.get("append_text") or "").strip()
+    return proposal.model_copy(
+        update={
+            "target_bucket": "writing_rule",
+            "downgraded_from": "writing_style",
+            "safety_note_code": f"safety.style_downgraded.{reason}",
+            "safety_note_params": {},
+            "payload": {
+                "scope": "chapter_generation",
+                "title": proposal.title[:200],
+                "content": append_text[:800],
+            },
+            "after_preview": append_text[:400],
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# 白话调教：落库（零 LLM，锁内重读 + 幂等）
+# ---------------------------------------------------------------------------
+
+
+class _Rejected(Exception):
+    def __init__(self, code: str, **params: Any):
+        super().__init__(code)
+        self.code = code
+        self.params = params
+
+
+async def _apply_lexicon_forbidden(
+    db: AsyncSession, project_id: str, payload: dict[str, Any]
+) -> None:
+    entries = _coerce_extra_terms(payload.get("entries"))
+    if not entries:
+        raise _Rejected("reject.empty_payload")
+    config = await _load_config(db, project_id, fresh=True)
+    if config is None:
+        config = ProjectLexiconConfig(
+            project_id=project_id,
+            enabled_rule_keys=None,
+            disabled_ban_refs=[],
+            extra_ban_refs=[],
+            extra_forbidden_terms=[],
+            exempt_terms=[],
+            script_mode="zh-Hans",
+            enable_style_warnings=True,
+        )
+        db.add(config)
+    current = [dict(item) for item in (config.extra_forbidden_terms or []) if isinstance(item, dict)]
+    existing = {str(item.get("term") or "") for item in current}
+    added = [entry for entry in entries if entry["term"] not in existing]
+    if not added:
+        raise _Rejected("reject.already_exists")
+    # JSON 列必须赋新 list 才会触发变更检测。
+    config.extra_forbidden_terms = current + added
+
+
+async def _apply_lexicon_exempt(
+    db: AsyncSession, project_id: str, payload: dict[str, Any]
+) -> None:
+    terms = payload.get("terms")
+    terms = [terms] if isinstance(terms, str) else list(terms or [])
+    cleaned = [str(term).strip() for term in terms if str(term).strip()]
+    if not cleaned:
+        raise _Rejected("reject.empty_payload")
+    config = await _load_config(db, project_id, fresh=True)
+    if config is None:
+        config = ProjectLexiconConfig(
+            project_id=project_id,
+            enabled_rule_keys=None,
+            disabled_ban_refs=[],
+            extra_ban_refs=[],
+            extra_forbidden_terms=[],
+            exempt_terms=[],
+            script_mode="zh-Hans",
+            enable_style_warnings=True,
+        )
+        db.add(config)
+    current = [str(term) for term in (config.exempt_terms or [])]
+    added = [term for term in cleaned if term not in current]
+    if not added:
+        raise _Rejected("reject.already_exists")
+    config.exempt_terms = current + added
+
+
+async def _apply_ban_zone(
+    db: AsyncSession, project: Project, payload: dict[str, Any]
+) -> None:
+    entries = payload.get("entries")
+    entries = [entries] if isinstance(entries, str) else list(entries or [])
+    cleaned = [sanitize_ban_zone_text(str(entry)) for entry in entries if str(entry).strip()]
+    if not cleaned:
+        raise _Rejected("reject.empty_payload")
+
+    merged = merge_ban_zone(project.world_rules, cleaned)
+    if merged == (project.world_rules or ""):
+        raise _Rejected("reject.already_exists")
+    used = len(_raw_ban_zone_body(merged))
+    if used > BAN_ZONE_LIMIT:
+        # 源码是静默截断（1..100 生效），超限必须前置硬拒绝，避免作者误以为全量生效。
+        raise _Rejected("reject.ban_zone_over_limit", used=used, limit=BAN_ZONE_LIMIT)
+    if len(merged.strip()) > WORLD_RULES_FRONT_LIMIT:
+        raise _Rejected(
+            "reject.world_rules_too_long",
+            chars=len(merged.strip()),
+            limit=WORLD_RULES_FRONT_LIMIT,
+        )
+    project.world_rules = merged
+
+
+async def _apply_writing_rule(
+    db: AsyncSession, project_id: str, user_id: str, payload: dict[str, Any]
+) -> None:
+    scope = payload.get("scope")
+    scope = scope if scope in VALID_OVERLAY_SCOPES else "chapter_generation"
+    content = str(payload.get("content") or "").strip()
+    title = str(payload.get("title") or "").strip()[:200]
+    if not content:
+        raise _Rejected("reject.empty_payload")
+    if len(content) > 800:
+        raise _Rejected("reject.content_too_long", limit=800, chars=len(content))
+    if not title:
+        title = content[:30]
+
+    existing = [
+        item
+        for item in await _active_overlays(db, project_id, fresh=True)
+        if item.scope == scope and (item.content or "").strip() == content
+    ]
+    if existing:
+        raise _Rejected("reject.already_exists")
+
+    max_order = (
+        await db.execute(
+            select(func.max(ProjectPromptOverlay.sort_order)).where(
+                ProjectPromptOverlay.project_id == project_id,
+                ProjectPromptOverlay.scope == scope,
+            )
+        )
+    ).scalar_one_or_none()
+    db.add(
+        ProjectPromptOverlay(
+            project_id=project_id,
+            user_id=user_id,
+            scope=scope,
+            title=title,
+            content=content,
+            is_active=True,
+            sort_order=(max_order if max_order is not None else -1) + 1,
+        )
+    )
+    await db.flush()
+
+
+async def _apply_writing_style(
+    db: AsyncSession,
+    project_id: str,
+    payload: dict[str, Any],
+    user_id: str,
+) -> None:
+    append_text = str(payload.get("append_text") or "").strip()
+    if not append_text:
+        raise _Rejected("reject.empty_payload")
+    allowed, reason = await _style_write_gate(db, project_id)
+    if not allowed:
+        raise _Rejected(f"reject.style_gate.{reason}")
+    _, style = await _default_style_row(db, project_id, fresh=True)
+    if style is None:
+        raise _Rejected("reject.style_missing")
+    current = (style.prompt_content or "").rstrip()
+    if append_text in current:
+        raise _Rejected("reject.already_exists")
+    style.prompt_content = f"{current}\n{append_text}" if current else append_text
+
+
+async def apply_tuning(
+    db: AsyncSession,
+    user_id: str,
+    project_id: str,
+    request: TuneApplyRequest,
+) -> TuneApplyResponse:
+    results: list[TuningApplyResult] = []
+    affected: set[str] = set()
+    applied_count = 0
+
+    prepared: list[tuple[str, dict[str, Any]]] = []
+    for entry in request.proposals:
+        if entry.target_bucket not in VALID_TARGET_BUCKETS:
+            results.append(
+                TuningApplyResult(
+                    target_bucket=entry.target_bucket,
+                    status="rejected",
+                    code="reject.unknown_target",
+                )
+            )
+            continue
+        prepared.append((entry.target_bucket, entry.payload))
+
+    if not prepared:
+        return TuneApplyResponse(applied_count=0, results=results, affected_resources=[])
+
+    # 写锁不可重入：临界区内只做 service 层的直接读改写，
+    # 禁止调用 add_lexicon_exempt / update_lexicon_config 这类自带写锁的函数。
+    async with db_write_lock(user_id):
+        project = await _load_project_fresh(db, project_id)
+        touched_lexicon = False
+        for bucket, payload in prepared:
+            try:
+                if bucket == "lexicon_forbidden":
+                    await _apply_lexicon_forbidden(db, project_id, payload)
+                    touched_lexicon = True
+                elif bucket == "lexicon_exempt":
+                    await _apply_lexicon_exempt(db, project_id, payload)
+                    touched_lexicon = True
+                elif bucket == "writing_ban_zone":
+                    await _apply_ban_zone(db, project, payload)
+                elif bucket == "writing_rule":
+                    await _apply_writing_rule(db, project_id, user_id, payload)
+                elif bucket == "writing_style":
+                    await _apply_writing_style(db, project_id, payload, user_id)
+            except _Rejected as rejected:
+                results.append(
+                    TuningApplyResult(
+                        target_bucket=bucket,
+                        status="rejected",
+                        code=rejected.code,
+                        params=rejected.params,
+                    )
+                )
+                continue
+            results.append(TuningApplyResult(target_bucket=bucket, status="applied"))
+            applied_count += 1
+            if bucket.startswith("lexicon_"):
+                affected.add("lexicons")
+            if bucket in ("writing_ban_zone", "writing_rule", "writing_style"):
+                affected.add("projects")
+
+        await db.commit()
+        if touched_lexicon:
+            invalidate_lexicon_caches()
+
+    return TuneApplyResponse(
+        applied_count=applied_count,
+        results=results,
+        affected_resources=sorted(affected),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 关键节点触发探测（零 LLM）
+# ---------------------------------------------------------------------------
+
+
+async def _recent_completed_rewrites(
+    db: AsyncSession, project_id: str
+) -> list[RegenerationTask]:
+    cutoff = _naive_utcnow() - timedelta(hours=REWRITE_WINDOW_HOURS)
+    result = await db.execute(
+        select(RegenerationTask)
+        .where(
+            RegenerationTask.project_id == project_id,
+            RegenerationTask.status == "completed",
+            RegenerationTask.created_at >= cutoff,
+        )
+        .order_by(RegenerationTask.created_at.desc())
+    )
+    return list(result.scalars().all())
+
+
+async def build_triggers(
+    db: AsyncSession, project: Project
+) -> HealthTriggersResponse:
+    chapters = await _load_chapters(db, project.id)
+    written = _written_chapters(chapters)
+    triggers: list[HealthTriggerItem] = []
+
+    tasks = await _recent_completed_rewrites(db, project.id)
+    per_chapter: dict[str, list[RegenerationTask]] = {}
+    for task in tasks:
+        per_chapter.setdefault(task.chapter_id, []).append(task)
+
+    repeated = [items for items in per_chapter.values() if len(items) >= 2]
+    if repeated or len(tasks) >= 3:
+        latest = tasks[0] if tasks else None
+        instructions = []
+        for task in tasks:
+            text = (task.custom_instructions or "").strip()
+            if text and text not in instructions:
+                instructions.append(text[:120])
+            if len(instructions) >= 3:
+                break
+        triggers.append(
+            HealthTriggerItem(
+                key="consecutive_rewrites",
+                priority=TRIGGER_PRIORITY["consecutive_rewrites"],
+                fingerprint=str(latest.id) if latest is not None else "none",
+                params={
+                    "attempts": max((len(items) for items in per_chapter.values()), default=len(tasks)),
+                    "total": len(tasks),
+                    "instructions": instructions,
+                },
+            )
+        )
+
+    world_empty = _world_is_empty(project)
+    if not written and not world_empty and (
+        not _raw_ban_zone_body(project.world_rules)
+        and not await _active_overlays(db, project.id)
+    ):
+        triggers.append(
+            HealthTriggerItem(
+                key="post_setup",
+                priority=TRIGGER_PRIORITY["post_setup"],
+                fingerprint="setup",
+                params={},
+            )
+        )
+
+    if len(written) >= MILESTONE_STEP:
+        bucket = len(written) // MILESTONE_STEP
+        triggers.append(
+            HealthTriggerItem(
+                key="milestone_chapters",
+                priority=TRIGGER_PRIORITY["milestone_chapters"],
+                fingerprint=f"milestone:{bucket}",
+                params={"written": len(written), "step": MILESTONE_STEP},
+            )
+        )
+
+    triggers.sort(key=lambda item: item.priority)
+    return HealthTriggersResponse(triggers=triggers, written_chapters=len(written))
