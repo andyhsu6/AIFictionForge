@@ -94,6 +94,35 @@ def _stringify_list_items(value: Any, limit: int = 5) -> List[str]:
     return result
 
 
+def normalize_character_filter_names(raw_names: Any) -> List[str]:
+    """将大纲/规划中的角色筛选字段统一规范化为去重后的角色名字符串列表。
+
+    兼容历史与多种生成模板产出的结构：
+    - 纯字符串列表：`["人物甲", "人物乙"]`
+    - 字典列表：`[{"name": "人物甲", "type": "character"}]`
+    - 混合列表或单个字符串/字典
+    """
+    if not raw_names:
+        return []
+    items = raw_names if isinstance(raw_names, (list, tuple, set)) else [raw_names]
+    result: List[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if isinstance(item, dict):
+            raw = item.get("name")
+        elif isinstance(item, str):
+            raw = item
+        else:
+            raw = None
+        if not isinstance(raw, str):
+            continue
+        name = raw.strip()
+        if name and name not in seen:
+            seen.add(name)
+            result.append(name)
+    return result
+
+
 def _count_memory_entries(memory_text: Optional[str]) -> int:
     """统计注入提示词的记忆条数（`【相关记忆】` 块内每条形如 `- (...)`）。"""
     return sum(
@@ -943,7 +972,12 @@ class OneToManyContextBuilder:
         all_char_map = {c.id: c.name for c in all_characters}
         
         # 从规划中提取角色焦点（expansion_plan 优先，其次 outline.structure）
-        filter_character_names = resolve_plan(chapter, outline).get('character_focus') or None
+        filter_character_names = (
+            normalize_character_filter_names(
+                resolve_plan(chapter, outline).get('character_focus')
+            )
+            or None
+        )
         
         # 筛选角色
         characters = all_characters
@@ -1713,7 +1747,9 @@ class OneToOneContextBuilder:
                 logger.info(f"  ✅ P1-第1章无需上一章内容")
         
         # 2. 根据规划中的角色焦点获取角色信息
-        character_names = resolve_plan(chapter, outline).get('character_focus') or []
+        character_names = normalize_character_filter_names(
+            resolve_plan(chapter, outline).get('character_focus')
+        )
 
         if character_names:
             logger.info(f"  📋 从规划提取角色: {character_names}")
@@ -1967,10 +2003,11 @@ class OneToOneContextBuilder:
             return '暂无角色信息'
         
         # 如果提供了筛选名单，只保留匹配的角色
-        if filter_character_names:
-            filtered_characters = [c for c in characters if c.name in filter_character_names]
+        normalized_names = normalize_character_filter_names(filter_character_names)
+        if normalized_names:
+            filtered_characters = [c for c in characters if c.name in normalized_names]
             if not filtered_characters:
-                logger.warning(f"筛选后无匹配角色，使用全部角色。筛选名单: {filter_character_names}")
+                logger.warning(f"筛选后无匹配角色，使用全部角色。筛选名单: {normalized_names}")
                 filtered_characters = characters
             else:
                 logger.info(f"根据筛选名单保留 {len(filtered_characters)}/{len(characters)} 个角色: {[c.name for c in filtered_characters]}")

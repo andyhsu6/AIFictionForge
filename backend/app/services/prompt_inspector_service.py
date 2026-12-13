@@ -37,6 +37,7 @@ from app.services.chapter_context_service import (
     _build_world_context,
     build_previous_chapters_summary,
     extract_world_hard_limits,
+    normalize_character_filter_names,
 )
 from app.services.foreshadow_service import foreshadow_service
 from app.services.language_resolver import resolve_user_generation_language
@@ -45,6 +46,7 @@ from app.services.partial_rewrite_helpers import (
     _append_hard_limits_tail,
     _append_partial_tail_blocks,
     _append_style_tail,
+    _extract_anchor_block,
     strip_anchor_block,
 )
 from app.services.prompt_names import build_established_names_block
@@ -223,7 +225,7 @@ def _character_filter_for_rewrite(
             structure = json.loads(outline.structure)
         except (json.JSONDecodeError, TypeError):
             return None
-        names = structure.get("characters") or []
+        names = normalize_character_filter_names(structure.get("characters"))
         return names or None
 
     if not chapter.expansion_plan:
@@ -232,7 +234,7 @@ def _character_filter_for_rewrite(
         plan = json.loads(chapter.expansion_plan)
     except (json.JSONDecodeError, TypeError):
         return None
-    focus = plan.get("character_focus") or []
+    focus = normalize_character_filter_names(plan.get("character_focus"))
     return focus or None
 
 
@@ -512,7 +514,7 @@ async def _inspect_chapter_rewrite(
         user_id,
         use_project_default=True,
     )
-    # 真实链仅在解析到风格正文时才追加语感锚点（chapter_regenerator.py:101-110）。
+    # 真实链仅在解析到风格正文时才追加语感锚点（chapter_regenerator.py）。
     styled = style_content
     if style_content:
         styled = await append_project_style_anchors(
@@ -521,6 +523,8 @@ async def _inspect_chapter_rewrite(
             style_content=style_content,
             before_chapter_number=chapter.chapter_number,
         )
+    stripped_style = strip_anchor_block(styled)
+    anchor_block = _extract_anchor_block(styled)
 
     outline = await _load_outline_for_chapter(db, chapter)
     characters = await _load_characters(db, project.id)
@@ -573,7 +577,7 @@ async def _inspect_chapter_rewrite(
         content=content,
         modification_instructions=modification,
         project_context=project_context,
-        style_content=styled,
+        style_content=anchor_block,
         target_word_count=target_word_count,
         user_id=user_id,
         db=db,
@@ -589,40 +593,23 @@ async def _inspect_chapter_rewrite(
     collector.add_source("outline", "user", prompt, chapter_outline, is_empty=not outline and not chapter.summary)
     collector.add_source("previous_context", "user", prompt, previous_context, is_empty=not previous_context)
     collector.add_source("world_context", "user", prompt, world_rules, is_empty=not world_rules)
-    if styled:
-        styled_hits = prompt.count(styled)
-        if styled_hits:
-            collector.add(
-                "style_content",
-                "user",
-                len(style_content),
-                text=style_content or styled,
-                is_empty=not style_content,
-            )
-            collector.add(
-                "style_anchors",
-                "user",
-                max(0, len(styled) - len(style_content)),
-                is_empty=len(styled) == len(style_content),
-            )
-        else:
-            collector.add("style_content", "user", 0, text=style_content, is_empty=not style_content)
-            collector.missing.append("style_content")
+    if anchor_block:
+        collector.add_source("style_anchors", "user", prompt, anchor_block)
     collector.add_source("project_overlays", "user", prompt, overlays, is_empty=not overlays)
 
     system_prompt = ""
-    if styled:
+    if stripped_style:
         system_prompt = (
             "【🎨 写作风格要求 - 最高优先级】\n\n"
-            f"{styled}\n\n"
+            f"{stripped_style}\n\n"
             "⚠️ 请严格遵循上述写作风格要求进行重写，这是最重要的指令！\n"
             "确保在整个章节重写过程中始终保持风格的一致性。"
         )
         collector.add(
             "style_content",
             "system",
-            system_prompt.count(styled) * len(styled),
-            text=styled,
+            system_prompt.count(stripped_style) * len(stripped_style),
+            text=stripped_style,
         )
     else:
         notes.append("system_prompt_empty")

@@ -42,6 +42,7 @@ from app.services.chapter_context_service import (
     extract_world_hard_limits,
     is_summary_from_content,
     load_and_format_character_relationships,
+    normalize_character_filter_names,
 )
 from app.models.chapter import Chapter
 from app.models.project import Project
@@ -1487,10 +1488,11 @@ async def build_characters_info(
         return '暂无角色信息'
     
     # 如果提供了筛选名单，只保留匹配的角色
-    if filter_character_names:
-        filtered_characters = [c for c in characters if c.name in filter_character_names]
+    normalized_names = normalize_character_filter_names(filter_character_names)
+    if normalized_names:
+        filtered_characters = [c for c in characters if c.name in normalized_names]
         if not filtered_characters:
-            logger.warning(f"筛选后无匹配角色，使用全部角色。筛选名单: {filter_character_names}")
+            logger.warning(f"筛选后无匹配角色，使用全部角色。筛选名单: {normalized_names}")
             filtered_characters = characters
         else:
             logger.info(f"根据筛选名单保留 {len(filtered_characters)}/{len(characters)} 个角色: {[c.name for c in filtered_characters]}")
@@ -6449,7 +6451,9 @@ async def regenerate_chapter_stream(
                 if outline_structure:
                     try:
                         structure = json.loads(outline_structure)
-                        filter_character_names = structure.get('characters', [])
+                        filter_character_names = normalize_character_filter_names(
+                            structure.get('characters', [])
+                        ) or None
                         if filter_character_names:
                             logger.info(f"📋 重新生成 - 1-1模式：从structure提取角色列表 {filter_character_names}")
                     except json.JSONDecodeError:
@@ -6459,7 +6463,9 @@ async def regenerate_chapter_stream(
                 if chapter.expansion_plan:
                     try:
                         plan = json.loads(chapter.expansion_plan)
-                        filter_character_names = plan.get('character_focus', [])
+                        filter_character_names = normalize_character_filter_names(
+                            plan.get('character_focus', [])
+                        ) or None
                         if filter_character_names:
                             logger.info(f"📋 重新生成 - 1-n模式：从expansion_plan提取角色焦点 {filter_character_names}")
                     except json.JSONDecodeError:

@@ -9,6 +9,7 @@ from app.models.chapter import Chapter
 from app.models.memory import PlotAnalysis
 from app.models.project import Project
 from app.schemas.regeneration import ChapterRegenerateRequest, PreserveElementsConfig
+from app.services.partial_rewrite_helpers import _extract_anchor_block, strip_anchor_block
 from app.services.style_anchors import append_project_style_anchors
 from app.logger import get_logger
 import difflib
@@ -91,6 +92,10 @@ class ChapterRegenerator:
                         style_content=style_content,
                         before_chapter_number=chapter.chapter_number,
                     )
+
+            # 与 chapter_generation 对齐：System 仅承载风格本体，User 仅承载语感锚点，避免双端重复注入
+            stripped_style = strip_anchor_block(style_content)
+            anchor_block = _extract_anchor_block(style_content)
             
             # 1. 构建修改指令
             yield {'type': 'progress', 'progress': 5, 'message': '正在构建修改指令...'}
@@ -101,14 +106,14 @@ class ChapterRegenerator:
             
             logger.info(f"📝 修改指令构建完成，长度: {len(modification_instructions)}字符")
             
-            # 2. 构建完整提示词
+            # 2. 构建完整提示词（User 仅承载语感锚点，避免与 System 重复注入完整风格正文）
             yield {'type': 'progress', 'progress': 10, 'message': '正在构建生成提示词...'}
             full_prompt = await self._build_regeneration_prompt(
                 chapter=chapter,
                 modification_instructions=modification_instructions,
                 project_context=project_context,
                 regenerate_request=regenerate_request,
-                style_content=style_content,
+                style_content=anchor_block,
                 user_id=user_id,
                 db=db
             )
@@ -116,16 +121,16 @@ class ChapterRegenerator:
             logger.info(f"🎯 提示词构建完成，开始AI生成")
             yield {'type': 'progress', 'progress': 15, 'message': '开始AI生成内容...'}
             
-            # 3. 构建系统提示词（注入写作风格）
+            # 3. 构建系统提示词（仅注入风格规则本体，不含语感锚点）
             system_prompt_with_style = None
-            if style_content:
+            if stripped_style:
                 system_prompt_with_style = f"""【🎨 写作风格要求 - 最高优先级】
 
-{style_content}
+{stripped_style}
 
 ⚠️ 请严格遵循上述写作风格要求进行重写，这是最重要的指令！
 确保在整个章节重写过程中始终保持风格的一致性。"""
-                logger.info(f"✅ 已将写作风格注入系统提示词（{len(style_content)}字符）")
+                logger.info(f"✅ 已将写作风格注入系统提示词（{len(stripped_style)}字符）")
             
             # 4. 流式生成新内容，同时跟踪进度
             target_word_count = regenerate_request.target_word_count

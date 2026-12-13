@@ -461,17 +461,98 @@ async def test_inspect_chapter_rewrite(tmp_path):
     assert response.user_prompt.startswith("<system>")
     assert "【重写任务】" in response.user_prompt
     assert STYLE_TEXT in response.system_prompt
+    assert STYLE_TEXT not in response.user_prompt
     assert "## 📖 原始章节信息" in response.user_prompt
     assert "## 🌍 项目背景信息" in response.user_prompt
-    assert "## 🎨 写作风格要求" in response.user_prompt
+    # 第 1 章无前置语感锚点，User 端不再重复注入风格块
+    assert "## 🎨 写作风格要求" not in response.user_prompt
+    assert "style_content" in {b.key for b in _blocks(response, "system")}
+    assert "style_content" not in {b.key for b in _blocks(response, "user")}
+    assert "style_anchors" not in {b.key for b in _blocks(response, "user")}
     _assert_blocks_close(response)
     original = next(b for b in _blocks(response, "user") if b.key == "original_content")
     assert original.char_count == len(CHAPTER1_CONTENT)
 
+    # 第 2 章有来自第 1 章的语感锚点：System 仅含风格本体，User 仅含语感锚点
     assert empty.system_prompt
+    assert STYLE_TEXT in empty.system_prompt
+    assert ANCHOR_TEXT not in empty.system_prompt
+    assert STYLE_TEXT not in empty.user_prompt
+    assert ANCHOR_TEXT in empty.user_prompt
+    assert "## 🎨 写作风格要求" in empty.user_prompt
+    anchor_block_stat = next(b for b in _blocks(empty, "user") if b.key == "style_anchors")
+    assert anchor_block_stat.char_count > 0
+    _assert_blocks_close(empty)
     empty_original = next(b for b in empty.blocks if b.key == "original_content")
     assert empty_original.is_empty
     assert any(a.code == "empty_block" and a.block_keys == ["original_content"] for a in empty.anomalies)
+
+
+def test_normalize_character_filter_names_handles_dicts_and_strings():
+    from app.services.chapter_context_service import normalize_character_filter_names
+
+    assert normalize_character_filter_names(None) == []
+    assert normalize_character_filter_names([]) == []
+    assert normalize_character_filter_names(
+        [
+            {"name": "人物甲", "type": "character"},
+            " 人物乙 ",
+            {"name": "人物甲", "type": "character"},
+            {"name": "", "type": "character"},
+            {"type": "organization"},
+            123,
+            "人物丙",
+        ]
+    ) == ["人物甲", "人物乙", "人物丙"]
+    assert normalize_character_filter_names({"name": "人物丁"}) == ["人物丁"]
+    assert normalize_character_filter_names(" 人物戊 ") == ["人物戊"]
+
+
+@pytest.mark.anyio
+async def test_rewrite_filters_dict_characters_in_one_to_one_mode(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        project = (await db.execute(select(Project))).scalar_one()
+        project.outline_mode = "one-to-one"
+        db.add(
+            Character(
+                id="char-2",
+                project_id=PROJECT_ID,
+                name="人物乙",
+                role_type="配角",
+                personality="沉稳",
+            )
+        )
+        outline1 = (
+            await db.execute(select(Outline).where(Outline.id == "outline-1"))
+        ).scalar_one()
+        outline1.structure = json.dumps(
+            {
+                "summary": "第1章概要",
+                "characters": [{"name": "人物甲", "type": "character"}],
+            },
+            ensure_ascii=False,
+        )
+        ch1 = (
+            await db.execute(select(Chapter).where(Chapter.id == "chap-1"))
+        ).scalar_one()
+        ch1.outline_id = "outline-1"
+        await db.commit()
+
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_rewrite",
+                project_id=PROJECT_ID,
+                chapter_id="chap-1",
+            ),
+        )
+
+    assert "## 👥 角色信息" in response.user_prompt
+    assert "人物甲" in response.user_prompt
+    assert "人物乙" not in response.user_prompt
+    _assert_blocks_close(response)
 
 
 @pytest.mark.anyio
