@@ -24,6 +24,7 @@ import ChapterGateReportPanel from '../components/ChapterGateReportPanel';
 import { buildGateFixInstructions, getGateTargetKey, splitParagraphsWithOffsets } from '../utils/chapterParagraphs';
 import type { ParagraphSpan } from '../utils/chapterParagraphs';
 import { Trans, useTranslation } from 'react-i18next';
+import HealthCheckTriggerBanner from '../components/healthCheck/HealthCheckTriggerBanner';
 
 const { TextArea } = Input;
 
@@ -2543,6 +2544,7 @@ export default function Chapters() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {contextHolder}
+      <HealthCheckTriggerBanner projectId={currentProject?.id} style={{ marginBottom: 12 }} />
       <div style={{
         position: 'sticky',
         top: 0,

@@ -1,0 +1,283 @@
+/**
+ * 写作体检页（`/project/:projectId/health-check`）。
+ *
+ * 双层体检：默认自动跑的零 Token 快速体检 + 按需手动触发的 1 次 AI 深度冲突体检。
+ * 页面下方是「用大白话提意见」的调教面板，采纳后自动重跑快速体检。
+ *
+ * 术语纪律：界面上不出现 prompt / overlay / token / lexicon 等工程词，全部走
+ * `healthCheck` 命名空间的白话文案。
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, App, Button, Card, Space, Spin, Statistic, Typography } from 'antd';
+import { ExperimentOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import api from '../services/api';
+import { healthCheckApi } from '../services/healthCheckApi';
+import type {
+  DeepHealthCheckResponse,
+  HealthCheckItem,
+  HealthCheckStats,
+  QuickHealthCheckResponse,
+  TuneApplyResponse,
+} from '../services/healthCheckApi';
+import HealthCheckItemCard from '../components/healthCheck/HealthCheckItemCard';
+import PlainTuningPanel from '../components/healthCheck/PlainTuningPanel';
+import { invalidateHealthTriggers, markHealthChecked } from '../components/healthCheck/useHealthTriggers';
+import { eventBus, EventNames } from '../store/eventBus';
+
+const { Title, Text } = Typography;
+
+const OVERALL_COLOR: Record<
+  QuickHealthCheckResponse['overall_status'],
+  'success' | 'warning' | 'error'
+> = {
+  green: 'success',
+  yellow: 'warning',
+  red: 'error',
+};
+
+interface HealthCheckLocationState {
+  prefillFeedback?: string;
+  contextHint?: string;
+}
+
+export default function WritingHealthCheck() {
+  const { projectId } = useParams<{ projectId: string }>();
+  const { t, i18n } = useTranslation('healthCheck');
+  const { message } = App.useApp();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const locationState = (location.state ?? null) as HealthCheckLocationState | null;
+  const contextHint = locationState?.contextHint;
+
+  const [quick, setQuick] = useState<QuickHealthCheckResponse | null>(null);
+  const [deepItems, setDeepItems] = useState<HealthCheckItem[]>([]);
+  const [loadingQuick, setLoadingQuick] = useState(false);
+  const [loadingDeep, setLoadingDeep] = useState(false);
+  const [prefill, setPrefill] = useState<string | undefined>(locationState?.prefillFeedback);
+  const [exempting, setExempting] = useState<string | null>(null);
+
+  // 读到预填后立刻清空 history state，避免刷新重复填充
+  useEffect(() => {
+    if (locationState?.prefillFeedback || locationState?.contextHint) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const language = i18n.language === 'en' ? 'en' : 'zh';
+
+  const runQuick = useCallback(async () => {
+    if (!projectId) return;
+    setLoadingQuick(true);
+    try {
+      const data = await healthCheckApi.quick(projectId);
+      setQuick(data);
+      markHealthChecked(projectId, data.stats.written_chapters);
+      invalidateHealthTriggers(projectId);
+    } catch {
+      message.error(t('error.requestFailed'));
+    } finally {
+      setLoadingQuick(false);
+    }
+  }, [message, projectId, t]);
+
+  useEffect(() => {
+    void runQuick();
+  }, [runQuick]);
+
+  const handleDeep = async () => {
+    if (!projectId) return;
+    setLoadingDeep(true);
+    try {
+      const data: DeepHealthCheckResponse = await healthCheckApi.deep(projectId, language);
+      setDeepItems(data.items);
+      if (!data.items.length) message.info(t('page.deepEmpty'));
+    } catch {
+      message.error(t('error.requestFailed'));
+    } finally {
+      setLoadingDeep(false);
+    }
+  };
+
+  const handleExempt = async (term: string) => {
+    if (!projectId) return;
+    setExempting(term);
+    try {
+      await api.post(`/projects/${projectId}/lexicon-exempt`, { term });
+      message.success(t('actions.exempt_terms'));
+      await runQuick();
+    } catch {
+      message.error(t('error.requestFailed'));
+    } finally {
+      setExempting(null);
+    }
+  };
+
+  const handleApplied = (result: TuneApplyResponse) => {
+    if (result.affected_resources.length) {
+      eventBus.emit(EventNames.AGENT_DATA_CHANGED, {
+        projectId,
+        resources: result.affected_resources,
+      });
+    }
+    void runQuick();
+  };
+
+  const navigateAction = (path?: string | null) => {
+    if (!projectId || !path) return;
+    navigate(`/project/${projectId}/${path.replace(/^\//, '')}`);
+  };
+
+  const stats: HealthCheckStats | null = quick?.stats ?? null;
+  const items = useMemo(() => quick?.items ?? [], [quick]);
+  const overall = quick?.overall_status ?? 'green';
+
+  return (
+    <div style={{ padding: 16, maxWidth: 960, margin: '0 auto' }}>
+      <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space direction="vertical" size={2}>
+          <Title level={4} style={{ margin: 0 }}>
+            {t('page.title')}
+          </Title>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {t('page.subtitle')}
+          </Text>
+        </Space>
+
+        <Space size={12} wrap>
+          <Button type="primary" icon={<ExperimentOutlined />} loading={loadingQuick} onClick={runQuick}>
+            <Space direction="vertical" size={0} style={{ lineHeight: 1.15 }}>
+              <span>{t('page.quick')}</span>
+              <span style={{ fontSize: 11, opacity: 0.75 }}>{t('page.quickHint')}</span>
+            </Space>
+          </Button>
+          <Button icon={<ThunderboltOutlined />} loading={loadingDeep} onClick={handleDeep}>
+            <Space direction="vertical" size={0} style={{ lineHeight: 1.15 }}>
+              <span>{t('page.deep')}</span>
+              <span style={{ fontSize: 11, opacity: 0.75 }}>{t('page.deepHint')}</span>
+            </Space>
+          </Button>
+          <Button icon={<ReloadOutlined />} type="text" onClick={runQuick} disabled={loadingQuick}>
+            {t('page.rerun')}
+          </Button>
+        </Space>
+
+        {quick?.mode === 'cold_start' ? (
+          <Alert type="info" showIcon message={t('page.coldStart')} />
+        ) : null}
+
+        {loadingQuick && !quick ? (
+          <Space size={8}>
+            <Spin size="small" />
+            <Text type="secondary">{t('page.running')}</Text>
+          </Space>
+        ) : null}
+
+        {quick ? (
+          <Alert
+            type={OVERALL_COLOR[overall]}
+            showIcon
+            message={t(`page.overall.${overall}`)}
+          />
+        ) : null}
+
+        {stats ? (
+          <Card size="small">
+            <Space size={32} wrap>
+              <Statistic title={t('page.stats.written')} value={stats.written_chapters} />
+              <Statistic
+                title={t('page.stats.banZone')}
+                value={t('page.stats.banZoneValue', {
+                  used: stats.ban_zone_used,
+                  limit: stats.ban_zone_limit,
+                })}
+              />
+              <Statistic title={t('page.stats.overlays')} value={stats.active_overlays} />
+            </Space>
+          </Card>
+        ) : null}
+
+        {items.map((item, index) => {
+          const isLexiconHits = item.code === 'lexicon.genre_hits';
+          const terms = isLexiconHits && Array.isArray(item.params.terms) ? item.params.terms : [];
+          return (
+            <HealthCheckItemCard
+              key={`${item.code}-${index}`}
+              item={item}
+              onClickAction={
+                item.action_path || item.action_code === 'actions.exempt_terms'
+                  ? () => navigateAction(item.action_path)
+                  : undefined
+              }
+              extra={
+                isLexiconHits ? (
+                  <Space size={4} wrap>
+                    {(terms as Array<Record<string, unknown>>).map((entry) => {
+                      const term = String(entry.term ?? '');
+                      if (!term) return null;
+                      return (
+                        <Button
+                          key={term}
+                          size="small"
+                          loading={exempting === term}
+                          onClick={() => handleExempt(term)}
+                        >
+                          {t('actions.exempt_terms')}
+                        </Button>
+                      );
+                    })}
+                  </Space>
+                ) : undefined
+              }
+            />
+          );
+        })}
+
+        {deepItems.length ? (
+          <Card size="small" title={t('page.deep')}>
+            {deepItems.map((item, index) => (
+              <HealthCheckItemCard
+                key={`deep-${item.code}-${index}`}
+                item={item}
+                extra={
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() =>
+                      setPrefill(`${item.title ?? ''}${item.detail ? `：${item.detail}` : ''}`)
+                    }
+                  >
+                    {t('actions.help_me_fix')}
+                  </Button>
+                }
+              />
+            ))}
+          </Card>
+        ) : null}
+
+        {loadingDeep ? (
+          <Space size={8}>
+            <Spin size="small" />
+            <Text type="secondary">{t('page.deepRunning')}</Text>
+          </Space>
+        ) : null}
+
+        {projectId ? (
+          <PlainTuningPanel
+            projectId={projectId}
+            prefillFeedback={prefill}
+            onApplied={handleApplied}
+          />
+        ) : null}
+
+        {contextHint ? (
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {contextHint}
+          </Text>
+        ) : null}
+      </Space>
+    </div>
+  );
+}

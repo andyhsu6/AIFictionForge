@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate, Outlet, Link, useLocation } from 'react-router-dom';
-import { Layout, Menu, Spin, Button, Drawer, Space, theme } from 'antd';
+import { Layout, Menu, Spin, Button, Drawer, Space, theme, Badge } from 'antd';
 import {
   ArrowLeftOutlined,
   FileTextOutlined,
@@ -18,6 +18,7 @@ import {
   CloudOutlined,
   MoonOutlined,
   SafetyCertificateOutlined,
+  ExperimentOutlined,
 } from '@ant-design/icons';
 import { useStore } from '../store';
 import { useCharacterSync, useOutlineSync, useChapterSync, useVolumeSync } from '../store/hooks';
@@ -28,6 +29,7 @@ import { getStoredSidebarCollapsed, setStoredSidebarCollapsed } from '../utils/s
 import FloatingTaskPanel from '../components/FloatingTaskPanel';
 import ProjectAgentPanel from '../components/project-agent/ProjectAgentPanel';
 import { eventBus, EventNames } from '../store/eventBus';
+import { useHealthTriggers } from '../components/healthCheck/useHealthTriggers';
 import { useTranslation } from 'react-i18next';
 
 const { Header, Sider, Content } = Layout;
@@ -74,6 +76,8 @@ export default function ProjectDetail() {
   useEffect(() => {
     setStoredSidebarCollapsed(collapsed);
   }, [collapsed]);
+  const { trigger: healthTrigger } = useHealthTriggers(projectId);
+
   const {
     currentProject,
     setCurrentProject,
@@ -217,6 +221,16 @@ export default function ProjectDetail() {
           icon: <SafetyCertificateOutlined />,
           label: <Link to={`/project/${projectId}/lexicon-config`}>{t('menu.lexiconConfig')}</Link>,
         },
+        {
+          key: 'health-check',
+          icon: <ExperimentOutlined />,
+          label: (
+            <Link to={`/project/${projectId}/health-check`}>
+              {t('menu.healthCheck')}
+              {healthTrigger ? <Badge status="warning" style={{ marginLeft: 6 }} /> : null}
+            </Link>
+          ),
+        },
       ],
     },
   ];
@@ -272,6 +286,11 @@ export default function ProjectDetail() {
       icon: <SafetyCertificateOutlined />,
       label: <Link to={`/project/${projectId}/lexicon-config`}>{t('menu.lexiconConfig')}</Link>,
     },
+    {
+      key: 'health-check',
+      icon: <ExperimentOutlined />,
+      label: <Link to={`/project/${projectId}/health-check`}>{t('menu.healthCheck')}</Link>,
+    },
   ];
 
   // 根据当前路径动态确定选中的菜单项
@@ -287,6 +306,7 @@ export default function ProjectDetail() {
     if (path.includes('/chapters')) return 'chapters';
     if (path.includes('/writing-styles')) return 'writing-styles';
     if (path.includes('/lexicon-config')) return 'lexicon-config';
+    if (path.includes('/health-check')) return 'health-check';
     // if (path.includes('/polish')) return 'polish';
     return 'world-setting'; // 默认选中世界设定
   }, [location.pathname]);
