@@ -865,3 +865,10 @@ def test_full_book_context_overlap_with_continuity_anchor_still_flagged():
     """上一章正文已从全书块排除；二者重复是真实问题，不得整类豁免。"""
     anomalies = _two_block_anomalies("full_book_context", "continuity_anchor")
     assert [a for a in anomalies if a.code == "duplicate_content"]
+
+
+@pytest.mark.parametrize("prior_block", ["continuity_anchor", "previous_context"])
+def test_style_tail_overlap_with_prior_context_is_not_flagged(prior_block: str):
+    """语感锚点/尾块复用上一章原文或摘要，不应报重复注入。"""
+    anomalies = _two_block_anomalies(prior_block, "style_tail")
+    assert not [a for a in anomalies if a.code == "duplicate_content"]
