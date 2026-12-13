@@ -5,7 +5,8 @@
 # 示例: ./aistoryforge.sh start           # 启动本 checkout 的服务
 #       ./aistoryforge.sh start --force   # 端口被其他 checkout 占用时，停掉它并强行启动
 #       ./aistoryforge.sh verify          # 验收前置检查：两个端点跑的都是【本目录】的代码
-#       ./aistoryforge.sh status          # 查看状态（含每个服务的代码身份）
+#       ./aistoryforge.sh status          # 查看状态（含每个服务的代码身份 + 前端产物新鲜度）
+# 注意: 改了 frontend/ 后必须 `cd frontend && npm run build`，否则 8008 继续提供旧界面（verify 会拦）
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -405,6 +406,32 @@ status_frontend() {
   fi
 }
 
+# ---------- 前端产物新鲜度（8008 单端口提供的是 backend/static/ 里的构建，不是源码） ----------
+# 背景：backend/static/ 被 gitignore，只在 `cd frontend && npm run build` 时更新。
+# 改完前端忘记 build 时，8008 会继续提供旧界面（5173 开发服不受影响），
+# 这种“代码已修但产物是旧的”只能靠 mtime 对比发现，接口自检看不出来。
+check_static_freshness() {
+  local static_index="$BACKEND_DIR/static/index.html"
+  if [ ! -f "$static_index" ]; then
+    warn "前端尚未构建：$static_index 不存在（8008 单端口将没有界面）"
+    info "     修复: cd frontend && npm run build"
+    return 0
+  fi
+  local newer
+  newer=$(find \
+      "$PROJECT_ROOT/frontend/src" \
+      "$PROJECT_ROOT/frontend/index.html" \
+      "$PROJECT_ROOT/frontend/package.json" \
+      "$PROJECT_ROOT/frontend/vite.config.ts" \
+      "$PROJECT_ROOT/frontend/i18next.config.ts" \
+      -newer "$static_index" -print -quit 2>/dev/null || true)
+  if [ -z "$newer" ]; then return 0; fi
+  fail "前端产物已过期：${newer#"$PROJECT_ROOT"/} 比 backend/static/index.html 新"
+  fail "     8008 单端口会继续提供旧界面（5173 开发服不受影响，接口自检也看不出来）"
+  info "     修复: cd frontend && npm run build"
+  return 1
+}
+
 # ---------- verify（验收前置：两个端点必须跑的是本 checkout 的代码） ----------
 verify_services() {
   local ok_all=1
@@ -522,9 +549,11 @@ case "$ACTION" in
     ;;
   status)
     status_backend; status_frontend
+    check_static_freshness || true
     ;;
   verify)
-    verify_services
+    verify_services || exit 1
+    check_static_freshness || { fail "verify 未通过：8008 的前端产物已过期，先构建再验收"; exit 1; }
     ;;
   logs)
     case "$SERVICE" in
