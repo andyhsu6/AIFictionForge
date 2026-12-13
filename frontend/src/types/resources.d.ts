@@ -1225,6 +1225,7 @@ export default interface Resources {
   "errors": {
     "ai": {
       "content_filtered": "本次生成被上游内容审核拦截，请更换模型通道或跳过该部分内容",
+      "health_check_parse_failed": "体检分析结果解析失败，请稍后重试或换个模型通道",
       "merge_empty": "AI 未返回有效的融合结果，请重试或手动编辑",
       "merge_timeout": "AI 融合响应超时，请稍后重试",
       "output_truncated": "模型输出因 token 预算耗尽被截断，请提高最大输出或拆分内容",
@@ -1890,6 +1891,225 @@ export default interface Resources {
     "urgency": {
       "overdue": "已超期{{num}}章",
       "remaining": "还剩{{num}}章"
+    }
+  },
+  "healthCheck": {
+    "actions": {
+      "exempt_terms": "本书放行",
+      "help_me_fix": "让 AI 帮我改",
+      "open_chapters": "去补出场人物",
+      "open_characters": "去角色库",
+      "open_lexicon_config": "去词库配置",
+      "open_outline": "去写大纲",
+      "open_world_setting": "去世界设定",
+      "open_writing_styles": "去选文风"
+    },
+    "error": {
+      "requestFailed": "请求失败，请稍后再试"
+    },
+    "items": {
+      "ban_zone": {
+        "near_limit": {
+          "hint": "再写长就会被截断",
+          "title": "写作禁区快满了：{{used}} / {{limit}} 字"
+        },
+        "over_limit": {
+          "hint": "超出部分不会在每章动笔前提醒，建议精简",
+          "title": "写作禁区超出上限：{{used}} / {{limit}} 字"
+        }
+      },
+      "characters": {
+        "focus_missing": {
+          "hint": "补上出场人物，AI 更不容易写漏人或串人",
+          "title": "第 {{chapter_number}} 章还没写清出场人物"
+        },
+        "not_in_library": {
+          "hint": "找不到的人物：{{names}}",
+          "title": "第 {{chapter_number}} 章的出场人物在角色库里找不到"
+        },
+        "ok": {
+          "hint": "出场人物与角色库一致，不用改",
+          "title": "第 {{chapter_number}} 章的出场人物都对得上"
+        }
+      },
+      "deep": {
+        "other": {
+          "title": "还有一处可以改进"
+        },
+        "style_rule_conflict": {
+          "title": "规则之间互相打架"
+        },
+        "vague_instruction": {
+          "title": "有要求太笼统，AI 很难稳定执行"
+        }
+      },
+      "lexicon": {
+        "genre_hits": {
+          "hint": "点下面的词可以直接在本书放行",
+          "title": "发现 {{total}} 处题材违和词，涉及 {{chapters}} 章"
+        },
+        "rules_not_enabled": {
+          "hint": "补一下本书题材，或到「词库配置」挑几条规则",
+          "title": "还没启用题材防串味规则"
+        },
+        "script_mixed": {
+          "hint": "统一成一种写法，读起来更顺",
+          "title": "简繁体混用了 {{total}} 处"
+        },
+        "style_warnings": {
+          "hint": "可以去词库收紧，也可以直接让 AI 帮你调",
+          "title": "{{chapters}} 章里有 {{total}} 处套话或表达问题"
+        }
+      },
+      "prompt": {
+        "duplicate_content": {
+          "hint": "同一段话出现在多个位置，模型容易反复复述",
+          "title": "有内容被重复塞进了提示词"
+        },
+        "inspect_unavailable": {
+          "hint": "不影响其它检查，可以稍后再试",
+          "title": "这一项体检暂时用不了"
+        },
+        "source_not_injected": {
+          "hint": "多半是模板或规则没生效，写出来会漏设定",
+          "title": "有设定没真正进入提示词"
+        }
+      },
+      "setup": {
+        "ban_zone_missing": {
+          "hint": "把「绝不能写」的几条列进去，每章都会提醒",
+          "title": "还没有写作禁区"
+        },
+        "characters_missing": {
+          "hint": "先建几个角色，写作时才好点名",
+          "title": "角色库还是空的"
+        },
+        "outline_missing": {
+          "hint": "先有大纲再写正文，AI 才不会跑偏",
+          "title": "还没有大纲"
+        },
+        "style_missing": {
+          "hint": "选一个文风，叙述节奏才稳定",
+          "title": "还没有选默认文风"
+        },
+        "world_missing": {
+          "hint": "先去「世界设定」打底，后面才有护栏",
+          "title": "还没有世界观设定"
+        }
+      },
+      "world_rules": {
+        "too_long": {
+          "hint": "超过 {{limit}} 字后，靠后的规则可能进不了生成上下文",
+          "title": "世界规则太长：{{chars}} 字"
+        }
+      }
+    },
+    "page": {
+      "coldStart": "当前尚未落笔正文，已自动切换为开书前设定体检",
+      "deep": "深度冲突体检",
+      "deepEmpty": "AI 没有发现规则互相打架或过于笼统的地方",
+      "deepHint": "需调用 AI · 解析失败会自动重试",
+      "deepRunning": "正在请 AI 检查规则冲突…",
+      "overall": {
+        "green": "状态良好",
+        "red": "建议先修",
+        "yellow": "有待留意"
+      },
+      "quick": "快速体检",
+      "quickHint": "不调用 AI · 不消耗额度 · 本地秒查",
+      "rerun": "重新体检",
+      "running": "正在体检…",
+      "stats": {
+        "banZone": "写作禁区",
+        "banZoneValue": "{{used}} / {{limit}} 字",
+        "overlays": "生效写作规范",
+        "written": "已写章数"
+      },
+      "subtitle": "检查本书设定、规矩和近期正文有没有串味、漏人或打架",
+      "title": "写作体检"
+    },
+    "trigger": {
+      "consecutive_rewrites": "这章已经连续重写 {{attempts}} 次，容易越改越偏。要不要把刚提的修改意见固定成写作规范？",
+      "consecutive_rewrites_total": "最近已经重写了 {{total}} 次，容易越改越偏。要不要把刚提的修改意见固定成写作规范？",
+      "dismiss": "暂不处理",
+      "milestone_chapters": "又写了 {{written}} 章，免费检查一下有没有串味",
+      "open": "去体检",
+      "post_import": "旧书已导入，先做个 3 秒免费体检，查查题材词和设定有没有漏？",
+      "post_setup": "开书前做个 3 秒免费体检？"
+    },
+    "tuning": {
+      "applied": "已保存 {{total}} 条修改",
+      "apply": "一键采纳所选修改",
+      "applyHint": "仅保存设置 · 不调用 AI",
+      "buckets": {
+        "lexicon_exempt": "本书放行",
+        "lexicon_forbidden": "禁词",
+        "writing_ban_zone": "写作禁区",
+        "writing_rule": "写作规范",
+        "writing_style": "文风与语感"
+      },
+      "card": {
+        "after": "变更后",
+        "appendText": "要追加到文风里的话",
+        "before": "变更前",
+        "content": "具体要求",
+        "downgraded": "原计划改文风，已改为写作规范",
+        "entries": "禁区条目（每行一条）",
+        "scope": "生效范围",
+        "target": "写入位置",
+        "terms": "词条（每行一个）",
+        "title": "标题"
+      },
+      "chips": {
+        "cliche": "少用 AI 套话",
+        "dialogue": "对白更口语化",
+        "numbers": "别在正文里报境界数字",
+        "pacing": "打斗节奏更短促"
+      },
+      "empty": "还没有修改方案",
+      "generate": "生成修改方案",
+      "generateHint": "调用 1 次 AI · 失败会重试",
+      "needFeedback": "先用一句话说说你想改什么",
+      "nothingSelected": "请至少勾选一条修改",
+      "partlyRejected": "有 {{total}} 条没能写入，请按提示调整后再存",
+      "placeholder": "例如：少用 AI 套话；别在正文里报境界数字；打斗再干脆一点",
+      "reject": {
+        "already_exists": "这条已经存在，不用重复保存",
+        "ban_zone_over_limit": "写入后禁区会超过 {{limit}} 字，请精简",
+        "content_too_long": "具体要求超过 {{limit}} 字，请精简",
+        "empty_payload": "内容为空，没有可保存的东西",
+        "style_gate": {
+          "preset": "系统预设文风不能改，已跳过",
+          "profile_row": "画像生成的文风不能改，已跳过",
+          "profiled": "有画像的文风不能直接改，已跳过",
+          "shared": "多本书共用的文风不能改，已跳过",
+          "unbound": "本书还没绑定文风，已跳过"
+        },
+        "style_missing": "找不到这本书的文风",
+        "unknown_target": "这条不知道该存到哪儿，已跳过",
+        "world_rules_too_long": "世界规则总长会超过 {{limit}} 字，请精简"
+      },
+      "safety": {
+        "banZoneOverLimit": "写入后禁区会超过 {{limit}} 字（当前 {{used}} 字），建议精简或改存写作规范",
+        "reasons": {
+          "preset": "这是系统预设文风",
+          "profile_row": "这是画像生成的文风",
+          "profiled": "这个文风已生成画像",
+          "shared": "多本书共用同一文风",
+          "unbound": "本书还没绑定文风"
+        },
+        "styleDowngraded": "这个文风不能直接改（{{reason}}），已改存为写作规范"
+      },
+      "scopes": {
+        "chapter_generation": "写正文时",
+        "chapter_rewrite": "重写章节时",
+        "outline": "续写大纲时",
+        "plot_analysis": "分析剧情时"
+      },
+      "selectedCount": "{{selected}}/{{total}}",
+      "subtitle": "直接说你想要什么，AI 会翻译成可以保存的写作规矩",
+      "title": "用大白话提意见",
+      "unmapped": "这条意见暂时放不进写作规矩，可以去「灵创责编」继续聊"
     }
   },
   "lexicons": {
@@ -3045,6 +3265,7 @@ export default interface Resources {
       "foreshadows": "伏笔管理",
       "groupCreation": "创作管理",
       "groupTools": "创作工具",
+      "healthCheck": "写作体检",
       "lexiconConfig": "词库与禁词",
       "organizations": "组织管理",
       "outline": "大纲管理",

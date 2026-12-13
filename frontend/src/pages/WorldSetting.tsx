@@ -6,6 +6,7 @@ import { worldSettingCardStyles } from '../components/CardStyles';
 import { projectApi, wizardStreamApi } from '../services/api';
 import { SSELoadingOverlay } from '../components/SSELoadingOverlay';
 import { useTranslation } from 'react-i18next';
+import HealthCheckTriggerBanner from '../components/healthCheck/HealthCheckTriggerBanner';
 
 const { Title, Paragraph } = Typography;
 const { TextArea } = Input;
@@ -173,6 +174,7 @@ export default function WorldSetting() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {contextHolder}
+      <HealthCheckTriggerBanner projectId={currentProject?.id} style={{ marginBottom: 12 }} />
       {/* 固定头部 */}
       <div style={{
         position: 'sticky',

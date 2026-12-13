@@ -14,6 +14,7 @@ import ChapterAnalysis from './pages/ChapterAnalysis';
 import Foreshadows from './pages/Foreshadows';
 import WritingStyles from './pages/WritingStyles';
 import ProjectLexiconPanel from './components/lexicons/ProjectLexiconPanel';
+import WritingHealthCheck from './pages/WritingHealthCheck';
 import Settings from './pages/Settings';
 import UserManagement from './pages/UserManagement';
 import PromptTemplates from './pages/PromptTemplates';
@@ -59,6 +60,7 @@ function App() {
             <Route path="foreshadows" element={<Foreshadows />} />
             <Route path="writing-styles" element={<WritingStyles />} />
             <Route path="lexicon-config" element={<ProjectLexiconPanel />} />
+            <Route path="health-check" element={<WritingHealthCheck />} />
             {/* <Route path="polish" element={<Polish />} /> */}
           </Route>
         </Routes>

@@ -39,6 +39,7 @@ import type {
   BookImportTask,
 } from '../types';
 import { Trans, useTranslation } from 'react-i18next';
+import { markImportedProject } from '../components/healthCheck/useHealthTriggers';
 
 const { Text, Title } = Typography;
 const { Dragger } = Upload;
@@ -522,6 +523,7 @@ export default function BookImport() {
                   message.success(t('toast.importSuccess', { entities: generatedEntities }));
                   clearBookImportCache();
                   setTimeout(() => {
+                    markImportedProject(result.project_id);
                     navigate(`/project/${result.project_id}/chapters`);
                   }, 1000);
                 } else {
@@ -594,6 +596,7 @@ export default function BookImport() {
               const projectId = result.project_id || importedProjectId.current;
               if (projectId) {
                 setTimeout(() => {
+                  markImportedProject(projectId);
                   navigate(`/project/${projectId}/chapters`);
                 }, 1000);
               }
@@ -623,6 +626,7 @@ export default function BookImport() {
     const projectId = importedProjectId.current;
     if (projectId) {
       message.info(t('toast.skippedSteps'));
+      markImportedProject(projectId);
       navigate(`/project/${projectId}/chapters`);
     }
   }, [navigate, message, t]);

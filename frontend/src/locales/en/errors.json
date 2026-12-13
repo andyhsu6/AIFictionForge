@@ -1,6 +1,7 @@
 {
   "ai": {
     "content_filtered": "The upstream provider's content filter blocked this generation. Switch to another model channel or skip this part of the content.",
+    "health_check_parse_failed": "Health check analysis could not be parsed. Please retry or switch model channel.",
     "merge_empty": "AI did not return a valid merged result. Please retry or edit manually.",
     "merge_timeout": "AI merge timed out. Please try again later.",
     "output_truncated": "The model output was cut off because the token budget ran out. Increase the max output tokens or split the content.",

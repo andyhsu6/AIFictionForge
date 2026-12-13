@@ -287,7 +287,7 @@ from app.api import (
     changelog, foreshadows, book_import,
     project_covers, project_agent, tasks, style_consistency,
     volumes, lexicons, lexicon_rules, project_lexicons,
-    project_prompt_overlays, prompt_inspector,
+    project_prompt_overlays, prompt_inspector, health_check,
 )
 
 app.include_router(auth.router, prefix="/api")
@@ -319,6 +319,7 @@ app.include_router(lexicon_rules.router, prefix="/api")  # 禁词规则管理API
 app.include_router(project_lexicons.router, prefix="/api")  # 项目词库配置与体检API
 app.include_router(project_prompt_overlays.router, prefix="/api")  # 项目级提示词增量规则API
 app.include_router(prompt_inspector.router, prefix="/api")  # 实发 Prompt 透视台（Phase 4）
+app.include_router(health_check.router, prefix="/api")  # 写作体检与白话调教
 
 if getattr(sys, "frozen", False):
     static_dir = Path(sys._MEIPASS) / "backend" / "static"

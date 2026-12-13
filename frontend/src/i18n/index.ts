@@ -46,6 +46,7 @@ i18n
       'profileRefresh',
       'volumes',
       'lexicons',
+      'healthCheck',
     ],
     defaultNS: 'common',
     resources,

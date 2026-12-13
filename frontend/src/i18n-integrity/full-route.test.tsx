@@ -54,6 +54,7 @@ const ROUTES: string[] = [
   '/project/project-1/foreshadows',
   '/project/project-1/writing-styles',
   '/project/project-1/lexicon-config',
+  '/project/project-1/health-check',
 ];
 
 // Minimal fixture the detail-style pages destructure on mount.
@@ -87,6 +88,10 @@ const CANNED: Array<[RegExp, unknown]> = [
   [/^\/projects\/project-1$/, PROJECT],
   [/^\/projects\/project-1\/agent\/conversations$/, []],
   [/^\/projects\/project-1\/lexicon-config$/, { project_id: 'project-1', genre: 'fantasy', enabled_rule_keys: null, disabled_ban_refs: [], extra_ban_refs: [], extra_forbidden_terms: [], exempt_terms: [], script_mode: 'zh-Hans', enable_style_warnings: true, resolved: { applied_rules: [], effective_ban_refs: {}, allowed_lexicon_keys: [], script_mode: 'zh-Hans', enable_style_warnings: true, hard_ban_term_count: 0, warning_only_term_count: 0 } }],
+  // 写作体检：quick 与 triggers 都是零 LLM 端点；triggers 还会被侧边栏角标、
+  // 章节页与世界设定页的提醒条共用（模块级缓存保证同一路由只发一次）。
+  [/^\/projects\/project-1\/health-check\/quick$/, { overall_status: 'green', mode: 'normal', items: [], stats: { written_chapters: 0, total_chapters: 0, ban_zone_used: 0, ban_zone_limit: 100, world_rules_chars: 0, world_rules_limit: 1000, active_overlays: 0, characters: 0, has_outline: false, has_default_style: false, genre: 'fantasy' }, notes: [] }],
+  [/^\/projects\/project-1\/health-check\/triggers$/, { triggers: [], written_chapters: 0 }],
   [/^\/projects\/project-1\/chapters\/[^/]+\/lexicon-scan$/, { chapter_id: 'chapter-1', chapter_number: 1, title: 'Chapter One', word_count: 22, genre: 'fantasy', script_mode: 'zh-Hans', applied_rules: [], effective_ban_refs: {}, allowed_lexicon_keys: [], hard_hits: [], script_hits: [], warnings: [], summary: { hard_hit_count: 0, script_hit_count: 0, warning_count: 0, has_hard_issues: false }, elapsed_ms: 0.5 }],
   [/^\/projects\/[^/]+\/prompt-overlays$/, []],
   [/^\/projects$/, []],
