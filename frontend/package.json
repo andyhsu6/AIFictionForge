@@ -13,7 +13,9 @@
     "lint": "eslint . --max-warnings 0",
     "preview": "vite preview",
     "test": "node --test src/i18n/normalize.test.mjs src/services/errorMapper.test.mjs && vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "i18n:check": "npm run i18n:extract:ci && npm run i18n:types:ci",
+    "pretest": "npm run i18n:check"
   },
   "dependencies": {
     "@ant-design/icons": "^5.6.1",

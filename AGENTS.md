@@ -79,7 +79,7 @@
 
 ## 6. i18n 与协作工作偏好
 
-- **i18n 硬门禁**：新增 UI 文案必须同步写入 `frontend/src/locales/{zh,en}/<ns>.json`（zh 为源语言，不可留空），并执行 `npm run i18n:types` 保持 `resources.d.ts` 零 diff；后端用户可见文案统一注册在 `backend/app/core/errors.py` 的 `ERROR_REGISTRY` 并使用 `ApiError(code=...)`。CI（`.github/workflows/i18n-check.yml`）校验 extract / types / parity / `npm test`。详见 `CONTRIBUTING.md` 与 `docs/i18n.md`。
+- **i18n 硬门禁**：新增 UI 文案必须同步写入 `frontend/src/locales/{zh,en}/<ns>.json`（zh 为源语言，不可留空），并执行 `npm run i18n:check`（`extract:ci + types:ci`，`npm test` 已自动前置）保持生成物零 diff；非复数计数用 `total`/`hits` 而非 `count`，确需英文单复数时才用 `count` 并补齐 `_one/_other`；后端用户可见文案统一注册在 `backend/app/core/errors.py` 的 `ERROR_REGISTRY` 并使用 `ApiError(code=...)`。CI（`.github/workflows/i18n-check.yml`）校验 extract / types / parity / `npm test`。详见 `CONTRIBUTING.md` 与 `docs/i18n.md`。
 - **工作偏好**：服务管理、本地提交、常规运维与单测直接执行，不反复征求同意；涉及删除用户数据、改 `.env`、改数据库 schema 等破坏性操作时先确认。
 
 ---
