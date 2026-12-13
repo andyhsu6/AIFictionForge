@@ -553,7 +553,7 @@ export default function Chapters() {
     }
   };
 
-  const loadAvailableModels = async () => {
+  const loadAvailableModels = useCallback(async () => {
     try {
       // 从设置API获取用户配置的模型列表
       const settingsResponse = await fetch('/api/settings');
@@ -584,7 +584,7 @@ export default function Chapters() {
       console.error('load available models failed:', error);
     }
     return null;
-  };
+  }, []);
 
   // 检查并恢复批量生成任务
   const checkAndRestoreBatchTask = async () => {

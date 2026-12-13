@@ -230,7 +230,7 @@ export default function WritingHealthCheck() {
             </Text>
             {infoItems.length ? (
               <Text type="secondary" style={{ fontSize: 12 }}>
-                {t('page.summary.info', { count: infoItems.length })}
+                {t('page.summary.info', { total: infoItems.length })}
               </Text>
             ) : null}
           </Space>
@@ -255,7 +255,7 @@ export default function WritingHealthCheck() {
             items={[
               {
                 key: 'technical-details',
-                label: t('page.technicalDetails', { count: infoItems.length }),
+                label: t('page.technicalDetails', { total: infoItems.length }),
                 children: infoItems.map((item, index) => (
                   <HealthCheckItemCard
                     key={`info-${item.code}-${index}`}

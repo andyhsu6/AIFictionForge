@@ -45,8 +45,8 @@
   },
   "evidence": {
     "chapterLabel": "Ch. {{number}}",
-    "chapterTag": "Ch. {{number}} ({{count}} hits)",
-    "excessChars": "{{count}} chars over",
+    "chapterTag": "Ch. {{number}} ({{hits}} hits)",
+    "excessChars": "{{total}} chars over",
     "missing": {
       "ban_zone": "Missing: writing bounds",
       "characters": "Missing: characters",
@@ -55,9 +55,9 @@
       "world_setting": "Missing: world setting",
       "writing_style": "Missing: default style"
     },
-    "moreChapters": "{{count}} more chapters",
-    "moreNames": "{{count}} more names",
-    "moreTerms": "{{count}} more terms",
+    "moreChapters": "{{total}} more chapters",
+    "moreNames": "{{total}} more names",
+    "moreTerms": "{{total}} more terms",
     "reason": {
       "inspector_error": "The prompt content could not be read this time"
     }
@@ -183,9 +183,9 @@
     "subtitle": "Check whether this book's setup, rules and recent chapters have drifted, gone missing or contradict each other",
     "summary": {
       "actionable": "{{red}} to fix first · {{yellow}} worth a look",
-      "info": "{{count}} technical details"
+      "info": "{{total}} technical details"
     },
-    "technicalDetails": "Technical details ({{count}})",
+    "technicalDetails": "Technical details ({{total}})",
     "title": "Writing health check"
   },
   "severity": {

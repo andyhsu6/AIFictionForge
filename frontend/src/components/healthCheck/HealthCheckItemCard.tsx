@@ -118,7 +118,7 @@ export default function HealthCheckItemCard({
                     >
                       {t('evidence.chapterTag', {
                         number: chapter.chapter_number,
-                        count: chapter.hit_count,
+                        hits: chapter.hit_count,
                       })}
                     </Tag>
                     {chapter.samples.map((sample) => (
@@ -141,7 +141,7 @@ export default function HealthCheckItemCard({
                 ))}
                 {evidence.more_chapters > 0 ? (
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    {t('evidence.moreChapters', { count: evidence.more_chapters })}
+                    {t('evidence.moreChapters', { total: evidence.more_chapters })}
                   </Text>
                 ) : null}
               </div>
@@ -179,7 +179,7 @@ export default function HealthCheckItemCard({
                     ))}
                     {term.more_chapters > 0 ? (
                       <Text type="secondary" style={{ fontSize: 12 }}>
-                        {t('evidence.moreChapters', { count: term.more_chapters })}
+                        {t('evidence.moreChapters', { total: term.more_chapters })}
                       </Text>
                     ) : null}
                     {showExempt && onExemptTerm ? (
@@ -196,7 +196,7 @@ export default function HealthCheckItemCard({
                 ))}
                 {evidence.more_terms > 0 ? (
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    {t('evidence.moreTerms', { count: evidence.more_terms })}
+                    {t('evidence.moreTerms', { total: evidence.more_terms })}
                   </Text>
                 ) : null}
               </div>
@@ -232,7 +232,7 @@ export default function HealthCheckItemCard({
             {evidence?.excess_chars != null ? (
               <div style={{ marginTop: 6 }}>
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  {t('evidence.excessChars', { count: evidence.excess_chars })}
+                  {t('evidence.excessChars', { total: evidence.excess_chars })}
                 </Text>
               </div>
             ) : null}
@@ -244,7 +244,7 @@ export default function HealthCheckItemCard({
                 ))}
                 {evidence.more_names > 0 ? (
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    {t('evidence.moreNames', { count: evidence.more_names })}
+                    {t('evidence.moreNames', { total: evidence.more_names })}
                   </Text>
                 ) : null}
               </div>

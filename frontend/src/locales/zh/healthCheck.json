@@ -45,8 +45,8 @@
   },
   "evidence": {
     "chapterLabel": "第 {{number}} 章",
-    "chapterTag": "第 {{number}} 章（{{count}} 处）",
-    "excessChars": "超出 {{count}} 字",
+    "chapterTag": "第 {{number}} 章（{{hits}} 处）",
+    "excessChars": "超出 {{total}} 字",
     "missing": {
       "ban_zone": "缺：写作禁区",
       "characters": "缺：角色",
@@ -55,9 +55,9 @@
       "world_setting": "缺：世界设定",
       "writing_style": "缺：默认文风"
     },
-    "moreChapters": "还有 {{count}} 章",
-    "moreNames": "还有 {{count}} 人",
-    "moreTerms": "还有 {{count}} 个词",
+    "moreChapters": "还有 {{total}} 章",
+    "moreNames": "还有 {{total}} 人",
+    "moreTerms": "还有 {{total}} 个词",
     "reason": {
       "inspector_error": "这次没能读取提示词内容"
     }
@@ -183,9 +183,9 @@
     "subtitle": "检查本书设定、规矩和近期正文有没有串味、漏人或打架",
     "summary": {
       "actionable": "{{red}} 项建议先修 · {{yellow}} 项值得留意",
-      "info": "另有 {{count}} 项技术详情"
+      "info": "另有 {{total}} 项技术详情"
     },
-    "technicalDetails": "技术详情 ({{count}})",
+    "technicalDetails": "技术详情 ({{total}})",
     "title": "写作体检"
   },
   "severity": {
