@@ -1052,6 +1052,7 @@ _DEEP_PROMPT_TEMPLATE = """请检查下面这本小说的创作规则之间是�
     {{
       "code": "style_rule_conflict" | "vague_instruction" | "other",
       "severity": "yellow" | "red",
+      "scope": "style" | "world_rules" | "overlays" | "lexicon",
       "title": "不超过 40 字的结论标题",
       "detail": "不超过 160 字的说明，指出具体哪两条规则打架或哪句要求太虚"
     }}
@@ -1062,7 +1063,8 @@ _DEEP_PROMPT_TEMPLATE = """请检查下面这本小说的创作规则之间是�
 要求：
 1. 只报真实存在的问题，最多 {max_items} 条；没有问题时 items 返回空数组。
 2. 不要复述原文长句，不要给出改写后的规则全文。
-3. 不要输出任何 JSON 之外的字符。
+3. `scope` 用于标注该结论所属的作用域；若一条结论跨多个维度或无法归入上述四类，可直接省略该字段。
+4. 不要输出任何 JSON 之外的字符。
 """
 
 
@@ -1124,6 +1126,28 @@ def _format_lexicon_block(
     return "\n".join(parts) or "（未配置禁词）"
 
 
+_DEEP_SCOPE_ACTIONS: dict[str, tuple[str, str]] = {
+    "world_rules": ("actions.open_world_setting", "world-setting"),
+    "style": ("actions.open_writing_styles", "writing-styles"),
+    "lexicon": ("actions.open_lexicon_config", "lexicon-config"),
+}
+
+
+def _deep_scope_action(
+    scope: Any, project_id: str
+) -> tuple[Optional[str], Optional[str]]:
+    """把深度体检结论的 ``scope`` 按白名单映射为直达动作；未知或非字符串一律回退 None。"""
+    if not isinstance(scope, str):
+        return None, None
+    key = scope.strip().lower()
+    if key == "overlays":
+        return (
+            "actions.open_writing_rules",
+            f"/prompt-templates?tab=overlays&projectId={project_id}",
+        )
+    return _DEEP_SCOPE_ACTIONS.get(key, (None, None))
+
+
 async def build_deep_report(
     db: AsyncSession,
     user_id: str,
@@ -1164,6 +1188,7 @@ async def build_deep_report(
             continue
         code = str(entry.get("code") or "other")
         severity = entry.get("severity")
+        action_code, action_path = _deep_scope_action(entry.get("scope"), project.id)
         items.append(
             HealthCheckItem(
                 code=f"deep.{code}",
@@ -1171,6 +1196,8 @@ async def build_deep_report(
                 source="deep_ai",
                 title=str(entry.get("title") or "").strip()[:200] or None,
                 detail=str(entry.get("detail") or "").strip()[:500] or None,
+                action_code=action_code,
+                action_path=action_path,
                 params={},
             )
         )

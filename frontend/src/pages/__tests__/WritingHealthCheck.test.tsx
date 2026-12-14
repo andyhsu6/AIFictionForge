@@ -1,5 +1,5 @@
 import { App } from 'antd';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../theme/ThemeProvider';
@@ -69,6 +69,7 @@ describe('WritingHealthCheck', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('zh');
     healthCheckApiMock.quick.mockReset();
+    healthCheckApiMock.deep.mockReset();
     apiMock.post.mockReset();
     apiMock.get.mockReset();
     healthCheckApiMock.quick.mockResolvedValue({
@@ -238,4 +239,62 @@ describe('WritingHealthCheck', () => {
     fireEvent.click(screen.getByText('技术详情 (1)'));
     expect(await screen.findByText('有内容被重复塞进了提示词')).toBeInTheDocument();
   });
+
+  it('passes deep item action paths through so each card links to its own scope page', async () => {
+    healthCheckApiMock.deep.mockResolvedValue({
+      items: [
+        {
+          code: 'deep.style_rule_conflict',
+          severity: 'yellow',
+          params: {},
+          source: 'deep_ai',
+          title: '两条规则要求相反',
+          detail: '一条要求长句，另一条要求短句。',
+          action_code: 'actions.open_writing_rules',
+          action_path: '/prompt-templates?tab=overlays&projectId=p1',
+        },
+        {
+          code: 'deep.other',
+          severity: 'yellow',
+          params: {},
+          source: 'deep_ai',
+          title: '两处要求都过于笼统',
+          detail: '无法归入具体作用域。',
+          action_code: null,
+          action_path: null,
+        },
+      ],
+      checked_scopes: ['style', 'overlays'],
+      notes: [],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/project/p1/health-check']}>
+        <App>
+          <ThemeProvider>
+            <Routes>
+              <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+              <Route path="*" element={<LocationView />} />
+            </Routes>
+          </ThemeProvider>
+        </App>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /深度冲突体检/ }));
+
+    const scopeLink = await screen.findByRole('button', { name: '去写作规范' });
+    expect(screen.getAllByText('让 AI 帮我改')).toHaveLength(2);
+
+    const noPathCard = screen
+      .getByText('两处要求都过于笼统')
+      .closest('.ant-card') as HTMLElement;
+    expect(noPathCard.textContent ?? '').toContain('让 AI 帮我改');
+    expect(within(noPathCard).queryByRole('button', { name: '去写作规范' })).toBeNull();
+
+    fireEvent.click(scopeLink);
+    expect(await screen.findByTestId('location')).toHaveTextContent(
+      /^\/prompt-templates\?tab=overlays&projectId=p1$/,
+    );
+  }, 20000);
 });

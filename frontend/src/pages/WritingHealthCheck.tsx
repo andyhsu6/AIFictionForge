@@ -289,6 +289,9 @@ export default function WritingHealthCheck() {
                 key={`deep-${item.code}-${index}`}
                 item={item}
                 projectId={projectId ?? ''}
+                onClickAction={
+                  item.action_path ? () => navigateAction(item.action_path) : undefined
+                }
                 extra={
                   <Button
                     size="small"

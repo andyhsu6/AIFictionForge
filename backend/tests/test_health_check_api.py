@@ -51,7 +51,7 @@ from app.schemas.health_check import (
     REQUIRED_EVIDENCE_FIELDS,
 )
 from app.services.chapter_context_service import extract_world_hard_limits
-from app.services.health_check_service import _overall_status
+from app.services.health_check_service import _deep_validator, _overall_status
 from app.services.lexicon_service import invalidate_lexicon_caches
 
 USER_ID = "user-health-check"
@@ -913,6 +913,114 @@ async def test_deep_success_only_carries_model_text(harness):
     assert payload["items"][0]["code"] == "deep.style_rule_conflict"
     assert payload["items"][0]["title"] == "Rules conflict"
     assert payload["checked_scopes"] == ["style", "overlays"]
+
+
+async def test_deep_maps_each_valid_scope_to_action_path(harness):
+    """四种合法 scope 按白名单映射到直达路径；大小写与首尾空格需规范化。"""
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    AIServiceHolder["ai"] = StubAIService(
+        payload={
+            "items": [
+                {
+                    "code": "style_rule_conflict",
+                    "severity": "yellow",
+                    "title": "World rule conflict",
+                    "scope": "world_rules",
+                },
+                {
+                    "code": "vague_instruction",
+                    "severity": "red",
+                    "title": "Style too vague",
+                    "scope": " Style ",
+                },
+                {
+                    "code": "other",
+                    "severity": "yellow",
+                    "title": "Overlay conflict",
+                    "scope": "overlays",
+                },
+                {
+                    "code": "other",
+                    "severity": "yellow",
+                    "title": "Lexicon conflict",
+                    "scope": "lexicon",
+                },
+            ],
+            "checked_scopes": ["style", "world_rules", "overlays", "lexicon"],
+        }
+    )
+    async with harness.client() as client:
+        resp = await client.post(_base_url("deep"), json={"ui_language": "en"})
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["items"]
+    assert [(item["action_code"], item["action_path"]) for item in items] == [
+        ("actions.open_world_setting", "world-setting"),
+        ("actions.open_writing_styles", "writing-styles"),
+        (
+            "actions.open_writing_rules",
+            f"/prompt-templates?tab=overlays&projectId={PROJECT_ID}",
+        ),
+        ("actions.open_lexicon_config", "lexicon-config"),
+    ]
+
+
+async def test_deep_unknown_or_missing_scope_falls_back_to_none(harness):
+    """未知/非字符串/缺失 scope 一律优雅回退 None，不触发重试或 502。"""
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    stub = StubAIService(
+        payload={
+            "items": [
+                {
+                    "code": "other",
+                    "severity": "yellow",
+                    "title": "Unknown scope",
+                    "scope": "system_prompt",
+                },
+                {
+                    "code": "other",
+                    "severity": "yellow",
+                    "title": "List scope",
+                    "scope": ["style"],
+                },
+                {
+                    "code": "other",
+                    "severity": "yellow",
+                    "title": "Null scope",
+                    "scope": None,
+                },
+                {
+                    "code": "other",
+                    "severity": "yellow",
+                    "title": "Missing scope",
+                },
+            ],
+            "checked_scopes": ["style"],
+        }
+    )
+    AIServiceHolder["ai"] = stub
+    async with harness.client() as client:
+        resp = await client.post(_base_url("deep"), json={"ui_language": "en"})
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["items"]
+    assert len(items) == 4
+    assert all(
+        item["action_code"] is None and item["action_path"] is None for item in items
+    )
+    assert stub.calls == 1
+
+
+def test_deep_validator_never_rejects_illegal_scope():
+    """校验器不得碰 scope：非法/缺失 scope 不能触发解析重试。"""
+    _deep_validator(
+        {
+            "items": [
+                {"severity": "yellow", "title": "占位标题", "scope": "system_prompt"},
+                {"severity": "yellow", "title": "占位标题", "scope": ["style"]},
+                {"severity": "yellow", "title": "占位标题", "scope": None},
+                {"severity": "red", "title": "占位标题"},
+            ]
+        }
+    )
 
 
 async def test_tune_plan_parse_failure_returns_registered_502(harness):
