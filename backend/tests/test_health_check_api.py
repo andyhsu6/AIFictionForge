@@ -1503,3 +1503,243 @@ def test_quick_item_codes_and_blocks_have_zh_en_i18n():
     assert block_keys == set(prompt_templates["inspector"]["blocks"])
     assert "unknown" in locales["zh"]["blocks"]
     assert "unknown" in locales["en"]["blocks"]
+
+
+# ---------------------------------------------------------------------------
+# 8. 异常超长章节与通用预设文风（issue #413）
+# ---------------------------------------------------------------------------
+
+
+async def _replace_chapters(
+    session_factory,
+    rows: list[tuple[int, str, Optional[int]]],
+) -> list[int]:
+    """重建章节行并返回建库顺序的 id；第三列为可选的陈旧 ``word_count``。"""
+    from sqlalchemy import delete
+
+    async with session_factory() as db:
+        await db.execute(delete(Chapter))
+        ids: list[int] = []
+        for number, content, word_count in rows:
+            chapter = Chapter(
+                project_id=PROJECT_ID,
+                chapter_number=number,
+                title=f"占位章节{number}",
+                content=content,
+                word_count=len(content) if word_count is None else word_count,
+            )
+            db.add(chapter)
+            await db.flush()
+            ids.append(chapter.id)
+        await db.commit()
+    return ids
+
+
+async def _bind_style(session_factory, **style_fields: Any) -> None:
+    """替换唯一绑定文风（先清空旧绑定与旧行，避免唯一约束干扰）。"""
+    from sqlalchemy import delete
+
+    async with session_factory() as db:
+        await db.execute(delete(ProjectDefaultStyle))
+        await db.execute(delete(WritingStyle))
+        style = WritingStyle(name="占位文风", prompt_content="占位文风原文。", **style_fields)
+        db.add(style)
+        await db.flush()
+        db.add(ProjectDefaultStyle(project_id=PROJECT_ID, style_id=style.id))
+        await db.commit()
+
+
+async def _seed_all_clear_project(session_factory) -> None:
+    """除「通用预设文风」外全部达标的项目：用于验证 info 条目不影响总览灯色。"""
+    await _seed_project(
+        session_factory,
+        world_rules="【硬红线】占位禁区条目。",
+        chapters=[(1, "占位正文。")],
+    )
+    async with session_factory() as db:
+        project = await db.get(Project, PROJECT_ID)
+        project.world_time_period = "占位时代"
+        project.world_location = "占位地点"
+        project.world_atmosphere = "占位氛围"
+        chapter = (
+            await db.execute(select(Chapter).where(Chapter.project_id == PROJECT_ID))
+        ).scalar_one()
+        chapter.expansion_plan = json.dumps(
+            {"character_focus": ["占位角色甲"]},
+            ensure_ascii=False,
+        )
+        db.add(Character(project_id=PROJECT_ID, name="占位角色甲"))
+        db.add(Outline(project_id=PROJECT_ID, title="占位大纲", order_index=1))
+        db.add(
+            ProjectLexiconConfig(
+                project_id=PROJECT_ID,
+                enabled_rule_keys=None,
+                disabled_ban_refs=[],
+                extra_ban_refs=[],
+                extra_forbidden_terms=["占位违和词"],
+                exempt_terms=[],
+                script_mode="zh-Hans",
+                enable_style_warnings=True,
+            )
+        )
+        await db.commit()
+
+
+async def test_quick_oversized_thresholds_and_bounds(harness):
+    await _seed_project(harness.session_factory)
+
+    cases = [
+        (15_000, None),
+        (15_001, ("yellow", 15_000)),
+        (50_000, ("yellow", 15_000)),
+        (50_001, ("red", 50_000)),
+    ]
+    async with harness.client() as client:
+        for chars, expected in cases:
+            await _replace_chapters(
+                harness.session_factory, [(1, "文" * chars, None)]
+            )
+            payload = await _quick(client)
+            item = _find(payload, "chapters.oversized")
+            if expected is None:
+                assert item is None, f"{chars} 字不应触发"
+                continue
+            severity, threshold = expected
+            assert item is not None, f"{chars} 字应触发"
+            assert item["severity"] == severity
+            assert item["params"]["threshold"] == threshold
+            assert item["params"]["max_chars"] == chars
+            assert item["params"]["total"] == 1
+            evidence_chapters = item["evidence"]["chapters"]
+            assert len(evidence_chapters) == 1
+            assert evidence_chapters[0]["char_count"] == chars
+            assert evidence_chapters[0]["hit_count"] == 0
+
+        ids = await _replace_chapters(
+            harness.session_factory,
+            [(n, "文" * (20_000 + n * 1_000), None) for n in range(1, 9)],
+        )
+        payload = await _quick(client)
+
+    item = _find(payload, "chapters.oversized")
+    assert item is not None and item["severity"] == "yellow"
+    assert item["params"]["total"] == 8
+    assert item["params"]["max_chars"] == 28_000
+    evidence_chapters = item["evidence"]["chapters"]
+    assert len(evidence_chapters) == 5
+    assert item["evidence"]["more_chapters"] == 3
+    char_counts = [entry["char_count"] for entry in evidence_chapters]
+    assert char_counts == sorted(char_counts, reverse=True)
+    assert char_counts == [28_000, 27_000, 26_000, 25_000, 24_000]
+    assert item["action_code"] == "actions.open_oversized_chapters"
+    assert item["action_path"] == f"chapters?chapterId={ids[-1]}"
+
+
+async def test_quick_oversized_uses_live_content_length_not_stale_word_count(harness):
+    await _seed_project(harness.session_factory)
+    ids = await _replace_chapters(
+        harness.session_factory,
+        [(1, "", 80_000), (2, "字" * 60_000, 100)],
+    )
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "chapters.oversized")
+    assert item is not None and item["severity"] == "red"
+    assert item["params"]["total"] == 1
+    evidence_chapters = item["evidence"]["chapters"]
+    assert len(evidence_chapters) == 1
+    assert evidence_chapters[0]["chapter_number"] == 2
+    assert evidence_chapters[0]["char_count"] == 60_000
+    assert item["action_path"] == f"chapters?chapterId={ids[1]}"
+
+
+async def test_quick_style_is_preset_info_and_exclusions(harness):
+    from sqlalchemy import delete
+
+    await _seed_all_clear_project(harness.session_factory)
+    await _bind_style(
+        harness.session_factory,
+        user_id=None,
+        style_type="preset",
+        preset_id=None,
+        profile_json=None,
+    )
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "setup.style_is_preset")
+    assert item is not None
+    assert item["severity"] == "info"
+    assert item["evidence"]["missing_target"] == "custom_writing_style"
+    assert item["action_code"] == "actions.open_writing_styles"
+    assert item["action_path"] == "writing-styles"
+    assert payload["overall_status"] == "green"
+
+    # 自定义文风：不再提示。
+    await _bind_style(
+        harness.session_factory,
+        user_id=USER_ID,
+        style_type="custom",
+        preset_id=None,
+        profile_json=None,
+    )
+    async with harness.client() as client:
+        assert _find(await _quick(client), "setup.style_is_preset") is None
+
+    # 画像行（preset_id 前缀）：不再提示。
+    await _bind_style(
+        harness.session_factory,
+        user_id=USER_ID,
+        style_type="custom",
+        preset_id=f"profile:{PROJECT_ID}",
+        profile_json=None,
+    )
+    async with harness.client() as client:
+        assert _find(await _quick(client), "setup.style_is_preset") is None
+
+    # 带 profile_json 的预设文风：已有本书画像，不再提示。
+    await _bind_style(
+        harness.session_factory,
+        user_id=None,
+        style_type="preset",
+        preset_id=None,
+        profile_json=json.dumps({"version": 1}),
+    )
+    async with harness.client() as client:
+        assert _find(await _quick(client), "setup.style_is_preset") is None
+
+    # 存在至少 1 条启用中的 overlay：已有本项目规范，不再提示。
+    await _bind_style(
+        harness.session_factory,
+        user_id=None,
+        style_type="preset",
+        preset_id=None,
+        profile_json=None,
+    )
+    async with harness.session_factory() as db:
+        db.add(
+            ProjectPromptOverlay(
+                project_id=PROJECT_ID,
+                user_id=USER_ID,
+                scope="chapter_generation",
+                title="占位规则",
+                content="占位规则正文。",
+                is_active=True,
+                sort_order=0,
+            )
+        )
+        await db.commit()
+    async with harness.client() as client:
+        assert _find(await _quick(client), "setup.style_is_preset") is None
+
+    # 冷启动无正文：不提示。
+    async with harness.session_factory() as db:
+        await db.execute(delete(Chapter))
+        await db.commit()
+    async with harness.client() as client:
+        payload = await _quick(client)
+    assert payload["mode"] == "cold_start"
+    assert _find(payload, "setup.style_is_preset") is None
