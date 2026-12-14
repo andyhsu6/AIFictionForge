@@ -6,7 +6,8 @@
 - ``code`` 采用 ``<area>.<slug>`` 形式，前端命名空间为 ``healthCheck``，
   查表键为 ``items.<area>.<slug>``；新增 code 必须同步 ``zh``/``en`` 两份文案。
 - 灯色只由严重度决定：任意 ``red`` → 总览红；否则任意 ``yellow`` → 总览黄；
-  否则总览绿。``info``（工程诊断）不参与总览，前端折叠进「技术详情」区。
+  否则总览绿。``info`` 不参与总览：``prompt.*`` 的 ``info`` 条目前端折叠进「技术详情」区，
+  非 ``prompt.*`` 的 ``info`` 条目（如 ``setup.style_is_preset``）在主列表展示但不影响总览。
   前端不参与判定。
 """
 from __future__ import annotations
@@ -40,18 +41,30 @@ EvidenceMissingTarget = Literal[
     "writing_style",
     "characters",
     "outline",
+    "custom_writing_style",
 ]
 EvidenceReason = Literal["inspector_error"]
 
 
 class EvidenceChapterRef(BaseModel):
-    """单章证据：章 id、章号、标题与命中数（≤3 条样例）。"""
+    """单章证据：章 id、章号、标题与命中数（≤3 条样例）或实时字数。
+
+    章节既可因词条命中而进证据（``hit_count``），也可因篇幅异常过长而进证据
+    （``char_count`` 为实时正文字数）；两者至少提供其一。
+    """
 
     chapter_id: str
     chapter_number: int
     title: str = ""
-    hit_count: int = Field(ge=1)
+    hit_count: int = Field(default=0, ge=0)
+    char_count: Optional[int] = Field(default=None, ge=1)
     samples: list[str] = Field(default_factory=list, max_length=3)
+
+    @model_validator(mode="after")
+    def _require_hit_or_chars(self) -> "EvidenceChapterRef":
+        if self.hit_count < 1 and self.char_count is None:
+            raise ValueError("EvidenceChapterRef 至少需要 hit_count >= 1 或 char_count >= 1")
+        return self
 
 
 class EvidenceTermChapterRef(BaseModel):
@@ -128,6 +141,7 @@ class HealthCheckEvidence(BaseModel):
 #: 逐 code 的**必填证据字段**：非空只是第一道门，必须点名“要能核对的那几个字段”。
 #: 设定类（setup.* / lexicon.rules_not_enabled）只要求定位符 missing_target。
 REQUIRED_EVIDENCE_FIELDS: dict[str, tuple[str, ...]] = {
+    "chapters.oversized": ("chapters",),
     "lexicon.genre_hits": ("chapters", "terms"),
     "lexicon.style_warnings": ("chapters",),
     "lexicon.script_mixed": ("chapters",),
@@ -144,6 +158,7 @@ REQUIRED_EVIDENCE_FIELDS: dict[str, tuple[str, ...]] = {
     "setup.world_missing": ("missing_target",),
     "setup.ban_zone_missing": ("missing_target",),
     "setup.style_missing": ("missing_target",),
+    "setup.style_is_preset": ("missing_target",),
     "setup.characters_missing": ("missing_target",),
     "setup.outline_missing": ("missing_target",),
 }

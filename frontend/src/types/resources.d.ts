@@ -1905,6 +1905,7 @@ export default interface Resources {
       "open_characters": "去角色库",
       "open_lexicon_config": "去词库配置",
       "open_outline": "去写大纲",
+      "open_oversized_chapters": "去查看章节",
       "open_prompt_inspector": "去透视台查看",
       "open_world_setting": "去世界设定",
       "open_writing_styles": "去选文风"
@@ -1939,12 +1940,14 @@ export default interface Resources {
       "requestFailed": "请求失败，请稍后再试"
     },
     "evidence": {
+      "chapterCharsTag": "第 {{number}} 章（{{chars}} 字）",
       "chapterLabel": "第 {{number}} 章",
       "chapterTag": "第 {{number}} 章（{{hits}} 处）",
       "excessChars": "超出 {{total}} 字",
       "missing": {
         "ban_zone": "缺：写作禁区",
         "characters": "缺：角色",
+        "custom_writing_style": "当前：通用默认文风",
         "lexicon_rules": "缺：题材规则",
         "outline": "缺：大纲",
         "world_setting": "缺：世界设定",
@@ -1966,6 +1969,12 @@ export default interface Resources {
         "over_limit": {
           "hint": "超出部分不会在每章动笔前提醒，建议精简",
           "title": "写作禁区超出上限：{{used}} / {{limit}} 字"
+        }
+      },
+      "chapters": {
+        "oversized": {
+          "hint": "单章超过 {{threshold}} 字，可能是导入拆章漏切或合章过长；建议拆分后再分析或续写",
+          "title": "有 {{total}} 章篇幅异常过长（最长 {{max_chars}} 字）"
         }
       },
       "characters": {
@@ -2037,6 +2046,10 @@ export default interface Resources {
         "outline_missing": {
           "hint": "先有大纲再写正文，AI 才不会跑偏",
           "title": "还没有大纲"
+        },
+        "style_is_preset": {
+          "hint": "通用预设偏泛化，建议从已写正文提取本书专属文风，或补充几条写作规范",
+          "title": "当前仍在使用系统通用预设文风"
         },
         "style_missing": {
           "hint": "选一个文风，叙述节奏才稳定",

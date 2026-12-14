@@ -37,6 +37,13 @@ const OVERALL_COLOR: Record<
   red: 'error',
 };
 
+/**
+ * 技术详情只收拢透视台类 ``info``；非 ``prompt.*`` 的 ``info``（如「仍在使用通用预设文风」）
+ * 是给作者的可行动提示，必须留在主列表且不影响总览灯色。
+ */
+const isTechnicalInfo = (item: HealthCheckItem) =>
+  item.severity === 'info' && item.code.startsWith('prompt.');
+
 interface HealthCheckLocationState {
   prefillFeedback?: string;
   contextHint?: string;
@@ -146,12 +153,12 @@ export default function WritingHealthCheck() {
       (a, b) => (rank[a.severity] ?? 99) - (rank[b.severity] ?? 99),
     );
   }, [quick]);
-  const actionableItems = useMemo(
-    () => items.filter((item) => item.severity !== 'info'),
+  const mainItems = useMemo(
+    () => items.filter((item) => !isTechnicalInfo(item)),
     [items],
   );
-  const infoItems = useMemo(
-    () => items.filter((item) => item.severity === 'info'),
+  const technicalItems = useMemo(
+    () => items.filter(isTechnicalInfo),
     [items],
   );
   const redCount = items.filter((item) => item.severity === 'red').length;
@@ -230,15 +237,15 @@ export default function WritingHealthCheck() {
             <Text type="secondary" style={{ fontSize: 12 }}>
               {t('page.summary.actionable', { red: redCount, yellow: yellowCount })}
             </Text>
-            {infoItems.length ? (
+            {technicalItems.length ? (
               <Text type="secondary" style={{ fontSize: 12 }}>
-                {t('page.summary.info', { total: infoItems.length })}
+                {t('page.summary.info', { total: technicalItems.length })}
               </Text>
             ) : null}
           </Space>
         ) : null}
 
-        {actionableItems.map((item, index) => (
+        {mainItems.map((item, index) => (
           <HealthCheckItemCard
             key={`${item.code}-${index}`}
             item={item}
@@ -251,14 +258,14 @@ export default function WritingHealthCheck() {
           />
         ))}
 
-        {infoItems.length ? (
+        {technicalItems.length ? (
           <Collapse
             size="small"
             items={[
               {
                 key: 'technical-details',
-                label: t('page.technicalDetails', { total: infoItems.length }),
-                children: infoItems.map((item, index) => (
+                label: t('page.technicalDetails', { total: technicalItems.length }),
+                children: technicalItems.map((item, index) => (
                   <HealthCheckItemCard
                     key={`info-${item.code}-${index}`}
                     item={item}

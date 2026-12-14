@@ -93,6 +93,9 @@ TRIGGER_PRIORITY: dict[str, int] = {
 }
 #: 里程碑间隔（每多写 N 章提醒一次）。
 MILESTONE_STEP = 5
+#: 单章异常超长的提醒阈值 / 红灯阈值（按实时正文字数计算，不信任陈旧 word_count）。
+OVERSIZED_CHAPTER_WARN_CHARS = 15_000
+OVERSIZED_CHAPTER_RED_CHARS = 50_000
 
 VALID_OVERLAY_SCOPES = (
     "chapter_generation",
@@ -831,6 +834,65 @@ def _world_is_empty(project: Project) -> bool:
     )
 
 
+def _oversized_chapter_item(written: Sequence[Chapter]) -> Optional[HealthCheckItem]:
+    """单章篇幅异常过长：按实时正文字数判定，绝不信陈旧 ``word_count``。"""
+    rows: list[tuple[int, Chapter]] = []
+    for chapter in written:
+        chars = len((chapter.content or "").strip())
+        if chars > OVERSIZED_CHAPTER_WARN_CHARS:
+            rows.append((chars, chapter))
+    if not rows:
+        return None
+    rows.sort(key=lambda row: (-row[0], int(row[1].chapter_number)))
+    max_chars = rows[0][0]
+    severity: HealthSeverity = (
+        "red" if max_chars > OVERSIZED_CHAPTER_RED_CHARS else "yellow"
+    )
+    threshold = (
+        OVERSIZED_CHAPTER_RED_CHARS
+        if severity == "red"
+        else OVERSIZED_CHAPTER_WARN_CHARS
+    )
+    return _item(
+        "chapters.oversized",
+        severity,
+        evidence=HealthCheckEvidence(
+            chapters=[
+                EvidenceChapterRef(
+                    chapter_id=str(chapter.id),
+                    chapter_number=int(chapter.chapter_number),
+                    title=chapter.title or "",
+                    hit_count=0,
+                    char_count=chars,
+                    samples=[],
+                )
+                for chars, chapter in rows[:5]
+            ],
+            more_chapters=max(0, len(rows) - 5),
+        ),
+        action_code="actions.open_oversized_chapters",
+        action_path=f"chapters?chapterId={rows[0][1].id}",
+        total=len(rows),
+        max_chars=max_chars,
+        threshold=threshold,
+    )
+
+
+def _is_generic_preset_style(style: Optional[WritingStyle]) -> bool:
+    """``_style_write_gate`` 拒绝 ``preset`` 的文风在读取侧的镜像判定。
+
+    与 gate 的差别仅在于判定顺序（gate 先看 preset 条件，这里先看画像/画像行）：
+    当前两者对同一批行等价；若未来 gate 调整顺序，需同步复核本函数。
+    """
+    if style is None:
+        return False
+    if (style.profile_json or "").strip():
+        return False
+    if is_profile_preset_id(style.preset_id) or parse_volume_preset_id(style.preset_id) is not None:
+        return False
+    return style.user_id is None or (style.style_type or "") == "preset"
+
+
 async def build_quick_report(
     db: AsyncSession, user_id: str, project: Project
 ) -> QuickHealthCheckResponse:
@@ -860,6 +922,11 @@ async def build_quick_report(
     # 4. 写作禁区容量与世界规则总长。
     items.extend(_ban_zone_items(project))
 
+    # 4b. 异常超长章节（按实时正文字数，不信任陈旧 word_count）。
+    oversized = _oversized_chapter_item(written)
+    if oversized is not None:
+        items.append(oversized)
+
     # 5. 设定完整度。
     if _world_is_empty(project):
         items.append(
@@ -881,6 +948,7 @@ async def build_quick_report(
                 action_path="world-setting",
             )
         )
+    active_overlays = await _active_overlays(db, project.id)
     has_style, style = await _default_style_row(db, project.id)
     if not has_style or style is None:
         items.append(
@@ -888,6 +956,16 @@ async def build_quick_report(
                 "setup.style_missing",
                 "yellow",
                 evidence=HealthCheckEvidence(missing_target="writing_style"),
+                action_code="actions.open_writing_styles",
+                action_path="writing-styles",
+            )
+        )
+    elif written and _is_generic_preset_style(style) and not active_overlays:
+        items.append(
+            _item(
+                "setup.style_is_preset",
+                "info",
+                evidence=HealthCheckEvidence(missing_target="custom_writing_style"),
                 action_code="actions.open_writing_styles",
                 action_path="writing-styles",
             )
@@ -928,7 +1006,7 @@ async def build_quick_report(
         ban_zone_limit=BAN_ZONE_LIMIT,
         world_rules_chars=len((project.world_rules or "").strip()),
         world_rules_limit=WORLD_RULES_FRONT_LIMIT,
-        active_overlays=len(await _active_overlays(db, project.id)),
+        active_overlays=len(active_overlays),
         characters=len(characters),
         has_outline=has_outline,
         has_default_style=bool(has_style and style is not None),

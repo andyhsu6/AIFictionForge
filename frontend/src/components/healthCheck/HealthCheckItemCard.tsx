@@ -116,10 +116,15 @@ export default function HealthCheckItemCard({
                       style={{ cursor: 'pointer' }}
                       onClick={() => openChapter(chapter.chapter_id)}
                     >
-                      {t('evidence.chapterTag', {
-                        number: chapter.chapter_number,
-                        hits: chapter.hit_count,
-                      })}
+                      {chapter.char_count != null
+                        ? t('evidence.chapterCharsTag', {
+                            number: chapter.chapter_number,
+                            chars: chapter.char_count,
+                          })
+                        : t('evidence.chapterTag', {
+                            number: chapter.chapter_number,
+                            hits: chapter.hit_count,
+                          })}
                     </Tag>
                     {chapter.samples.map((sample) => (
                       <Tag key={`${chapter.chapter_id}-${sample}`}>

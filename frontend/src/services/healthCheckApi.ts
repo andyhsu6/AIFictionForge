@@ -25,6 +25,7 @@ export interface EvidenceChapterRef {
   chapter_number: number;
   title: string;
   hit_count: number;
+  char_count?: number | null;
   samples: string[];
 }
 
@@ -46,7 +47,8 @@ export type EvidenceMissingTarget =
   | 'ban_zone'
   | 'writing_style'
   | 'characters'
-  | 'outline';
+  | 'outline'
+  | 'custom_writing_style';
 
 export interface EvidenceInspectorLink {
   project_id: string;
