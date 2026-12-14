@@ -43,7 +43,7 @@ export default function WorldSetting() {
 
   // 三字段在章节生成时仅注入前 WORLD_EXTRA_FIELD_INJECT_LIMIT 字，编辑时实时提示
   const renderInjectCapExtra = (value?: string) => {
-    const length = (value || '').trim().length;
+    const length = Array.from((value || '').trim()).length;
     if (length > WORLD_EXTRA_FIELD_INJECT_LIMIT) {
       return (
         <Typography.Text type="warning" style={{ fontSize: 12 }}>
