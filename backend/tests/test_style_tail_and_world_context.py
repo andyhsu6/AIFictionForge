@@ -104,6 +104,42 @@ def test_world_extra_fields_use_300_char_limit_and_prompt_aligns(caplog):
     assert "world_location" not in warnings
 
 
+@pytest.mark.parametrize("genre", ["都市现实", "现代悬疑", "", None])
+def test_build_world_context_is_genre_neutral_for_non_cultivation(genre):
+    project = SimpleNamespace(
+        genre=genre,
+        world_rules="占位世界规则。",
+        world_atmosphere="占位氛围。",
+        world_location="占位地点。",
+        world_time_period="占位时代。",
+    )
+    ctx = _build_world_context(project)
+
+    assert ctx is not None
+    assert "核心世界规则：" in ctx
+    assert "硬边界" in ctx
+    assert "原句照抄" in ctx
+    assert "力量体系" not in ctx
+    assert "境界标签" not in ctx
+
+
+@pytest.mark.parametrize("genre", ["玄幻", "古典仙侠", "传统武侠"])
+def test_build_world_context_appends_cultivation_note_only_for_matching_genres(genre):
+    project = SimpleNamespace(
+        genre=genre,
+        world_rules="占位世界规则。",
+        world_atmosphere="占位氛围。",
+        world_location="占位地点。",
+        world_time_period="占位时代。",
+    )
+    ctx = _build_world_context(project)
+
+    assert ctx is not None
+    assert "核心世界规则：" in ctx
+    assert "原句照抄" in ctx
+    assert "境界标签" in ctx
+
+
 def test_world_context_built_and_appended():
     project = SimpleNamespace(
         world_rules="本世界为中武体系，严禁出现修仙灵气。",
