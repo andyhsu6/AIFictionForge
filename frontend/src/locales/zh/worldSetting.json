@@ -36,6 +36,8 @@
   "editWorld": {
     "atmospherePlaceholder": "描述故事的整体氛围和基调...",
     "atmosphereRequired": "请输入氛围设定",
+    "injectCapHint": "章节正文生成时最多注入前 {{limit}} 字",
+    "injectCapWarning": "当前已超出 {{limit}} 字，正文生成时超出部分将被截断",
     "locationPlaceholder": "描述故事发生的地理位置和环境...",
     "locationRequired": "请输入地点设定",
     "rulesPlaceholder": "描述这个世界的特殊规则和设定...",

@@ -167,7 +167,7 @@ class PromptService:
 
 <output priority="P0">
 【输出格式】
-生成包含以下四个字段的JSON对象，每个字段300-500字：
+生成包含以下四个字段的JSON对象：time_period、location、atmosphere 三个字段各 180-300 字（超出 300 字将在章节生成时截断），rules 为 300-600 字：
 
 1. **time_period**（时间背景与社会状态）
    - 根据类型设定合适规模的时间背景
@@ -204,10 +204,10 @@ class PromptService:
 
 【JSON示例】
 {{
-  "time_period": "时间背景与社会状态的详细描述（300-500字）",
-  "location": "空间环境与地理特征的详细描述（300-500字）",
-  "atmosphere": "感官体验与情感基调的详细描述（300-500字）",
-  "rules": "世界规则与社会结构的详细描述（300-500字）"
+  "time_period": "时间背景与社会状态的详细描述（180-300字）",
+  "location": "空间环境与地理特征的详细描述（180-300字）",
+  "atmosphere": "感官体验与情感基调的详细描述（180-300字）",
+  "rules": "世界规则与社会结构的详细描述（300-600字）"
 }}
 </output>
 
@@ -791,6 +791,12 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 【所有角色信息】
 {characters_info}
 </characters>
+
+<foreshadow_reminders priority="P1">
+【伏笔提醒】
+{foreshadow_reminders}
+若有待回收或即将到期的伏笔，请在续写大纲中自然安排推进或回收，避免遗忘或断线。
+</foreshadow_reminders>
 
 <user_input priority="P0">
 【用户输入】
@@ -2662,6 +2668,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
             "previous_chapter_summary",
             "recent_chapters_context",
             "continuation_point",
+            "foreshadow_reminders",
         ):
             token = "{" + optional_placeholder + "}"
             if token in template and optional_placeholder not in kwargs:
@@ -2939,6 +2946,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
             "world_context",
             "previous_context",
             "project_world_rules",
+            "foreshadow_reminders",
         }
     )
     # 不经 .format 渲染的模板：正文里的花括号是字面量，只校验语法合法性。
@@ -3125,10 +3133,11 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                 "name": "大纲续写",
                 "category": "大纲生成",
                 "description": "基于已有章节续写大纲",
-                "parameters": ["title", "theme", "genre", "narrative_perspective", "chapter_count", "time_period", 
-                             "location", "atmosphere", "rules", "characters_info", "current_chapter_count", 
-                             "all_chapters_brief", "recent_plot", "memory_context", 
-                             "plot_stage_instruction", "start_chapter", "end_chapter", "story_direction", "requirements"]
+                "parameters": ["title", "theme", "genre", "narrative_perspective", "chapter_count",
+                               "time_period", "location", "atmosphere", "rules", "recent_outlines",
+                               "characters_info", "foreshadow_reminders", "current_chapter_count",
+                               "plot_stage_instruction", "start_chapter", "end_chapter",
+                               "story_direction", "requirements"]
             },
             "CHAPTER_GENERATION": {
                 "name": "章节创作",

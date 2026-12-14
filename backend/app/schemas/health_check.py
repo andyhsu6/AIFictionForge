@@ -44,6 +44,7 @@ EvidenceMissingTarget = Literal[
     "custom_writing_style",
 ]
 EvidenceReason = Literal["inspector_error"]
+WorldFieldKey = Literal["world_time_period", "world_location", "world_atmosphere"]
 
 
 class EvidenceChapterRef(BaseModel):
@@ -115,6 +116,7 @@ class HealthCheckEvidence(BaseModel):
     inspector: Optional[EvidenceInspectorLink] = None
     ban_zone_lines: list[str] = Field(default_factory=list, max_length=5)
     excess_chars: Optional[int] = Field(default=None, ge=0)
+    world_fields: list[WorldFieldKey] = Field(default_factory=list, max_length=3)
     genre: Optional[str] = None
     missing_target: Optional[EvidenceMissingTarget] = None
     reason: Optional[EvidenceReason] = None
@@ -131,6 +133,7 @@ class HealthCheckEvidence(BaseModel):
                 self.inspector is not None,
                 bool(self.ban_zone_lines),
                 self.excess_chars is not None,
+                bool(self.world_fields),
                 bool(self.genre),
                 bool(self.missing_target),
                 bool(self.reason),
@@ -154,6 +157,7 @@ REQUIRED_EVIDENCE_FIELDS: dict[str, tuple[str, ...]] = {
     "prompt.inspect_unavailable": ("reason", "chapter_id"),
     "ban_zone.over_limit": ("ban_zone_lines", "excess_chars"),
     "ban_zone.near_limit": ("ban_zone_lines",),
+    "world_fields.truncated": ("world_fields", "excess_chars"),
     "world_rules.too_long": ("excess_chars",),
     "setup.world_missing": ("missing_target",),
     "setup.ban_zone_missing": ("missing_target",),

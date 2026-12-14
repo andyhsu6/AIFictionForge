@@ -11,12 +11,18 @@ import HealthCheckTriggerBanner from '../components/healthCheck/HealthCheckTrigg
 const { Title, Paragraph } = Typography;
 const { TextArea } = Input;
 
+/** 世界设定三字段的章节注入上限（与后端 `WORLD_EXTRA_FIELD_INJECT_LIMIT` 同口径）。 */
+export const WORLD_EXTRA_FIELD_INJECT_LIMIT = 300;
+
 export default function WorldSetting() {
   const { message } = App.useApp();
   const { t } = useTranslation('worldSetting');
   const { currentProject, setCurrentProject } = useStore();
   const [isEditModalVisible, setIsEditModalVisible] = useState(false);
   const [editForm] = Form.useForm();
+  const editTimePeriod = Form.useWatch('world_time_period', editForm);
+  const editLocation = Form.useWatch('world_location', editForm);
+  const editAtmosphere = Form.useWatch('world_atmosphere', editForm);
   const [isSaving, setIsSaving] = useState(false);
   const [isEditProjectModalVisible, setIsEditProjectModalVisible] = useState(false);
   const [editProjectForm] = Form.useForm();
@@ -34,6 +40,23 @@ export default function WorldSetting() {
   const [isSavingPreview, setIsSavingPreview] = useState(false);
   const [modal, contextHolder] = Modal.useModal();
   const { token } = theme.useToken();
+
+  // 三字段在章节生成时仅注入前 WORLD_EXTRA_FIELD_INJECT_LIMIT 字，编辑时实时提示
+  const renderInjectCapExtra = (value?: string) => {
+    const length = Array.from((value || '').trim()).length;
+    if (length > WORLD_EXTRA_FIELD_INJECT_LIMIT) {
+      return (
+        <Typography.Text type="warning" style={{ fontSize: 12 }}>
+          {t('editWorld.injectCapWarning', { limit: WORLD_EXTRA_FIELD_INJECT_LIMIT })}
+        </Typography.Text>
+      );
+    }
+    return (
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {t('editWorld.injectCapHint', { limit: WORLD_EXTRA_FIELD_INJECT_LIMIT })}
+      </Typography.Text>
+    );
+  };
 
   // AI重新生成世界观
   const handleRegenerate = async () => {
@@ -412,6 +435,7 @@ export default function WorldSetting() {
             label={t('world.timePeriod')}
             name="world_time_period"
             rules={[{ required: true, message: t('editWorld.timeRequired') }]}
+            extra={renderInjectCapExtra(editTimePeriod)}
           >
             <TextArea
               rows={4}
@@ -425,6 +449,7 @@ export default function WorldSetting() {
             label={t('world.location')}
             name="world_location"
             rules={[{ required: true, message: t('editWorld.locationRequired') }]}
+            extra={renderInjectCapExtra(editLocation)}
           >
             <TextArea
               rows={4}
@@ -438,6 +463,7 @@ export default function WorldSetting() {
             label={t('world.atmosphere')}
             name="world_atmosphere"
             rules={[{ required: true, message: t('editWorld.atmosphereRequired') }]}
+            extra={renderInjectCapExtra(editAtmosphere)}
           >
             <TextArea
               rows={4}

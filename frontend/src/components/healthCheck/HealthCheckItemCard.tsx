@@ -234,6 +234,16 @@ export default function HealthCheckItemCard({
               </div>
             ) : null}
 
+            {evidence?.world_fields?.length ? (
+              <div style={{ marginTop: 6 }}>
+                {evidence.world_fields.map((field) => (
+                  <Tag key={field} color={SEVERITY_COLOR[item.severity]}>
+                    {tDynamic(t, `evidence.worldField.${field}`)}
+                  </Tag>
+                ))}
+              </div>
+            ) : null}
+
             {evidence?.excess_chars != null ? (
               <div style={{ marginTop: 6 }}>
                 <Text type="secondary" style={{ fontSize: 12 }}>

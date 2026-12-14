@@ -1959,6 +1959,11 @@ export default interface Resources {
       "moreTerms": "还有 {{total}} 个词",
       "reason": {
         "inspector_error": "这次没能读取提示词内容"
+      },
+      "worldField": {
+        "world_atmosphere": "氛围基调",
+        "world_location": "地理位置",
+        "world_time_period": "时间背景"
       }
     },
     "items": {
@@ -2059,6 +2064,12 @@ export default interface Resources {
         "world_missing": {
           "hint": "先去「世界设定」打底，后面才有护栏",
           "title": "还没有世界观设定"
+        }
+      },
+      "world_fields": {
+        "truncated": {
+          "hint": "章节生成时每个字段最多注入 {{limit}} 字，超出部分不会进入正文，建议精简这些设定",
+          "title": "世界设定有 {{total}} 个字段超长（最长 {{max_chars}} 字）"
         }
       },
       "world_rules": {
@@ -3685,6 +3696,21 @@ export default interface Resources {
       "loadFailed": "加载透视数据失败",
       "modificationInstructions": "修改指令（重写场景）",
       "noAnomalies": "未发现异常",
+      "notes": {
+        "budget_assumed_from_min_window": "未拿到模型真实窗口，预算按最小窗口估算",
+        "content_language_ignored": "当前场景不注入生成语言指令，所选语言不会改变提示词",
+        "estimated_tokens_approximate": "Token 数为本地估算值，非模型真实计费口径",
+        "filter_character_names_override": "角色名过滤名单被项目配置覆盖，按项目名单展示",
+        "legacy_template_blocks": "检测到旧版模板残留区块，展示内容可能与其实际生效范围略有差异",
+        "memory_service_disabled": "透视预览跳过向量检索以保持零开销，实际生成时会按大纲自动召回相关记忆",
+        "modification_instructions_placeholder": "未填写修改要求，重写指令使用占位文本",
+        "plot_analysis_chunked_preview": "正文超长已按自然段切片，此处仅预览首段组装结果",
+        "resume_block_not_modeled": "续写衔接区块未纳入逐块透视，字数统计可能略低于实发",
+        "segment_budget_assumed": "分段处理预算按默认值估算，未使用真实窗口",
+        "selection_defaulted_to_placeholder": "未选择原文片段，局部续写使用占位选中文本",
+        "system_prompt_empty": "本次场景没有系统提示词，全部内容都在用户提示词里"
+      },
+      "notesTitle": "本次预览的说明（降级与近似口径）",
       "overview": "透视概览",
       "project": "项目",
       "projectRequired": "请先选择项目",
@@ -4529,6 +4555,8 @@ export default interface Resources {
     "editWorld": {
       "atmospherePlaceholder": "描述故事的整体氛围和基调...",
       "atmosphereRequired": "请输入氛围设定",
+      "injectCapHint": "章节正文生成时最多注入前 {{limit}} 字",
+      "injectCapWarning": "当前已超出 {{limit}} 字，正文生成时超出部分将被截断",
       "locationPlaceholder": "描述故事发生的地理位置和环境...",
       "locationRequired": "请输入地点设定",
       "rulesPlaceholder": "描述这个世界的特殊规则和设定...",

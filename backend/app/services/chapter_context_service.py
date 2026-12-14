@@ -370,11 +370,26 @@ def extract_world_hard_limits(
     return extracted
 
 
+#: 世界设定三字段（时间背景 / 地理位置 / 氛围基调）的章节注入上限。
+#: 与前端 `WorldSetting.tsx` 的实时提示、体检 `world_fields.truncated` 共用同一口径。
+WORLD_EXTRA_FIELD_INJECT_LIMIT: int = 300
+
+#: 需要追加「境界标签」类提醒的题材关键词（仅命中这些题材才追加，避免都市现实类出戏）。
+_CULTIVATION_WUXIA_GENRE_KEYWORDS: tuple[str, ...] = (
+    "玄幻",
+    "仙侠",
+    "修真",
+    "武侠",
+    "修仙",
+    "洪荒",
+)
+
+
 def _build_world_context(
     project: Project,
     *,
     max_rules_chars: int = 1200,
-    max_extra_chars: int = 240,
+    max_extra_chars: int = WORLD_EXTRA_FIELD_INJECT_LIMIT,
 ) -> Optional[str]:
     """构建精简版世界观与力量边界上下文（供章节正文生成近因注入，防止题材越界）。"""
     parts: List[str] = []
@@ -385,24 +400,43 @@ def _build_world_context(
                 f"⚠️ world_rules 超长截断：{len(rules)} 字 > {max_rules_chars} 字上限，"
                 "尾部规则未注入世界观上下文"
             )
-        parts.append(f"世界规则与力量体系：{rules[:max_rules_chars]}")
+        parts.append(f"核心世界规则：{rules[:max_rules_chars]}")
     atmosphere = (getattr(project, "world_atmosphere", None) or "").strip()
     if atmosphere:
+        if len(atmosphere) > max_extra_chars:
+            logger.warning(
+                f"⚠️ world_atmosphere 超长截断：{len(atmosphere)} 字 > {max_extra_chars} 字上限，"
+                "尾部氛围设定未注入世界观上下文"
+            )
         parts.append(f"氛围基调：{atmosphere[:max_extra_chars]}")
     location = (getattr(project, "world_location", None) or "").strip()
     if location:
+        if len(location) > max_extra_chars:
+            logger.warning(
+                f"⚠️ world_location 超长截断：{len(location)} 字 > {max_extra_chars} 字上限，"
+                "尾部地理设定未注入世界观上下文"
+            )
         parts.append(f"主要地理：{location[:max_extra_chars]}")
     time_period = (getattr(project, "world_time_period", None) or "").strip()
     if time_period:
+        if len(time_period) > max_extra_chars:
+            logger.warning(
+                f"⚠️ world_time_period 超长截断：{len(time_period)} 字 > {max_extra_chars} 字上限，"
+                "尾部时代设定未注入世界观上下文"
+            )
         parts.append(f"时代背景：{time_period[:max_extra_chars]}")
     if not parts:
         return None
-    parts.append(
-        "硬边界：以上世界观、规则体系与距离/比例/等级等参数均为幕后隐性护栏，"
-        "所有能力表现、冲突与细节必须严格落在体系内，严禁引入跨题材设定与词汇；"
-        "同时严禁把设定条文原句照抄进正文，须转化为自然的动作、体感、环境与因果描写，"
-        "非剧情必需时不得反复报具体年龄、成数、比例或境界标签。"
+    tail = (
+        "硬边界：以上世界观设定与规则均为幕后隐性护栏，"
+        "所有人物行动、冲突与细节必须严格落在设定范围内，严禁擅自引入跨题材或设定之外的超常元素；"
+        "同时严禁把设定条文原句照抄进正文，须转化为自然的动作、体感、环境与因果描写。"
     )
+    genre_text = (getattr(project, "genre", None) or "").strip()
+    if any(keyword in genre_text for keyword in _CULTIVATION_WUXIA_GENRE_KEYWORDS):
+        # 仅幻想/修炼类题材才需要克制境界、成数、年龄等标签的反复播报
+        tail += "涉及体系与能力表现时，非剧情必需不得反复报具体年龄、成数、比例或境界标签。"
+    parts.append(tail)
     return "\n".join(parts)
 
 

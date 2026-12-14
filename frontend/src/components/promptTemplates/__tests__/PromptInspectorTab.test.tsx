@@ -240,4 +240,95 @@ describe('PromptInspectorTab', () => {
       expect(axiosMock.post).toHaveBeenCalledTimes(1);
     });
   }, 20000);
+
+  it('dedupes backend notes and renders readable labels without raw codes', async () => {
+    axiosMock.post.mockResolvedValueOnce({
+      data: {
+        ...inspectResponse,
+        notes: [
+          'memory_service_disabled',
+          'estimated_tokens_approximate',
+          'memory_service_disabled',
+        ],
+      },
+    });
+
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText('项目甲')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /开始透视/ }));
+
+    expect(await screen.findByText('本次预览的说明（降级与近似口径）')).toBeInTheDocument();
+    expect(screen.getByText(/透视预览跳过向量检索/)).toBeInTheDocument();
+    expect(screen.getByText(/Token 数为本地估算值/)).toBeInTheDocument();
+    expect(screen.queryByText('memory_service_disabled')).not.toBeInTheDocument();
+    expect(screen.queryByText('estimated_tokens_approximate')).not.toBeInTheDocument();
+    expect(screen.getAllByText(/透视预览跳过向量检索/)).toHaveLength(1);
+
+    cleanup();
+    await i18n.changeLanguage('en');
+    axiosMock.post.mockResolvedValueOnce({
+      data: {
+        ...inspectResponse,
+        notes: [
+          'memory_service_disabled',
+          'estimated_tokens_approximate',
+          'memory_service_disabled',
+        ],
+      },
+    });
+
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText('项目甲')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /开始透视|Inspect/ }));
+
+    expect(await screen.findByText('Notes on this preview')).toBeInTheDocument();
+    expect(screen.getByText(/skips vector retrieval/)).toBeInTheDocument();
+    expect(screen.getByText(/local estimates/)).toBeInTheDocument();
+    const notesAlert = screen.getByText('Notes on this preview').closest('.ant-alert');
+    expect(notesAlert).not.toBeNull();
+    expect(/[\u4e00-\u9fff]/.test(notesAlert?.textContent ?? '')).toBe(false);
+  }, 20000);
+
+  it('hides the notes area when the backend returns no notes', async () => {
+    axiosMock.post.mockResolvedValueOnce({ data: { ...inspectResponse, notes: [] } });
+
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText('项目甲')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /开始透视/ }));
+
+    expect(await screen.findByText('透视概览')).toBeInTheDocument();
+    expect(screen.queryByText('本次预览的说明（降级与近似口径）')).not.toBeInTheDocument();
+  }, 20000);
+
+  it('falls back to the raw text for unknown backend note codes', async () => {
+    axiosMock.post.mockResolvedValueOnce({
+      data: { ...inspectResponse, notes: ['custom_backend_note'] },
+    });
+
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText('项目甲')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /开始透视/ }));
+
+    expect(await screen.findByText('custom_backend_note')).toBeInTheDocument();
+  }, 20000);
 });
