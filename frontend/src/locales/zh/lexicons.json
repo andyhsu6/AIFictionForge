@@ -27,6 +27,8 @@
     "viewDetails": "查看详情"
   },
   "chapterAudit": {
+    "batchExempt": "批量加入豁免（{{total}}）",
+    "batchExemptSuccess": "已批量豁免 {{total}} 个词条",
     "chapter": "第 {{number}} 章",
     "chapters": "按章结果",
     "description": "零 token 扫描全书已写章节，定位跨题材禁词与简繁混写",
@@ -37,6 +39,7 @@
     "flaggedChapters": "有硬伤章节",
     "hardHitCount": "硬禁词 {{count}} 处",
     "noHits": "未检测到命中",
+    "noWarningTerms": "暂无预警词",
     "sampleHits": "命中片段",
     "scanChapter": "扫描本章",
     "scanFailed": "扫描失败",
@@ -51,7 +54,8 @@
     "totalScriptHits": "简繁混写",
     "totalWarnings": "风格预警",
     "warningChapters": "有预警章节",
-    "warningCount": "预警 {{count}} 处"
+    "warningCount": "预警 {{count}} 处",
+    "warningTerms": "预警词清单（风格/软告警）"
   },
   "common": {
     "actions": "操作",

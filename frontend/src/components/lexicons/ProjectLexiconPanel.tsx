@@ -96,6 +96,8 @@ export default function ProjectLexiconPanel({ projectId: projectIdProp }: Projec
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditResult, setAuditResult] = useState<ProjectLexiconScanResponse>();
   const [exemptingTerm, setExemptingTerm] = useState<string>();
+  const [selectedWarningTerms, setSelectedWarningTerms] = useState<string[]>([]);
+  const [batchExempting, setBatchExempting] = useState(false);
 
   const hydrate = useCallback((next: ProjectLexiconConfigResponse) => {
     setAutoMatch(next.enabled_rule_keys === null);
@@ -140,6 +142,7 @@ export default function ProjectLexiconPanel({ projectId: projectIdProp }: Projec
     setAuditLoading(true);
     try {
       setAuditResult(await lexiconApi.scanProject(projectId));
+      setSelectedWarningTerms([]);
     } catch {
       message.error(t('chapterAudit.scanFailed'));
     } finally {
@@ -164,6 +167,22 @@ export default function ProjectLexiconPanel({ projectId: projectIdProp }: Projec
       message.error(t('toast.operationFailed'));
     } finally {
       setExemptingTerm(undefined);
+    }
+  };
+
+  const handleBatchExempt = async () => {
+    if (!projectId || selectedWarningTerms.length === 0) return;
+    setBatchExempting(true);
+    try {
+      const result = await lexiconApi.exemptProjectTermsBatch(projectId, selectedWarningTerms);
+      message.success(t('chapterAudit.batchExemptSuccess', { total: result.added_count }));
+      setSelectedWarningTerms([]);
+      await load(true);
+      await runAudit();
+    } catch {
+      message.error(t('toast.operationFailed'));
+    } finally {
+      setBatchExempting(false);
     }
   };
 
@@ -220,7 +239,7 @@ export default function ProjectLexiconPanel({ projectId: projectIdProp }: Projec
     label: rule.name ? `${rule.name} (${rule.rule_key})` : rule.rule_key,
   }));
 
-  const topTermColumns: TableColumnsType<ProjectLexiconScanTopTerm> = [
+  const buildTermColumns = (countColor: string): TableColumnsType<ProjectLexiconScanTopTerm> => [
     {
       title: t('common.term'),
       dataIndex: 'term',
@@ -228,7 +247,7 @@ export default function ProjectLexiconPanel({ projectId: projectIdProp }: Projec
       render: (term: string, row) => (
         <Space size={4}>
           <span>{term}</span>
-          <Tag color="blue">{row.count}</Tag>
+          <Tag color={countColor}>{row.count}</Tag>
         </Space>
       ),
     },
@@ -259,6 +278,9 @@ export default function ProjectLexiconPanel({ projectId: projectIdProp }: Projec
       ),
     },
   ];
+
+  const topTermColumns = buildTermColumns('blue');
+  const warningTermColumns = buildTermColumns('gold');
 
   const chapterColumns: TableColumnsType<ProjectLexiconScanChapterItem> = [
     {
@@ -539,7 +561,10 @@ export default function ProjectLexiconPanel({ projectId: projectIdProp }: Projec
         title={t('chapterAudit.title')}
         width={1000}
         footer={null}
-        onCancel={() => setAuditOpen(false)}
+        onCancel={() => {
+          setAuditOpen(false);
+          setSelectedWarningTerms([]);
+        }}
         destroyOnHidden
       >
         <Typography.Paragraph type="secondary">{t('chapterAudit.description')}</Typography.Paragraph>
@@ -573,6 +598,35 @@ export default function ProjectLexiconPanel({ projectId: projectIdProp }: Projec
               columns={topTermColumns}
               dataSource={auditResult.top_terms}
               pagination={false}
+              scroll={{ x: 720 }}
+            />
+
+            <Divider orientation="left" orientationMargin={0}>
+              {t('chapterAudit.warningTerms')}
+            </Divider>
+            <Space style={{ marginBottom: 8 }}>
+              <Button
+                type="primary"
+                size="small"
+                icon={<SafetyCertificateOutlined />}
+                loading={batchExempting}
+                disabled={selectedWarningTerms.length === 0}
+                onClick={() => void handleBatchExempt()}
+              >
+                {t('chapterAudit.batchExempt', { total: selectedWarningTerms.length })}
+              </Button>
+            </Space>
+            <Table<ProjectLexiconScanTopTerm>
+              rowKey="term"
+              size="small"
+              columns={warningTermColumns}
+              dataSource={auditResult.warning_terms ?? []}
+              pagination={{ pageSize: 20, hideOnSinglePage: true }}
+              rowSelection={{
+                selectedRowKeys: selectedWarningTerms,
+                onChange: (keys) => setSelectedWarningTerms(keys.map(String)),
+              }}
+              locale={{ emptyText: t('chapterAudit.noWarningTerms') }}
               scroll={{ x: 720 }}
             />
 

@@ -318,3 +318,18 @@ class ProjectLexiconExemptRequest(BaseModel):
     """项目级豁免词请求。"""
 
     term: str = Field(..., min_length=1)
+
+
+class ProjectLexiconBatchExemptRequest(BaseModel):
+    """项目级批量豁免词请求。"""
+
+    terms: List[str] = Field(..., min_length=1, max_length=200)
+
+
+class ProjectLexiconBatchExemptResponse(BaseModel):
+    """项目级批量豁免词响应。"""
+
+    project_id: str
+    added_count: int
+    skipped_count: int
+    exempt_terms: List[str] = Field(default_factory=list)
