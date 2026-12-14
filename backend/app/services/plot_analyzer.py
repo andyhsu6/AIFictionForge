@@ -20,6 +20,539 @@ logger = get_logger(__name__)
 OnRetryCallback = Callable[[int, int, int, str], Awaitable[None]]
 # 参数: (当前重试次数, 最大重试次数, 等待时间秒数, 错误原因)
 
+# 单次 LLM 调用可承载的正文字符上限；超过则按自然段无损分段
+PLOT_ANALYSIS_SINGLE_PASS_MAX_CHARS = 60_000
+
+
+def split_plot_analysis_chunks(
+    content: str,
+    max_chars: int = PLOT_ANALYSIS_SINGLE_PASS_MAX_CHARS,
+) -> List[str]:
+    """把超长正文切成无损分段：优先自然段，其次换行，最后按上限硬切。
+
+    不变量：任意非空 ``content`` 均满足
+    ``all(1 <= len(chunk) <= max_chars)`` 且 ``"".join(chunks) == content``。
+    """
+    if not content or len(content) <= max_chars:
+        return [content]
+
+    chunks: List[str] = []
+    start = 0
+    length = len(content)
+    while start < length:
+        if length - start <= max_chars:
+            chunks.append(content[start:])
+            break
+
+        end = start + max_chars
+        # 前 1/4 窗口内不允许切分，避免把超短标题单独切成一次 LLM 调用
+        min_cut = start + max(1, max_chars // 4)
+        paragraph = content.rfind("\n\n", min_cut, end - 1)
+        if paragraph != -1:
+            cut = paragraph + 2
+        else:
+            line = content.rfind("\n", min_cut, end)
+            cut = line + 1 if line != -1 else end
+
+        chunks.append(content[start:cut])
+        start = cut
+    return chunks
+
+
+def format_plot_analysis_segment(chunk: str, index: int, total: int) -> str:
+    """分段头格式（实发 Prompt 与透视台必须逐字节同源）。"""
+    if total <= 1:
+        return chunk
+    return f"[本章超长，当前为第 {index}/{total} 段]\n{chunk}"
+
+
+def _merge_number(value: Any) -> Optional[float]:
+    """把数值收敛为 float（排除 bool）；非数值返回 None。"""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+def _merge_text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _dedupe_strings(values: List[str]) -> List[str]:
+    ordered: List[str] = []
+    seen = set()
+    for value in values:
+        if value and value not in seen:
+            seen.add(value)
+            ordered.append(value)
+    return ordered
+
+
+def _merge_join(values: List[str], separator: str) -> str:
+    return separator.join(_dedupe_strings(values))
+
+
+def _merge_list_text(value: Any) -> List[str]:
+    if isinstance(value, (list, tuple)):
+        items: List[str] = []
+        for item in value:
+            if isinstance(item, str):
+                text = item.strip()
+                if text:
+                    items.append(text)
+            elif item is not None:
+                items.append(str(item))
+        return items
+    text = _merge_text(value)
+    return [text] if text else []
+
+
+def _weighted_average(pairs: List[tuple], ndigits: int) -> float:
+    total = 0.0
+    weight_sum = 0
+    for value, weight in pairs:
+        numeric = _merge_number(value)
+        if numeric is None:
+            continue
+        chunk_weight = (
+            weight
+            if isinstance(weight, int) and not isinstance(weight, bool) and weight > 0
+            else 0
+        )
+        if chunk_weight <= 0:
+            continue
+        total += numeric * chunk_weight
+        weight_sum += chunk_weight
+    if weight_sum <= 0:
+        return 0.0
+    return round(total / weight_sum, ndigits)
+
+
+def _dedupe_dicts(
+    items: List[Dict[str, Any]],
+    key_fn: Callable[[Dict[str, Any]], tuple],
+) -> List[Dict[str, Any]]:
+    ordered: List[Dict[str, Any]] = []
+    seen = set()
+    for item in items:
+        key = key_fn(item)
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append(item)
+    return ordered
+
+
+def _merge_chunk_analyses(
+    results: List[Dict[str, Any]],
+    chunk_lengths: List[int],
+) -> Dict[str, Any]:
+    """把逐段分析结果按真实下游字段契约确定性地归并为单章结果。"""
+    entries: List[tuple] = []
+    for index, result in enumerate(results):
+        if not isinstance(result, dict):
+            continue
+        weight = chunk_lengths[index] if index < len(chunk_lengths) else 0
+        entries.append((result, weight))
+
+    merged: Dict[str, Any] = {}
+
+    def weighted_section(section: str, key: str, ndigits: int) -> Optional[float]:
+        pairs = []
+        for result, weight in entries:
+            value = result.get(section)
+            if isinstance(value, dict):
+                pairs.append((value.get(key), weight))
+        if not any(_merge_number(value) is not None for value, _ in pairs):
+            return None
+        return _weighted_average(pairs, ndigits)
+
+    def weighted_top(key: str, ndigits: int) -> Optional[float]:
+        pairs = [(result.get(key), weight) for result, weight in entries]
+        if not any(_merge_number(value) is not None for value, _ in pairs):
+            return None
+        return _weighted_average(pairs, ndigits)
+
+    # ---- scores：按段长加权平均，justification 按序去重拼接 ----
+    scores: Dict[str, Any] = {}
+    for key in ("overall", "pacing", "engagement", "coherence"):
+        value = weighted_section("scores", key, 1)
+        if value is not None:
+            scores[key] = value
+    justifications = []
+    for result, _ in entries:
+        section = result.get("scores")
+        if isinstance(section, dict):
+            justifications.append(_merge_text(section.get("score_justification")))
+    justification = _merge_join(justifications, "；")
+    if justification:
+        scores["score_justification"] = justification
+    merged["scores"] = scores
+
+    # ---- 对话/描写比例 ----
+    for key in ("dialogue_ratio", "description_ratio"):
+        value = weighted_top(key, 2)
+        merged[key] = value if value is not None else 0.0
+
+    # ---- conflict：最大等级、并集、末段有效推进度 ----
+    conflicts = [
+        result.get("conflict")
+        for result, _ in entries
+        if isinstance(result.get("conflict"), dict)
+    ]
+    levels = [
+        level
+        for level in (_merge_number(section.get("level")) for section in conflicts)
+        if level is not None
+    ]
+    conflict_types: List[str] = []
+    conflict_parties: List[str] = []
+    conflict_descriptions: List[str] = []
+    resolution_progress = 0.0
+    for section in conflicts:
+        conflict_types.extend(_merge_list_text(section.get("types")))
+        conflict_parties.extend(_merge_list_text(section.get("parties")))
+        conflict_descriptions.append(_merge_text(section.get("description")))
+        progress = _merge_number(section.get("resolution_progress"))
+        if progress is not None:
+            resolution_progress = progress
+    merged["conflict"] = {
+        "types": _dedupe_strings(conflict_types),
+        "parties": _dedupe_strings(conflict_parties),
+        "level": max(levels) if levels else 0,
+        "description": _merge_join(conflict_descriptions, "；"),
+        "resolution_progress": resolution_progress,
+    }
+
+    # ---- emotional_arc：主情绪取强度最高段（并列取后段），曲线用箭头拼接 ----
+    arcs = [
+        result.get("emotional_arc")
+        for result, _ in entries
+        if isinstance(result.get("emotional_arc"), dict)
+    ]
+    primary_emotion = ""
+    best_intensity: Optional[float] = None
+    for arc in arcs:
+        intensity = _merge_number(arc.get("intensity"))
+        emotion = _merge_text(arc.get("primary_emotion"))
+        if intensity is None or not emotion:
+            continue
+        if best_intensity is None or intensity >= best_intensity:
+            best_intensity = intensity
+            primary_emotion = emotion
+    if not primary_emotion:
+        for arc in reversed(arcs):
+            emotion = _merge_text(arc.get("primary_emotion"))
+            if emotion:
+                primary_emotion = emotion
+                break
+    intensity_value = weighted_section("emotional_arc", "intensity", 0)
+    secondary_emotions: List[str] = []
+    for arc in arcs:
+        secondary_emotions.extend(_merge_list_text(arc.get("secondary_emotions")))
+    merged["emotional_arc"] = {
+        "primary_emotion": primary_emotion,
+        "intensity": int(intensity_value) if intensity_value is not None else 0,
+        "curve": _merge_join(
+            [_merge_text(arc.get("curve")) for arc in arcs], "→"
+        ),
+        "secondary_emotions": _dedupe_strings(secondary_emotions),
+    }
+
+    # ---- plot_stage / pacing 取末段非空值 ----
+    def last_text(key: str, default: str) -> str:
+        value = ""
+        for result, _ in entries:
+            text = _merge_text(result.get(key))
+            if text:
+                value = text
+        return value or default
+
+    merged["plot_stage"] = last_text("plot_stage", "发展")
+    merged["pacing"] = last_text("pacing", "moderate")
+
+    # ---- 列表类：各自显式键去重（scenes 无 content 字段） ----
+    def collect_dicts(key: str) -> List[Dict[str, Any]]:
+        items: List[Dict[str, Any]] = []
+        for result, _ in entries:
+            value = result.get(key)
+            if isinstance(value, list):
+                items.extend(item for item in value if isinstance(item, dict))
+        return items
+
+    merged["hooks"] = _dedupe_dicts(
+        collect_dicts("hooks"),
+        lambda item: (
+            str(item.get("type") or ""),
+            str(item.get("keyword") or item.get("content") or "")[:30],
+        ),
+    )
+    merged["plot_points"] = _dedupe_dicts(
+        collect_dicts("plot_points"),
+        lambda item: (
+            str(item.get("type") or ""),
+            str(item.get("keyword") or item.get("content") or "")[:30],
+        ),
+    )
+    scenes: List[Dict[str, Any]] = []
+    seen_scenes = set()
+    for scene in collect_dicts("scenes"):
+        key = (
+            str(scene.get("location") or ""),
+            str(scene.get("atmosphere") or ""),
+        )
+        if not key[0] and not key[1]:
+            continue
+        if key in seen_scenes:
+            continue
+        seen_scenes.add(key)
+        scenes.append(scene)
+    merged["scenes"] = scenes
+
+    suggestions: List[str] = []
+    seen_suggestions = set()
+    for result, _ in entries:
+        value = result.get("suggestions")
+        if not isinstance(value, list):
+            continue
+        for item in value:
+            if not isinstance(item, str):
+                continue
+            text = item.strip()
+            if not text or text in seen_suggestions:
+                continue
+            seen_suggestions.add(text)
+            suggestions.append(text)
+    merged["suggestions"] = suggestions
+
+    # ---- character_states：首段 state_before、末段 state_after、deceased 锁定 ----
+    character_order: List[str] = []
+    character_buckets: Dict[str, Dict[str, Any]] = {}
+    for result, _ in entries:
+        states = result.get("character_states")
+        if not isinstance(states, list):
+            continue
+        for state in states:
+            if not isinstance(state, dict):
+                continue
+            name = _merge_text(state.get("character_name"))
+            if not name:
+                continue
+            bucket = character_buckets.get(name)
+            if bucket is None:
+                bucket = {
+                    "state_before": "",
+                    "state_after": "",
+                    "survival_status": None,
+                    "psychological_change": [],
+                    "key_event": [],
+                    "relationship_changes": {},
+                    "organization_changes": [],
+                    "organization_keys": set(),
+                }
+                character_buckets[name] = bucket
+                character_order.append(name)
+
+            before = _merge_text(state.get("state_before"))
+            if before and not bucket["state_before"]:
+                bucket["state_before"] = before
+            after = _merge_text(state.get("state_after"))
+            if after:
+                bucket["state_after"] = after
+
+            survival = _merge_text(state.get("survival_status"))
+            if bucket["survival_status"] != "deceased" and survival:
+                bucket["survival_status"] = survival
+
+            for field in ("psychological_change", "key_event"):
+                text = _merge_text(state.get(field))
+                if text:
+                    bucket[field].append(text)
+
+            relationships = state.get("relationship_changes")
+            if isinstance(relationships, dict):
+                for target, change in relationships.items():
+                    target_name = _merge_text(target)
+                    if not target_name:
+                        continue
+                    if target_name not in bucket["relationship_changes"]:
+                        bucket["relationship_changes"][target_name] = change
+                        continue
+                    previous = bucket["relationship_changes"][target_name]
+                    if isinstance(previous, dict) or isinstance(change, dict):
+                        bucket["relationship_changes"][target_name] = change
+                    elif isinstance(previous, str) and isinstance(change, str):
+                        previous_text = previous.strip()
+                        change_text = change.strip()
+                        if not change_text:
+                            continue
+                        if previous_text and previous_text != change_text:
+                            bucket["relationship_changes"][target_name] = (
+                                f"{previous_text}；{change_text}"
+                            )
+                        elif not previous_text:
+                            bucket["relationship_changes"][target_name] = change_text
+                    elif change:
+                        bucket["relationship_changes"][target_name] = change
+
+            org_changes = state.get("organization_changes")
+            if isinstance(org_changes, list):
+                for change in org_changes:
+                    if not isinstance(change, dict):
+                        continue
+                    key = (
+                        _merge_text(change.get("organization_name")),
+                        _merge_text(change.get("change_type")),
+                        _merge_text(change.get("new_position")),
+                    )
+                    if key in bucket["organization_keys"]:
+                        continue
+                    bucket["organization_keys"].add(key)
+                    bucket["organization_changes"].append(change)
+
+    character_states: List[Dict[str, Any]] = []
+    for name in character_order:
+        bucket = character_buckets[name]
+        character_states.append(
+            {
+                "character_name": name,
+                "survival_status": bucket["survival_status"],
+                "state_before": bucket["state_before"],
+                "state_after": bucket["state_after"],
+                "psychological_change": _merge_join(
+                    bucket["psychological_change"], "；"
+                ),
+                "key_event": _merge_join(bucket["key_event"], "；"),
+                "relationship_changes": bucket["relationship_changes"],
+                "organization_changes": bucket["organization_changes"],
+            }
+        )
+    merged["character_states"] = character_states
+
+    # ---- organization_states：is_destroyed 或运算、power_change 累加 clamp ----
+    organization_order: List[str] = []
+    organization_buckets: Dict[str, Dict[str, Any]] = {}
+    for result, _ in entries:
+        states = result.get("organization_states")
+        if not isinstance(states, list):
+            continue
+        for state in states:
+            if not isinstance(state, dict):
+                continue
+            name = _merge_text(state.get("organization_name"))
+            if not name:
+                continue
+            bucket = organization_buckets.get(name)
+            if bucket is None:
+                bucket = {
+                    "is_destroyed": False,
+                    "power_change": 0,
+                    "new_location": "",
+                    "new_purpose": "",
+                    "status_description": "",
+                    "key_event": [],
+                }
+                organization_buckets[name] = bucket
+                organization_order.append(name)
+
+            if state.get("is_destroyed"):
+                bucket["is_destroyed"] = True
+            power = _merge_number(state.get("power_change"))
+            if power is not None:
+                bucket["power_change"] += int(power)
+            for field in ("new_location", "new_purpose", "status_description"):
+                text = _merge_text(state.get(field))
+                if text:
+                    bucket[field] = text
+            event = _merge_text(state.get("key_event"))
+            if event:
+                bucket["key_event"].append(event)
+
+    organization_states: List[Dict[str, Any]] = []
+    for name in organization_order:
+        bucket = organization_buckets[name]
+        organization_states.append(
+            {
+                "organization_name": name,
+                "power_change": max(-100, min(100, int(bucket["power_change"]))),
+                "new_location": bucket["new_location"] or None,
+                "new_purpose": bucket["new_purpose"] or None,
+                "status_description": bucket["status_description"],
+                "key_event": _merge_join(bucket["key_event"], "；"),
+                "is_destroyed": bool(bucket["is_destroyed"]),
+            }
+        )
+    merged["organization_states"] = organization_states
+
+    # ---- foreshadows：同键保留强度更高者 ----
+    foreshadows: List[Dict[str, Any]] = []
+    foreshadow_positions: Dict[tuple, int] = {}
+    foreshadow_strengths: Dict[tuple, float] = {}
+    for result, _ in entries:
+        value = result.get("foreshadows")
+        if not isinstance(value, list):
+            continue
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            key = (
+                str(item.get("type") or ""),
+                str(
+                    item.get("reference_foreshadow_id")
+                    or item.get("title")
+                    or item.get("content")
+                    or ""
+                )[:30],
+            )
+            strength = _merge_number(item.get("strength")) or 0.0
+            position = foreshadow_positions.get(key)
+            if position is None:
+                foreshadow_positions[key] = len(foreshadows)
+                foreshadow_strengths[key] = strength
+                foreshadows.append(item)
+                continue
+            if strength > foreshadow_strengths[key]:
+                foreshadow_strengths[key] = strength
+                foreshadows[position] = item
+    merged["foreshadows"] = foreshadows
+
+    # ---- editorial_issues：去重后按严重度稳定排序，最多 8 条 ----
+    issues: List[Dict[str, Any]] = []
+    seen_issues = set()
+    for result, _ in entries:
+        value = result.get("editorial_issues")
+        if not isinstance(value, list):
+            continue
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            key = (
+                _merge_text(item.get("category")),
+                _merge_text(item.get("severity")),
+                _merge_text(item.get("excerpt"))[:20],
+                _merge_text(item.get("reason"))[:20],
+            )
+            if key in seen_issues:
+                continue
+            seen_issues.add(key)
+            issues.append(item)
+    severity_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    issues.sort(
+        key=lambda item: severity_rank.get(
+            _merge_text(item.get("severity")).lower(), 4
+        )
+    )
+    merged["editorial_issues"] = issues[:8]
+
+    # ---- style_warnings 由全文单次静态扫描填充；summary 全部缺失时不注入空键 ----
+    merged["style_warnings"] = []
+    summary = _merge_join(
+        [_merge_text(result.get("summary")) for result, _ in entries], "；"
+    )
+    if summary:
+        merged["summary"] = summary
+
+    return merged
+
 
 class PlotAnalyzer:
     """剧情分析器 - 使用AI分析章节内容"""
