@@ -90,3 +90,15 @@
 - **后端测试命令**：`cd backend && ONNX_EMBEDDING_OFFLINE=1 PYTHONPATH=. .venv/bin/python -m pytest tests/<目标测试>.py -v`（全量 `tests/` 含 130+ 文件且部分加载 457MB embedding，开发期优先跑关联测试与 `.github/workflows/backend-tests.yml` 核心集）。
 - **配置与文档守卫**：`backend/tests/test_docs_model_requirements.py` 校验 README、`.env.example` 与 `settings.json`（不得推荐具体模型名、不得保留未注释 `DEFAULT_MODEL=`、900,000 上下文下限需与代码一致）。
 - **i18n 语言解析链**：UI 未登录按 `localStorage → navigator`，登录后服务器偏好覆盖本地（跳转前 `await syncLanguageWithServer()`）；AI 生成语言由 `backend/app/services/language_resolver.py` 控制（`per-generation > 用户设置 > UI 语言 > zh`）；种子目录（预设风格、模板标题、Skill 条目）属内容数据而非界面 chrome。
+
+---
+
+## 8. 双 MCP 职责边界（`aifictionforge` MCP vs `okf-grid` MCP）
+
+本仓同时处于全局 `okf-grid` 知识库生态与本项目自带的 `aifictionforge` 本地 `stdio` MCP（`python -m app.mcp_server`）之下；当全局 `AGENTS.md` 的通用知识沉淀建议与本节冲突时，**一律以本节为准**：
+
+- **`aifictionforge` MCP 是单本小说运行态数据的唯一事实源（Source of Truth）**：凡涉及具体书目的角色档案、势力/组织、人物关系、伏笔、大纲、章节正文、项目内 `world_rules` 与词库配置，一律通过 `aifictionforge` MCP 读写 `mumuai_novel.db`（写操作默认 `dry_run: true` 先预览）。**严禁**将这些动态小说实体镜像写入 `okf-vault`，避免双头真相与同步漂移。
+- **`okf-grid` MCP（`okf-vault`）仅沉淀稳态知识**：
+  - 跨项目可复用的工程决策与排坑（写入 `shared-engineering/`）；
+  - 本平台已合并定稿的架构契约、红线与模块边界（写入 `aifictionforge/rules/`）；
+  - 脱离具体书名的跨书通用写作方法论，以及历史/典籍考据（写入 `shared-history/` / `shared-classics/`）。
