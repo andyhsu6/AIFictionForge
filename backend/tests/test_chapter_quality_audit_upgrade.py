@@ -459,8 +459,23 @@ def test_build_world_context_injects_guardrails_not_wuxia_bias():
     assert "硬边界" in context, "应保留硬边界锚点"
     assert "隐性护栏" in context
     assert "原句照抄" in context
-    assert "非剧情必需" in context, "应包含去数字化约束"
+    assert "境界标签" not in context, "无题材信息时不应追加境界数字化约束"
     assert "【硬红线】力量上限不可突破，严禁跨题材词。" in context
+
+    cultivation_project = type(
+        "P2",
+        (),
+        {
+            "genre": "仙侠",
+            "world_rules": "【硬红线】力量上限不可突破，严禁跨题材词。",
+            "world_atmosphere": None,
+            "world_location": None,
+            "world_time_period": None,
+        },
+    )()
+    cultivation_context = _build_world_context(cultivation_project)
+    assert cultivation_context is not None
+    assert "非剧情必需" in cultivation_context, "修炼题材应保留去数字化约束"
 
 
 def test_generation_and_regeneration_templates_carry_anti_copy_constraints():
