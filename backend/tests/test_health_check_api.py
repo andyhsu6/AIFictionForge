@@ -1615,9 +1615,19 @@ async def test_quick_oversized_thresholds_and_bounds(harness):
             assert evidence_chapters[0]["char_count"] == chars
             assert evidence_chapters[0]["hit_count"] == 0
 
+        # 章 1 与章 6 等长：验证 (char_count 降序, chapter_number 升序) 的次级排序键。
         ids = await _replace_chapters(
             harness.session_factory,
-            [(n, "文" * (20_000 + n * 1_000), None) for n in range(1, 9)],
+            [
+                (1, "文" * 26_000, None),
+                (2, "文" * 28_000, None),
+                (3, "文" * 24_000, None),
+                (4, "文" * 27_000, None),
+                (5, "文" * 25_000, None),
+                (6, "文" * 26_000, None),
+                (7, "文" * 23_000, None),
+                (8, "文" * 22_000, None),
+            ],
         )
         payload = await _quick(client)
 
@@ -1630,9 +1640,10 @@ async def test_quick_oversized_thresholds_and_bounds(harness):
     assert item["evidence"]["more_chapters"] == 3
     char_counts = [entry["char_count"] for entry in evidence_chapters]
     assert char_counts == sorted(char_counts, reverse=True)
-    assert char_counts == [28_000, 27_000, 26_000, 25_000, 24_000]
+    assert char_counts == [28_000, 27_000, 26_000, 26_000, 25_000]
+    assert [entry["chapter_number"] for entry in evidence_chapters] == [2, 4, 1, 6, 5]
     assert item["action_code"] == "actions.open_oversized_chapters"
-    assert item["action_path"] == f"chapters?chapterId={ids[-1]}"
+    assert item["action_path"] == f"chapters?chapterId={ids[1]}"
 
 
 async def test_quick_oversized_uses_live_content_length_not_stale_word_count(harness):

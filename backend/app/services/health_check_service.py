@@ -879,7 +879,11 @@ def _oversized_chapter_item(written: Sequence[Chapter]) -> Optional[HealthCheckI
 
 
 def _is_generic_preset_style(style: Optional[WritingStyle]) -> bool:
-    """与 ``_style_write_gate`` 同源：无本书画像、非画像/卷画像行的系统预设文风。"""
+    """``_style_write_gate`` 拒绝 ``preset`` 的文风在读取侧的镜像判定。
+
+    与 gate 的差别仅在于判定顺序（gate 先看 preset 条件，这里先看画像/画像行）：
+    当前两者对同一批行等价；若未来 gate 调整顺序，需同步复核本函数。
+    """
     if style is None:
         return False
     if (style.profile_json or "").strip():
