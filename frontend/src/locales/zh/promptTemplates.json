@@ -74,6 +74,7 @@
   "inspector": {
     "advanced": "高级参数",
     "anomalies": {
+      "content_truncated": "正文超长已切片/截断",
       "duplicate_content": "跨块内容重复",
       "empty_block": "关键块为空",
       "full_book_budget_usage": "全书块已顶到预算",
@@ -81,7 +82,7 @@
       "source_not_injected": "来源未注入"
     },
     "blocks": {
-      "analysis_body": "分析正文（截断后）",
+      "analysis_body": "分析正文",
       "base_template": "模板骨架 / 固定指令",
       "characters": "角色信息",
       "context_after": "后文窗口",

@@ -97,6 +97,7 @@ class _Collector:
     blocks: list[dict[str, Any]] = field(default_factory=list)
     texts: dict[str, str] = field(default_factory=dict)
     missing: list[str] = field(default_factory=list)
+    extra_anomalies: list[PromptAnomaly] = field(default_factory=list)
 
     def add(
         self,
@@ -727,11 +728,26 @@ async def _inspect_plot_analysis(
     notes: list[str],
 ) -> tuple[str, str, _Collector, None]:
     from app.api.chapters import _build_world_context as _chapter_world_context, build_characters_info
-    from app.services.plot_analyzer import PlotAnalyzer
+    from app.services.plot_analyzer import (
+        PlotAnalyzer,
+        format_plot_analysis_segment,
+        split_plot_analysis_chunks,
+    )
 
     collector = _Collector()
     content = chapter.content or ""
-    analysis_content = content[:8000]
+    chunks = split_plot_analysis_chunks(content)
+    analysis_content = format_plot_analysis_segment(chunks[0], 1, len(chunks))
+    if len(chunks) > 1:
+        collector.extra_anomalies.append(
+            PromptAnomaly(
+                code="content_truncated",
+                severity="warning",
+                block_keys=["analysis_body"],
+                detail=f"{len(chunks[0])}/{len(content)}",
+            )
+        )
+        notes.append("plot_analysis_chunked_preview")
 
     filter_names: Optional[list[str]] = None
     if req.filter_character_names:
@@ -1141,6 +1157,7 @@ async def inspect_prompt(
                     detail="0",
                 )
             )
+    anomalies.extend(collector.extra_anomalies)
 
     system_chars = len(system_prompt)
     user_chars = len(user_prompt)
