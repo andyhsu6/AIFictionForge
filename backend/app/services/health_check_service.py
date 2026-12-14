@@ -55,6 +55,7 @@ from app.schemas.health_check import (
 )
 from app.schemas.prompt_inspector import PromptInspectRequest
 from app.services.chapter_context_service import (
+    WORLD_EXTRA_FIELD_INJECT_LIMIT,
     WORLD_HARD_LIMITS_HEADER,
     extract_world_hard_limits,
     normalize_character_filter_names,
@@ -822,6 +823,29 @@ def _ban_zone_items(project: Project) -> list[HealthCheckItem]:
                 chars=world_rules_chars,
                 limit=WORLD_RULES_FRONT_LIMIT,
                 inject_limit=WORLD_RULES_INJECT_LIMIT,
+            )
+        )
+    over_fields = [
+        (field, length)
+        for field in ("world_time_period", "world_location", "world_atmosphere")
+        if (length := len((getattr(project, field, None) or "").strip()))
+        > WORLD_EXTRA_FIELD_INJECT_LIMIT
+    ]
+    if over_fields:
+        max_chars = max(length for _, length in over_fields)
+        items.append(
+            _item(
+                "world_fields.truncated",
+                "yellow",
+                evidence=HealthCheckEvidence(
+                    world_fields=[field for field, _ in over_fields],
+                    excess_chars=max_chars - WORLD_EXTRA_FIELD_INJECT_LIMIT,
+                ),
+                action_code="actions.open_world_setting",
+                action_path="world-setting",
+                total=len(over_fields),
+                max_chars=max_chars,
+                limit=WORLD_EXTRA_FIELD_INJECT_LIMIT,
             )
         )
     return items

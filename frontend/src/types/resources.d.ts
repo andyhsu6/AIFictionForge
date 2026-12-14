@@ -1959,6 +1959,11 @@ export default interface Resources {
       "moreTerms": "还有 {{total}} 个词",
       "reason": {
         "inspector_error": "这次没能读取提示词内容"
+      },
+      "worldField": {
+        "world_atmosphere": "氛围基调",
+        "world_location": "地理位置",
+        "world_time_period": "时间背景"
       }
     },
     "items": {
@@ -2059,6 +2064,12 @@ export default interface Resources {
         "world_missing": {
           "hint": "先去「世界设定」打底，后面才有护栏",
           "title": "还没有世界观设定"
+        }
+      },
+      "world_fields": {
+        "truncated": {
+          "hint": "章节生成时每个字段最多注入 {{limit}} 字，超出部分不会进入正文，建议精简这些设定",
+          "title": "世界设定有 {{total}} 个字段超长（最长 {{max_chars}} 字）"
         }
       },
       "world_rules": {
@@ -4529,6 +4540,8 @@ export default interface Resources {
     "editWorld": {
       "atmospherePlaceholder": "描述故事的整体氛围和基调...",
       "atmosphereRequired": "请输入氛围设定",
+      "injectCapHint": "章节正文生成时最多注入前 {{limit}} 字",
+      "injectCapWarning": "当前已超出 {{limit}} 字，正文生成时超出部分将被截断",
       "locationPlaceholder": "描述故事发生的地理位置和环境...",
       "locationRequired": "请输入地点设定",
       "rulesPlaceholder": "描述这个世界的特殊规则和设定...",

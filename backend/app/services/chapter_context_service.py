@@ -370,11 +370,16 @@ def extract_world_hard_limits(
     return extracted
 
 
+#: 世界设定三字段（时间背景 / 地理位置 / 氛围基调）的章节注入上限。
+#: 与前端 `WorldSetting.tsx` 的实时提示、体检 `world_fields.truncated` 共用同一口径。
+WORLD_EXTRA_FIELD_INJECT_LIMIT: int = 300
+
+
 def _build_world_context(
     project: Project,
     *,
     max_rules_chars: int = 1200,
-    max_extra_chars: int = 240,
+    max_extra_chars: int = WORLD_EXTRA_FIELD_INJECT_LIMIT,
 ) -> Optional[str]:
     """构建精简版世界观与力量边界上下文（供章节正文生成近因注入，防止题材越界）。"""
     parts: List[str] = []
@@ -388,12 +393,27 @@ def _build_world_context(
         parts.append(f"世界规则与力量体系：{rules[:max_rules_chars]}")
     atmosphere = (getattr(project, "world_atmosphere", None) or "").strip()
     if atmosphere:
+        if len(atmosphere) > max_extra_chars:
+            logger.warning(
+                f"⚠️ world_atmosphere 超长截断：{len(atmosphere)} 字 > {max_extra_chars} 字上限，"
+                "尾部氛围设定未注入世界观上下文"
+            )
         parts.append(f"氛围基调：{atmosphere[:max_extra_chars]}")
     location = (getattr(project, "world_location", None) or "").strip()
     if location:
+        if len(location) > max_extra_chars:
+            logger.warning(
+                f"⚠️ world_location 超长截断：{len(location)} 字 > {max_extra_chars} 字上限，"
+                "尾部地理设定未注入世界观上下文"
+            )
         parts.append(f"主要地理：{location[:max_extra_chars]}")
     time_period = (getattr(project, "world_time_period", None) or "").strip()
     if time_period:
+        if len(time_period) > max_extra_chars:
+            logger.warning(
+                f"⚠️ world_time_period 超长截断：{len(time_period)} 字 > {max_extra_chars} 字上限，"
+                "尾部时代设定未注入世界观上下文"
+            )
         parts.append(f"时代背景：{time_period[:max_extra_chars]}")
     if not parts:
         return None

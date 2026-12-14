@@ -64,6 +64,11 @@
     "moreTerms": "{{total}} more terms",
     "reason": {
       "inspector_error": "The prompt content could not be read this time"
+    },
+    "worldField": {
+      "world_atmosphere": "Atmosphere",
+      "world_location": "Location",
+      "world_time_period": "Time period"
     }
   },
   "items": {
@@ -164,6 +169,12 @@
       "world_missing": {
         "hint": "Fill in World setting first so later chapters have guardrails",
         "title": "No world setting yet"
+      }
+    },
+    "world_fields": {
+      "truncated": {
+        "hint": "Only the first {{limit}} chars of each field reach chapter prompts; trim these settings so the tail stays visible",
+        "title": "{{total}} world setting fields are too long (longest {{max_chars}} chars)"
       }
     },
     "world_rules": {

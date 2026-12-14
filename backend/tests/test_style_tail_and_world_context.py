@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from types import SimpleNamespace
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.chapters import _append_style_tail, _append_world_context
@@ -11,7 +13,11 @@ from app.database import Base
 from app.models.chapter import Chapter
 from app.models.project import Project
 from app.models.project_style_anchor import ProjectStyleAnchor
-from app.services.chapter_context_service import _build_world_context
+from app.services.chapter_context_service import (
+    WORLD_EXTRA_FIELD_INJECT_LIMIT,
+    _build_world_context,
+)
+from app.services.prompt_service import PromptService
 from app.services.style_anchors import fragment_hash, load_style_anchor_fragments
 from app.services.style_profile import (
     extract_rendered_do_items,
@@ -66,6 +72,36 @@ def test_v2_tail_block_keeps_anti_fragment_rule_for_long_paragraph_books():
         impression="厚重舒缓的长段叙事",
     )
     assert "不得刻意拆成满屏单句碎段" in block
+
+
+def test_world_extra_fields_use_300_char_limit_and_prompt_aligns(caplog):
+    """三字段注入上限统一为 300 字，超限打 WARNING；WORLD_BUILDING 字数口径同步。"""
+    assert WORLD_EXTRA_FIELD_INJECT_LIMIT == 300
+    assert "300-500" not in PromptService.WORLD_BUILDING
+    assert "180-300" in PromptService.WORLD_BUILDING
+    assert "300-600" in PromptService.WORLD_BUILDING
+
+    project = SimpleNamespace(
+        world_rules="占位规则。",
+        world_atmosphere="占" * 301,
+        world_location="占" * 120,
+        world_time_period="占" * 400,
+    )
+    with caplog.at_level(logging.WARNING, logger="app.services.chapter_context_service"):
+        ctx = _build_world_context(project)
+
+    assert ctx is not None
+    assert "占" * 300 in ctx
+    assert "占" * 301 not in ctx
+    warnings = " ".join(
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "app.services.chapter_context_service"
+        and record.levelno == logging.WARNING
+    )
+    assert "world_atmosphere" in warnings
+    assert "world_time_period" in warnings
+    assert "world_location" not in warnings
 
 
 def test_world_context_built_and_appended():

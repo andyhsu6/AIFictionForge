@@ -133,6 +133,9 @@ async def _seed_project(
     *,
     genre: str = "",
     world_rules: Optional[str] = None,
+    world_time_period: Optional[str] = None,
+    world_location: Optional[str] = None,
+    world_atmosphere: Optional[str] = None,
     chapters: Optional[list[tuple[int, str]]] = None,
     extra_chapters: Optional[list[tuple[int, str]]] = None,
 ) -> None:
@@ -144,6 +147,9 @@ async def _seed_project(
                 title="占位项目",
                 genre=genre,
                 world_rules=world_rules,
+                world_time_period=world_time_period,
+                world_location=world_location,
+                world_atmosphere=world_atmosphere,
             )
         )
         for number, content in (chapters or []) + (extra_chapters or []):
@@ -1142,6 +1148,7 @@ def _full_evidence() -> HealthCheckEvidence:
         inspector=EvidenceInspectorLink(project_id="proj", chapter_id="chapter-1"),
         ban_zone_lines=["占位禁区条目"],
         excess_chars=1,
+        world_fields=["world_time_period"],
         genre="占位题材",
         missing_target="outline",
         reason="inspector_error",
@@ -1167,6 +1174,7 @@ _EMPTY_EVIDENCE_FIELD: dict[str, Any] = {
     "chapter_number": None,
     "inspector": None,
     "excess_chars": None,
+    "world_fields": [],
     "missing_target": None,
     "reason": None,
 }
@@ -1473,6 +1481,43 @@ async def test_quick_ban_zone_near_limit_carries_lines(harness):
     assert item is not None and item["severity"] == "yellow"
     assert item["evidence"]["ban_zone_lines"]
     assert all(len(line) <= 61 for line in item["evidence"]["ban_zone_lines"])
+
+
+async def test_quick_health_check_emits_world_fields_truncated_yellow(harness):
+    """三字段超 300 字注入上限 → 黄灯并点名超限字段；全部不超时不出现。"""
+    await _seed_project(
+        harness.session_factory,
+        world_time_period="占" * 350,
+        world_location="占" * 100,
+        world_atmosphere="占" * 320,
+        chapters=[],
+    )
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "world_fields.truncated")
+    assert item is not None and item["severity"] == "yellow"
+    assert item["params"]["total"] == 2
+    assert item["params"]["max_chars"] == 350
+    assert item["params"]["limit"] == 300
+    assert item["evidence"]["world_fields"] == ["world_time_period", "world_atmosphere"]
+    assert item["evidence"]["excess_chars"] == 50
+    assert item["action_code"] == "actions.open_world_setting"
+    assert item["action_path"] == "world-setting"
+
+    async with harness.session_factory() as db:
+        project = (
+            await db.execute(select(Project).where(Project.id == PROJECT_ID))
+        ).scalar_one()
+        project.world_time_period = "占" * 300
+        project.world_atmosphere = "占" * 200
+        await db.commit()
+
+    async with harness.client() as client:
+        payload_ok = await _quick(client)
+
+    assert _find(payload_ok, "world_fields.truncated") is None
 
 
 async def test_quick_character_focus_missing_links_to_chapter_plan(harness):

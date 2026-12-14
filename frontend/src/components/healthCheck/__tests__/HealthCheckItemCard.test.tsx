@@ -151,6 +151,33 @@ describe('HealthCheckItemCard', () => {
     expect(screen.getByText('3 more names')).toBeInTheDocument();
   });
 
+  it('renders translated world field labels for truncated world settings', async () => {
+    renderCard({
+      code: 'world_fields.truncated',
+      severity: 'yellow',
+      params: { total: 2, max_chars: 350, limit: 300 },
+      source: 'quick',
+      evidence: {
+        ...baseEvidence,
+        chapters: [],
+        terms: [],
+        pairs: [],
+        block_keys: [],
+        chapter_id: null,
+        chapter_number: null,
+        world_fields: ['world_time_period', 'world_atmosphere'],
+        excess_chars: 50,
+      },
+      action_code: 'actions.open_world_setting',
+      action_path: 'world-setting',
+    });
+
+    expect(screen.getByText('Time period')).toBeInTheDocument();
+    expect(screen.getByText('Atmosphere')).toBeInTheDocument();
+    expect(screen.queryByText('world_time_period')).not.toBeInTheDocument();
+    expect(CJK.test(document.body.textContent ?? '')).toBe(false);
+  });
+
   it('keeps the info action clickable', () => {
     const onClickAction = vi.fn();
     renderCard(

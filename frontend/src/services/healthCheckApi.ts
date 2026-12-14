@@ -50,6 +50,8 @@ export type EvidenceMissingTarget =
   | 'outline'
   | 'custom_writing_style';
 
+export type WorldFieldKey = 'world_time_period' | 'world_location' | 'world_atmosphere';
+
 export interface EvidenceInspectorLink {
   project_id: string;
   chapter_id: string;
@@ -75,6 +77,7 @@ export interface HealthCheckEvidence {
   inspector: EvidenceInspectorLink | null;
   ban_zone_lines: string[];
   excess_chars: number | null;
+  world_fields?: WorldFieldKey[];
   genre: string | null;
   missing_target: EvidenceMissingTarget | null;
   reason: 'inspector_error' | null;
