@@ -680,6 +680,9 @@ async def test_inspect_plot_analysis_over_60k_emits_content_truncated_and_matche
     assert anomaly.severity == "warning"
     assert anomaly.block_keys == ["analysis_body"]
     assert anomaly.detail == f"{len(chunks[0])}/{len(chapter.content)}"
+    assert {"content_truncated", "over_budget_block"} <= {
+        item.code for item in response.anomalies
+    }
     assert "plot_analysis_chunked_preview" in response.notes
     _assert_blocks_close(response)
 

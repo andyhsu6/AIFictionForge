@@ -58,6 +58,13 @@ def test_split_chunks_handles_no_newline_wall_of_text():
     assert "".join(chunks) == content
 
 
+def test_split_chunks_rejects_non_positive_max_chars():
+    with pytest.raises(ValueError):
+        split_plot_analysis_chunks("正文", max_chars=0)
+    with pytest.raises(ValueError):
+        split_plot_analysis_chunks("正文", max_chars=-1)
+
+
 def test_format_plot_analysis_segment():
     assert format_plot_analysis_segment("正文", 1, 1) == "正文"
     assert (

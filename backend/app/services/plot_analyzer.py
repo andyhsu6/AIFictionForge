@@ -33,6 +33,8 @@ def split_plot_analysis_chunks(
     不变量：任意非空 ``content`` 均满足
     ``all(1 <= len(chunk) <= max_chars)`` 且 ``"".join(chunks) == content``。
     """
+    if max_chars < 1:
+        raise ValueError("max_chars 必须为正整数")
     if not content or len(content) <= max_chars:
         return [content]
 
