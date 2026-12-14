@@ -142,9 +142,12 @@ docs/*
 !docs/i18n.md
 !docs/releasing.md
 !docs/mcp-server.md
-# 交付给人和 agent 的计划/交接文档，需要被 @ 文件检索到（索引遵循 .gitignore）；
-# 原始书稿证据仍留在 .omo/，后者保持忽略。
-!docs/handoffs/
+# 交付给人和 agent 的计划/交接文档仅保留在本地（由上面的 docs/* 忽略），
+# 原始书稿证据仍留在 .omo/，两者都不入库。
+docs/handoffs/
+
+# 并行子代理/会话的派单草稿与过程性规格，仅本地留存
+.agent-work/
 
 # CodeGraph local index (regenerated via `codegraph init`)
 .codegraph/
