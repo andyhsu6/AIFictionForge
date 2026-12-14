@@ -68,6 +68,22 @@ const ANOMALY_CODES = [
   'content_truncated',
 ] as const;
 
+// 后端 prompt_inspector_service 可能返回的全部降级/预览说明码（新增码必须同步 zh/en 文案）。
+const NOTE_CODES = [
+  'budget_assumed_from_min_window',
+  'memory_service_disabled',
+  'legacy_template_blocks',
+  'system_prompt_empty',
+  'resume_block_not_modeled',
+  'content_language_ignored',
+  'modification_instructions_placeholder',
+  'selection_defaulted_to_placeholder',
+  'segment_budget_assumed',
+  'plot_analysis_chunked_preview',
+  'filter_character_names_override',
+  'estimated_tokens_approximate',
+] as const;
+
 interface ProjectSummary {
   id: string;
   title: string;
@@ -315,6 +331,13 @@ export default function PromptInspectorTab({
   const sceneLabel = (value: Scene): string =>
     tx(`inspector.scenes.${value}`, { defaultValue: value });
 
+  const noteLabel = (code: string): string =>
+    (NOTE_CODES as readonly string[]).includes(code)
+      ? tx(`inspector.notes.${code}`, { defaultValue: code })
+      : code;
+
+  const responseNotes = response ? Array.from(new Set(response.notes ?? [])) : [];
+
   const budgetTag = (() => {
     if (!response) return null;
     if (response.budget_source === 'request') {
@@ -535,6 +558,22 @@ export default function PromptInspectorTab({
               <Text type="secondary" style={{ fontSize: 12 }}>
                 {t('inspector.tokenHint')}
               </Text>
+              {responseNotes.length > 0 && (
+                <Alert
+                  type="info"
+                  showIcon
+                  message={t('inspector.notesTitle')}
+                  description={
+                    <Space direction="vertical" size={0}>
+                      {responseNotes.map((note) => (
+                        <Text key={note} type="secondary">
+                          {noteLabel(note)}
+                        </Text>
+                      ))}
+                    </Space>
+                  }
+                />
+              )}
             </Space>
           </Card>
 
