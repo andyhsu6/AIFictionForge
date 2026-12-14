@@ -363,6 +363,7 @@ export interface ProjectLexiconScanTopTerm {
   note: string;
   sources: string[];
   chapters: number[];
+  chapter_count?: number;
 }
 
 export interface ProjectLexiconScanChapterItem {
@@ -389,6 +390,8 @@ export interface ProjectLexiconScanResponse {
   total_script_hits: number;
   total_warnings: number;
   top_terms: ProjectLexiconScanTopTerm[];
+  total_warning_terms?: number;
+  warning_terms?: ProjectLexiconScanTopTerm[];
   chapters: ProjectLexiconScanChapterItem[];
   elapsed_ms: number;
 }
@@ -432,5 +435,12 @@ export interface ProjectLexiconExemptResponse {
   project_id: string;
   term: string;
   added: boolean;
+  exempt_terms: string[];
+}
+
+export interface ProjectLexiconBatchExemptResponse {
+  project_id: string;
+  added_count: number;
+  skipped_count: number;
   exempt_terms: string[];
 }

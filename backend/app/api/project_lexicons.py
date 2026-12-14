@@ -19,6 +19,8 @@ from app.logger import get_logger
 from app.models.chapter import Chapter
 from app.models.lexicon import ProjectLexiconConfig
 from app.schemas.lexicon import (
+    ProjectLexiconBatchExemptRequest,
+    ProjectLexiconBatchExemptResponse,
     ProjectLexiconConfigUpdateRequest,
     ProjectLexiconExemptRequest,
 )
@@ -262,6 +264,78 @@ async def add_lexicon_exempt(
         "added": added,
         "exempt_terms": list(config.exempt_terms or []) if config else [term],
     }
+
+
+@router.post(
+    "/{project_id}/lexicon-exempt-batch",
+    response_model=ProjectLexiconBatchExemptResponse,
+    summary="批量追加本书豁免词",
+)
+async def add_lexicon_exempt_batch(
+    project_id: str,
+    body: ProjectLexiconBatchExemptRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> ProjectLexiconBatchExemptResponse:
+    """去重、去空白后批量追加项目 ``exempt_terms``，幂等。"""
+    user_id = _require_user(request)
+    await verify_project_access(project_id, user_id, db)
+
+    added_count = 0
+    skipped_count = 0
+    async with db_write_lock(user_id):
+        config = (
+            await db.execute(
+                select(ProjectLexiconConfig)
+                .where(ProjectLexiconConfig.project_id == project_id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        existing = list(config.exempt_terms or []) if config else []
+        seen = set(existing)
+        new_terms: list[str] = []
+        for raw in body.terms:
+            term = (raw or "").strip()
+            if not term or term in seen:
+                skipped_count += 1
+                continue
+            new_terms.append(term)
+            seen.add(term)
+
+        if new_terms:
+            if config is None:
+                config = ProjectLexiconConfig(
+                    project_id=project_id,
+                    enabled_rule_keys=None,
+                    disabled_ban_refs=[],
+                    extra_ban_refs=[],
+                    extra_forbidden_terms=[],
+                    exempt_terms=[],
+                    script_mode="zh-Hans",
+                    enable_style_warnings=True,
+                )
+                db.add(config)
+            # JSON 列必须赋新 list，原地 append 不会触发 SQLAlchemy 变更检测。
+            config.exempt_terms = existing + new_terms
+            added_count = len(new_terms)
+            await db.commit()
+            invalidate_lexicon_caches()
+        elif config is None:
+            # 全空白/全重复且无配置行：不写脏行。
+            return ProjectLexiconBatchExemptResponse(
+                project_id=project_id,
+                added_count=0,
+                skipped_count=len(body.terms),
+                exempt_terms=[],
+            )
+
+    config = await _get_config(project_id, db)
+    return ProjectLexiconBatchExemptResponse(
+        project_id=project_id,
+        added_count=added_count,
+        skipped_count=skipped_count,
+        exempt_terms=list(config.exempt_terms or []) if config else [],
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -27,6 +27,8 @@
     "viewDetails": "View details"
   },
   "chapterAudit": {
+    "batchExempt": "Batch exempt ({{total}})",
+    "batchExemptSuccess": "Exempted {{total}} terms",
     "chapter": "Chapter {{number}}",
     "chapters": "Per-chapter results",
     "description": "Scan all written chapters with zero tokens to find cross-genre banned terms and script mixing",
@@ -39,6 +41,7 @@
     "hardHitCount_one": "{{count}} hard-ban hit",
     "hardHitCount_other": "{{count}} hard-ban hits",
     "noHits": "No hits detected",
+    "noWarningTerms": "No warning terms",
     "sampleHits": "Hit snippets",
     "scanChapter": "Scan this chapter",
     "scanFailed": "Scan failed",
@@ -57,7 +60,8 @@
     "warningChapters": "Chapters with warnings",
     "warningCount": "{{count}} warnings",
     "warningCount_one": "{{count}} warning",
-    "warningCount_other": "{{count}} warnings"
+    "warningCount_other": "{{count}} warnings",
+    "warningTerms": "Warning terms"
   },
   "common": {
     "actions": "Actions",

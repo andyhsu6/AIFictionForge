@@ -14,6 +14,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import func, select
@@ -43,6 +44,7 @@ from app.services.lexicon_service import (
     reset_user_lexicon,
     reset_user_rule,
     resolve_project_scanner,
+    scan_project_chapters,
     search_lexicon_terms,
     to_cfl_lexicon_key,
     validate_ban_rule_dag,
@@ -1013,3 +1015,142 @@ async def test_boundary_dict_hot_override_and_corrupt_fallback(
     assert any(
         "词边界词典" in record.getMessage() for record in caplog.records
     )
+
+
+def _warning_hit(
+    term: str,
+    *,
+    start: int = 0,
+    category: str = "题材预警",
+    note: str = "占位提示",
+) -> SimpleNamespace:
+    """构造一条 warning 通道命中占位。"""
+
+    return SimpleNamespace(
+        term=term,
+        matched_text=term,
+        start=start,
+        end=start + len(term),
+        channel="warning",
+        category=category,
+        note=note,
+        sources=["lexicon:demo"],
+        match_mode="literal",
+        occurrences=1,
+    )
+
+
+@pytest.mark.anyio
+async def test_scan_project_chapters_aggregates_all_warning_terms(monkeypatch):
+    """黄灯清单必须全量聚合并与 top_terms 字段同构。"""
+
+    chapter_one_warnings = [
+        _warning_hit("预警甲"),
+        _warning_hit("预警甲", start=4),
+        _warning_hit("预警乙"),
+        _warning_hit("预警丙"),
+        _warning_hit("预警丁"),
+    ]
+    chapter_two_warnings = [
+        _warning_hit("预警丙"),
+        _warning_hit("预警戊"),
+        _warning_hit("预警己"),
+        _warning_hit("预警庚"),
+    ]
+
+    class _FakeScanner:
+        genre = "都市"
+
+        def scan_text(self, text, label=""):
+            warnings = (
+                chapter_one_warnings
+                if label.startswith("第1章")
+                else chapter_two_warnings
+            )
+            return SimpleNamespace(
+                genre=self.genre,
+                script_mode="off",
+                applied_rules=[],
+                hits=[],
+                script_hits=[],
+                warnings=warnings,
+                has_hard_issues=False,
+            )
+
+    async def _fake_resolve(*args, **kwargs):
+        return (
+            _FakeScanner(),
+            "off",
+            {
+                "applied_rules": ["rule:urban"],
+                "effective_ban_refs": {"lexicon:demo": "warning_only"},
+            },
+        )
+
+    monkeypatch.setattr(
+        "app.services.lexicon_service.resolve_project_scanner",
+        _fake_resolve,
+    )
+
+    chapters = [
+        SimpleNamespace(
+            id="ch-1", chapter_number=1, title="占位一", content="占位正文一"
+        ),
+        SimpleNamespace(
+            id="ch-2", chapter_number=2, title="占位二", content="占位正文二"
+        ),
+    ]
+    result = await scan_project_chapters(
+        "user-warning-aggregate",
+        SimpleNamespace(id="proj-warning", genre="都市"),
+        chapters,
+        None,
+        top_n=2,
+        include_chapter_samples=False,
+    )
+
+    warning_terms = result["warning_terms"]
+    assert result["total_warning_terms"] == len(warning_terms) == 7
+    # top_n 只截断硬禁词排行；黄灯清单不受 top_n 与章样例开关影响。
+    assert len(warning_terms) > 2
+    assert warning_terms[0]["term"] == "预警丙"
+    assert warning_terms[0]["count"] == 2
+    assert warning_terms[0]["chapter_count"] == 2
+
+    # 与 top_terms 严格同构。
+    expected_keys = {
+        "term",
+        "count",
+        "category",
+        "note",
+        "sources",
+        "chapters",
+        "chapter_refs",
+        "chapter_count",
+    }
+    assert all(set(item) == expected_keys for item in warning_terms)
+    assert all(item["sources"] == ["lexicon:demo"] for item in warning_terms)
+
+    # 按 (-count, term) 降序。
+    ordering = [(-item["count"], item["term"]) for item in warning_terms]
+    assert ordering == sorted(ordering)
+
+    repeated = next(item for item in warning_terms if item["term"] == "预警丙")
+    assert repeated["count"] == 2
+    assert repeated["chapters"] == [1, 2]
+    assert repeated["chapter_count"] == 2
+    assert repeated["chapter_refs"] == [
+        {"chapter_id": "ch-1", "chapter_number": 1},
+        {"chapter_id": "ch-2", "chapter_number": 2},
+    ]
+
+    # 章样例开关只影响每章摘要，不改变黄灯清单一侧。
+    with_samples = await scan_project_chapters(
+        "user-warning-aggregate",
+        SimpleNamespace(id="proj-warning", genre="都市"),
+        chapters,
+        None,
+        top_n=2,
+        include_chapter_samples=True,
+    )
+    assert with_samples["warning_terms"] == warning_terms

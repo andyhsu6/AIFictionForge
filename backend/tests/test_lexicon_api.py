@@ -29,7 +29,7 @@ from app.api import lexicon_rules as lexicon_rules_api
 from app.api import project_lexicons as project_lexicons_api
 from app.core.errors import register_exception_handlers
 from app.models.chapter import Chapter
-from app.models.lexicon import LexiconTerm
+from app.models.lexicon import LexiconTerm, ProjectLexiconConfig
 from app.models.project import Project
 from app.services.lexicon_service import invalidate_lexicon_caches
 
@@ -478,8 +478,78 @@ async def test_main_app_mounts_all_lexicon_routes():
         "/api/lexicon-rules/{rule_key}",
         "/api/projects/{project_id}/lexicon-config",
         "/api/projects/{project_id}/lexicon-exempt",
+        "/api/projects/{project_id}/lexicon-exempt-batch",
         "/api/projects/{project_id}/chapters/{chapter_id}/lexicon-scan",
         "/api/projects/{project_id}/lexicon-scan",
     }
     missing = required - paths
     assert not missing, f"未挂载路由: {sorted(missing)}"
+
+
+async def test_batch_exempt_endpoint_deduplicates_and_preserves_existing(harness):
+    """批量豁免：去重、去空白、保留既有词，空白幂等且空数组 422。"""
+
+    await _seed_project(harness.session_factory)
+
+    async with harness.client() as client:
+        resp = await client.put(
+            f"/api/projects/{PROJECT_ID}/lexicon-config",
+            json={"exempt_terms": ["既有词"]},
+        )
+        assert resp.status_code == 200, resp.text
+
+        resp = await client.post(
+            f"/api/projects/{PROJECT_ID}/lexicon-exempt-batch",
+            json={"terms": ["既有词", " 新词A ", "新词A", "   ", "新词B"]},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["project_id"] == PROJECT_ID
+        assert body["added_count"] == 2
+        assert body["skipped_count"] == 3
+        assert body["exempt_terms"] == ["既有词", "新词A", "新词B"]
+
+        # 全空白输入幂等返回，不新增词条。
+        resp = await client.post(
+            f"/api/projects/{PROJECT_ID}/lexicon-exempt-batch",
+            json={"terms": ["  "]},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["added_count"] == 0
+        assert body["skipped_count"] == 1
+        assert body["exempt_terms"] == ["既有词", "新词A", "新词B"]
+
+        # 空数组违反 min_length=1。
+        resp = await client.post(
+            f"/api/projects/{PROJECT_ID}/lexicon-exempt-batch",
+            json={"terms": []},
+        )
+        assert resp.status_code == 422, resp.text
+
+
+async def test_batch_exempt_whitespace_only_without_config_writes_nothing(harness):
+    """从未建过配置行时，全空白批量豁免不得落脏行。"""
+
+    await _seed_project(harness.session_factory)
+
+    async with harness.client() as client:
+        resp = await client.post(
+            f"/api/projects/{PROJECT_ID}/lexicon-exempt-batch",
+            json={"terms": ["   ", ""]},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["added_count"] == 0
+        assert body["skipped_count"] == 2
+        assert body["exempt_terms"] == []
+
+    async with harness.session_factory() as db:
+        count = (
+            await db.execute(
+                select(func.count())
+                .select_from(ProjectLexiconConfig)
+                .where(ProjectLexiconConfig.project_id == PROJECT_ID)
+            )
+        ).scalar_one()
+    assert count == 0

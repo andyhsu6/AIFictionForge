@@ -1238,6 +1238,47 @@ async def scan_single_chapter(
     return payload
 
 
+def _accumulate_term_stats(
+    stats: dict[str, dict[str, Any]],
+    hits: Sequence[Any],
+    chapter_number: int,
+    chapter_id: Any,
+) -> None:
+    """把一批命中并入聚合桶；每条命中计 1，绝不累加 ``occurrences``。"""
+
+    for hit in hits:
+        bucket = stats.get(hit.term)
+        if bucket is None:
+            bucket = {
+                "term": hit.term,
+                "count": 0,
+                "category": hit.category,
+                "note": hit.note,
+                "sources": [],
+                "chapters": [],
+                "chapter_refs": [],
+            }
+            stats[hit.term] = bucket
+        bucket["count"] += 1
+        if not bucket["category"] and hit.category:
+            bucket["category"] = hit.category
+        if not bucket["note"] and hit.note:
+            bucket["note"] = hit.note
+        for source in hit.sources:
+            restored = from_cfl_lexicon_key(source)
+            if restored not in bucket["sources"]:
+                bucket["sources"].append(restored)
+        if chapter_number not in bucket["chapters"]:
+            bucket["chapters"].append(chapter_number)
+            if chapter_id is not None:
+                bucket["chapter_refs"].append(
+                    {
+                        "chapter_id": str(chapter_id),
+                        "chapter_number": chapter_number,
+                    }
+                )
+
+
 async def scan_project_chapters(
     user_id: str,
     project: Project,
@@ -1272,6 +1313,7 @@ async def scan_project_chapters(
     flagged_chapters = 0
     warning_chapters = 0
     term_stats: dict[str, dict[str, Any]] = {}
+    warning_stats: dict[str, dict[str, Any]] = {}
     chapter_summaries: list[dict[str, Any]] = []
 
     for chapter in ordered:
@@ -1298,37 +1340,12 @@ async def scan_project_chapters(
         if report.warnings:
             warning_chapters += 1
 
-        for hit in report.hits:
-            bucket = term_stats.get(hit.term)
-            if bucket is None:
-                bucket = {
-                    "term": hit.term,
-                    "count": 0,
-                    "category": hit.category,
-                    "note": hit.note,
-                    "sources": [],
-                    "chapters": [],
-                    "chapter_refs": [],
-                }
-                term_stats[hit.term] = bucket
-            bucket["count"] += 1
-            if not bucket["category"] and hit.category:
-                bucket["category"] = hit.category
-            if not bucket["note"] and hit.note:
-                bucket["note"] = hit.note
-            for source in hit.sources:
-                restored = from_cfl_lexicon_key(source)
-                if restored not in bucket["sources"]:
-                    bucket["sources"].append(restored)
-            if chapter_number not in bucket["chapters"]:
-                bucket["chapters"].append(chapter_number)
-                if chapter_id is not None:
-                    bucket["chapter_refs"].append(
-                        {
-                            "chapter_id": str(chapter_id),
-                            "chapter_number": chapter_number,
-                        }
-                    )
+        _accumulate_term_stats(
+            term_stats, report.hits, chapter_number, chapter_id
+        )
+        _accumulate_term_stats(
+            warning_stats, report.warnings, chapter_number, chapter_id
+        )
 
         serialized = serialize_scan_report(text, report)
         summary: dict[str, Any] = {
@@ -1349,11 +1366,19 @@ async def scan_project_chapters(
 
     for bucket in term_stats.values():
         bucket["chapter_count"] = len(bucket["chapters"])
+    for bucket in warning_stats.values():
+        bucket["chapter_count"] = len(bucket["chapters"])
 
     top_terms = sorted(
         term_stats.values(),
         key=lambda item: (-item["count"], item["term"]),
     )[: max(0, int(top_n))]
+
+    # 黄灯清单全量返回：既不受 top_n 截断，也不受章节样例开关影响。
+    warning_terms = sorted(
+        warning_stats.values(),
+        key=lambda item: (-item["count"], item["term"]),
+    )
 
     genre = getattr(scanner, "genre", "") or (
         (getattr(project, "genre", "") or "").strip()
@@ -1375,6 +1400,8 @@ async def scan_project_chapters(
         "total_warnings": total_warnings,
         "total_hit_terms": len(term_stats),
         "top_terms": top_terms,
+        "total_warning_terms": len(warning_stats),
+        "warning_terms": warning_terms,
         "chapters": chapter_summaries,
         "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
     }

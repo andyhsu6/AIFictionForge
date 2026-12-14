@@ -27,6 +27,7 @@ import type {
   ProjectLexiconConfigResponse,
   ProjectLexiconConfigUpdatePayload,
   ProjectLexiconExemptResponse,
+  ProjectLexiconBatchExemptResponse,
   ProjectLexiconScanResponse,
   UpstreamCheckResponse,
   UpstreamSyncResponse,
@@ -185,6 +186,12 @@ export const lexiconApi = {
     api.post<unknown, ProjectLexiconExemptResponse>(
       `/projects/${enc(projectId)}/lexicon-exempt`,
       { term },
+    ),
+
+  exemptProjectTermsBatch: (projectId: string, terms: string[]) =>
+    api.post<unknown, ProjectLexiconBatchExemptResponse>(
+      `/projects/${enc(projectId)}/lexicon-exempt-batch`,
+      { terms },
     ),
 
   scanChapter: (projectId: string, chapterId: string) =>
