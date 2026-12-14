@@ -1041,7 +1041,7 @@ def _full_evidence() -> HealthCheckEvidence:
 
 
 def _severity_for(code: str) -> str:
-    if code.startswith("prompt."):
+    if code.startswith("prompt.") or code == "setup.style_is_preset":
         return "info"
     if code == "characters.ok":
         return "green"
@@ -1092,6 +1092,19 @@ def test_registered_quick_code_rejects_each_missing_required_field(code):
         )
         with pytest.raises(ValidationError):
             _build_item(code, broken)
+
+
+def test_evidence_chapter_ref_accepts_char_count_and_rejects_both_empty():
+    ok = EvidenceChapterRef(chapter_id="c1", chapter_number=1, char_count=20000)
+    assert ok.char_count == 20000
+    assert ok.hit_count == 0
+    with pytest.raises(ValidationError):
+        EvidenceChapterRef(
+            chapter_id="c1",
+            chapter_number=1,
+            hit_count=0,
+            char_count=None,
+        )
 
 
 def test_contract_rejects_red_without_evidence():
