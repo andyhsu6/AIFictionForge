@@ -577,6 +577,32 @@ export interface Chapter {
   updated_at: string;
 }
 
+export interface ChapterSplitPart {
+  title: string;
+  content: string;
+}
+
+export interface ChapterSplitCreatedItem {
+  chapter_id: string;
+  chapter_number: number;
+  title: string;
+  word_count: number;
+  outline_id?: string | null;
+  sub_index: number;
+}
+
+export interface ChapterSplitResult {
+  source_chapter_id: string;
+  created_chapters: ChapterSplitCreatedItem[];
+  shifted_chapters_count: number;
+  shifted_outlines_count: number;
+  shifted_memories_count: number;
+  shifted_foreshadows_count: number;
+  invalidated_anchors_count: number;
+  source_had_plot_analysis: boolean;
+  project_current_words: number;
+}
+
 export interface ChapterCreate {
   project_id: string;
   title: string;

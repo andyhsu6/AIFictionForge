@@ -26,6 +26,8 @@ from app.api.volumes import (
 )
 from app.core.errors import ApiError, DYNAMIC_DETAIL_CODE
 from app.core.db_write_lock import get_db_write_lock
+from app.schemas.chapter_split import ChapterSplitRequest, ChapterSplitResult
+from app.services.chapter_split_service import split_chapter
 from app.services.chapter_generation_guard import (
     ChapterCheckpointer,
     build_continuation_block,
@@ -1097,6 +1099,25 @@ async def get_chapter(
     await attach_volume_metadata(db, chapter.project_id, [chapter])
 
     return chapter
+
+
+@router.post(
+    "/{chapter_id}/split",
+    response_model=ChapterSplitResult,
+    summary="将单章原子拆分为多章",
+)
+async def split_chapter_endpoint(
+    chapter_id: str,
+    body: ChapterSplitRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> ChapterSplitResult:
+    """在一个写锁事务内拆分章节并级联平移关联章号。"""
+
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise ApiError(code="auth.unauthorized")
+    return await split_chapter(db, user_id, chapter_id, body)
 
 
 @router.get("/{chapter_id}/navigation", summary="获取章节导航信息")

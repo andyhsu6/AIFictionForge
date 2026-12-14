@@ -895,7 +895,7 @@ def _oversized_chapter_item(written: Sequence[Chapter]) -> Optional[HealthCheckI
             more_chapters=max(0, len(rows) - 5),
         ),
         action_code="actions.open_oversized_chapters",
-        action_path=f"chapters?chapterId={rows[0][1].id}",
+        action_path=f"chapters?chapterId={rows[0][1].id}&open=split",
         total=len(rows),
         max_chars=max_chars,
         threshold=threshold,

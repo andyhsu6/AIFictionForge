@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { List, Button, Modal, Form, Input, Select, App, Empty, Space, Badge, Tag, Card, InputNumber, Alert, Radio, Descriptions, Collapse, Popconfirm, Pagination, Switch, theme } from 'antd';
-import { EditOutlined, FileTextOutlined, ThunderboltOutlined, LockOutlined, DownloadOutlined, SettingOutlined, FundOutlined, SyncOutlined, CheckCircleOutlined, CloseCircleOutlined, RocketOutlined, StopOutlined, InfoCircleOutlined, CaretRightOutlined, DeleteOutlined, BookOutlined, FormOutlined, PlusOutlined, ReadOutlined, FileSearchOutlined } from '@ant-design/icons';
+import { EditOutlined, FileTextOutlined, ThunderboltOutlined, LockOutlined, DownloadOutlined, SettingOutlined, FundOutlined, SyncOutlined, CheckCircleOutlined, CloseCircleOutlined, RocketOutlined, StopOutlined, InfoCircleOutlined, CaretRightOutlined, DeleteOutlined, BookOutlined, FormOutlined, PlusOutlined, ReadOutlined, FileSearchOutlined, SplitCellsOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useStore } from '../store';
 import { eventBus, EventNames } from '../store/eventBus';
@@ -20,6 +20,7 @@ import { SSELoadingOverlay } from '../components/SSELoadingOverlay';
 import ChapterReader from '../components/ChapterReader';
 import PartialRegenerateToolbar from '../components/PartialRegenerateToolbar';
 import PartialRegenerateModal from '../components/PartialRegenerateModal';
+import ChapterSplitModal from '../components/chapters/ChapterSplitModal';
 import ChapterGateReportPanel from '../components/ChapterGateReportPanel';
 import { buildGateFixInstructions, getGateTargetKey, splitParagraphsWithOffsets } from '../utils/chapterParagraphs';
 import type { ParagraphSpan } from '../utils/chapterParagraphs';
@@ -142,6 +143,8 @@ export default function Chapters() {
   // 阅读器状态
   const [readerVisible, setReaderVisible] = useState(false);
   const [readingChapter, setReadingChapter] = useState<Chapter | null>(null);
+  const [splitModalOpen, setSplitModalOpen] = useState(false);
+  const [splittingChapter, setSplittingChapter] = useState<Chapter | null>(null);
 
   // 规划编辑状态
   const [planEditorVisible, setPlanEditorVisible] = useState(false);
@@ -1054,6 +1057,16 @@ export default function Chapters() {
                     >
                       {!isMobile && t('list.edit')}
                     </Button>
+                    <Button
+                      type="text"
+                      icon={<SplitCellsOutlined />}
+                      onClick={() => handleOpenSplit(item)}
+                      size={isMobile ? 'small' : 'middle'}
+                      disabled={!item.content || item.content.trim() === ''}
+                      title={t('list.split')}
+                    >
+                      {!isMobile && t('list.split')}
+                    </Button>
                     {(() => {
                       const task = analysisTasksMap[item.id];
                       const isAnalyzing = task && (task.status === 'pending' || task.status === 'running');
@@ -1141,6 +1154,8 @@ export default function Chapters() {
     if (openParam === 'plan') {
       setEditingPlanChapter(target);
       setPlanEditorVisible(true);
+    } else if (openParam === 'split') {
+      handleOpenSplit(target);
     } else {
       const initialContent = target.content ?? '';
       setCurrentChapter(target);
@@ -2484,6 +2499,22 @@ export default function Chapters() {
     }
   };
 
+  // 打开章节拆分向导弹窗
+  const handleOpenSplit = (chapter: Chapter) => {
+    setSplittingChapter(chapter);
+    setSplitModalOpen(true);
+  };
+
+  const handleSplitSuccess = async () => {
+    setSplitModalOpen(false);
+    setSplittingChapter(null);
+    await refreshChapters();
+    if (currentProject) {
+      const updatedProject = await projectApi.getProject(currentProject.id);
+      setCurrentProject(updatedProject);
+    }
+  };
+
   // 打开规划编辑器
   const handleOpenPlanEditor = (chapter: Chapter) => {
     // 直接打开编辑器,如果没有规划数据则创建新的
@@ -3550,6 +3581,19 @@ export default function Chapters() {
           onApply={handleApplyPartialRegenerate}
         />
       )}
+
+      {/* 章节拆分向导 */}
+      <ChapterSplitModal
+        open={splitModalOpen}
+        chapter={splittingChapter}
+        onClose={() => {
+          setSplitModalOpen(false);
+          setSplittingChapter(null);
+        }}
+        onSuccess={() => {
+          void handleSplitSuccess();
+        }}
+      />
 
       {/* 规划编辑器 */}
       {editingPlanChapter && currentProject && (() => {

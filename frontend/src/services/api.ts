@@ -37,6 +37,8 @@ import type {
   Chapter,
   ChapterCreate,
   ChapterUpdate,
+  ChapterSplitPart,
+  ChapterSplitResult,
   GenerateOutlineRequest,
   GenerateCharacterRequest,
   PolishTextRequest,
@@ -889,6 +891,9 @@ export const chapterApi = {
     api.put<unknown, Chapter>(`/chapters/${id}`, data),
 
   deleteChapter: (id: string) => api.delete(`/chapters/${id}`),
+
+  splitChapter: (chapterId: string, parts: ChapterSplitPart[]) =>
+    api.post<unknown, ChapterSplitResult>(`/chapters/${chapterId}/split`, { parts }),
 
   checkCanGenerate: (chapterId: string) =>
     api.get<unknown, import('../types').ChapterCanGenerateResponse>(`/chapters/${chapterId}/can-generate`),
