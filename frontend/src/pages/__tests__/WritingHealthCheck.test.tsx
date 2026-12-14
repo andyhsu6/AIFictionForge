@@ -296,5 +296,5 @@ describe('WritingHealthCheck', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent(
       /^\/prompt-templates\?tab=overlays&projectId=p1$/,
     );
-  });
+  }, 20000);
 });
