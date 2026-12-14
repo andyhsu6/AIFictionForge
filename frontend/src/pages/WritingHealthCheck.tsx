@@ -159,8 +159,10 @@ export default function WritingHealthCheck() {
   const overall = quick?.overall_status ?? 'green';
 
   return (
-    <div style={{ padding: 16, maxWidth: 960, margin: '0 auto' }}>
-      <Space direction="vertical" size={12} style={{ width: '100%' }}>
+    // 外层布局（ProjectDetail）高度固定且 overflow hidden，本页必须自带滚动容器，
+    // 否则条目增多后内容会被裁掉且无法滚动。
+    <div data-testid="health-check-scroll" style={{ height: '100%', overflowY: 'auto', padding: 16 }}>
+      <Space direction="vertical" size={12} style={{ width: '100%', maxWidth: 960, margin: '0 auto' }}>
         <Space direction="vertical" size={2}>
           <Title level={4} style={{ margin: 0 }}>
             {t('page.title')}

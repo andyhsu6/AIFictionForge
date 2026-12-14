@@ -119,6 +119,24 @@ describe('WritingHealthCheck', () => {
     cleanup();
   });
 
+  it('owns a full-height scroll container so long content is not clipped by the layout', async () => {
+    render(
+      <MemoryRouter initialEntries={['/project/p1/health-check']}>
+        <App>
+          <ThemeProvider>
+            <Routes>
+              <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+            </Routes>
+          </ThemeProvider>
+        </App>
+      </MemoryRouter>,
+    );
+
+    const scroll = await screen.findByTestId('health-check-scroll');
+    expect(scroll.style.height).toBe('100%');
+    expect(scroll.style.overflowY).toBe('auto');
+  });
+
   it('sorts by severity, folds info into technical details and excludes it from counts', async () => {
     const { container } = render(
       <MemoryRouter initialEntries={['/project/p1/health-check']}>
