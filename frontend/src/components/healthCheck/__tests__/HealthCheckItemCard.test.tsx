@@ -169,4 +169,49 @@ describe('HealthCheckItemCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open the inspector' }));
     expect(onClickAction).toHaveBeenCalledTimes(1);
   });
+
+  it('renders oversized chapter char counts instead of hit counts', async () => {
+    const oversized = {
+      code: 'chapters.oversized',
+      severity: 'yellow',
+      params: { total: 1, max_chars: 85406, threshold: 50000 },
+      source: 'quick',
+      evidence: {
+        ...baseEvidence,
+        chapters: [
+          {
+            chapter_id: 'c9',
+            chapter_number: 9,
+            title: 'Placeholder chapter',
+            hit_count: 0,
+            char_count: 85406,
+            samples: [],
+          },
+        ],
+        more_chapters: 0,
+        terms: [],
+        pairs: [],
+        block_keys: [],
+        chapter_id: null,
+        chapter_number: null,
+      },
+      action_code: 'actions.open_oversized_chapters',
+      action_path: 'chapters?chapterId=c9',
+    } as HealthCheckItem;
+
+    renderCard(oversized, vi.fn());
+
+    expect(screen.getByText('Ch. 9 (85406 chars)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View chapters' })).toBeInTheDocument();
+    expect(screen.queryByText('Add the cast')).not.toBeInTheDocument();
+    expect(screen.queryByText(/hits/)).not.toBeInTheDocument();
+    expect(CJK.test(document.body.textContent ?? '')).toBe(false);
+    cleanup();
+
+    await i18n.changeLanguage('zh');
+    renderCard(oversized, vi.fn());
+
+    expect(screen.getByText('第 9 章（85406 字）')).toBeInTheDocument();
+    expect(screen.queryByText(/处/)).not.toBeInTheDocument();
+  });
 });

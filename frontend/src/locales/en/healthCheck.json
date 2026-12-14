@@ -10,6 +10,7 @@
     "open_characters": "Open characters",
     "open_lexicon_config": "Open lexicon config",
     "open_outline": "Write an outline",
+    "open_oversized_chapters": "View chapters",
     "open_prompt_inspector": "Open the inspector",
     "open_world_setting": "Open world setting",
     "open_writing_styles": "Pick a style"
@@ -44,12 +45,14 @@
     "requestFailed": "Request failed, please try again"
   },
   "evidence": {
+    "chapterCharsTag": "Ch. {{number}} ({{chars}} chars)",
     "chapterLabel": "Ch. {{number}}",
     "chapterTag": "Ch. {{number}} ({{hits}} hits)",
     "excessChars": "{{total}} chars over",
     "missing": {
       "ban_zone": "Missing: writing bounds",
       "characters": "Missing: characters",
+      "custom_writing_style": "Current: built-in preset style",
       "lexicon_rules": "Missing: genre rules",
       "outline": "Missing: outline",
       "world_setting": "Missing: world setting",
@@ -71,6 +74,12 @@
       "over_limit": {
         "hint": "The overflow is not reminded before each chapter, so trim it",
         "title": "Writing bounds exceed the limit: {{used}} / {{limit}} chars"
+      }
+    },
+    "chapters": {
+      "oversized": {
+        "hint": "Exceeds {{threshold}} chars per chapter, often from missed chapter splits on import; consider splitting before analysis or drafting",
+        "title": "{{total}} chapters are unusually long (up to {{max_chars}} chars)"
       }
     },
     "characters": {
@@ -142,6 +151,10 @@
       "outline_missing": {
         "hint": "Outline first, then draft, so the model stays on track",
         "title": "No outline yet"
+      },
+      "style_is_preset": {
+        "hint": "Generic presets are broad; extract a book-specific style from your drafts or add a few writing rules",
+        "title": "Still using a built-in generic writing style"
       },
       "style_missing": {
         "hint": "Pick one so the narrative rhythm stays consistent",

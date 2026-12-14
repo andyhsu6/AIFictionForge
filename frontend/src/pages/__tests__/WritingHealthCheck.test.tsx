@@ -174,4 +174,68 @@ describe('WritingHealthCheck', () => {
       /^\/prompt-templates\?tab=inspector$/,
     );
   });
+
+  it('keeps non-technical info in the main list and folds only prompt info into technical details', async () => {
+    healthCheckApiMock.quick.mockResolvedValue({
+      overall_status: 'green',
+      mode: 'normal',
+      items: [
+        {
+          code: 'setup.style_is_preset',
+          severity: 'info',
+          params: {},
+          source: 'quick',
+          evidence: { ...evidence, block_keys: [], missing_target: 'custom_writing_style' },
+          action_code: 'actions.open_writing_styles',
+          action_path: 'writing-styles',
+        },
+        {
+          code: 'prompt.duplicate_content',
+          severity: 'info',
+          params: {},
+          source: 'quick',
+          evidence,
+          action_code: 'actions.open_prompt_inspector',
+          action_path: '/prompt-templates?tab=inspector',
+        },
+        {
+          code: 'characters.ok',
+          severity: 'green',
+          params: { chapter_number: 1, matched: 1, total: 1 },
+          source: 'quick',
+          evidence,
+        },
+      ],
+      stats,
+      notes: [],
+    });
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/project/p1/health-check']}>
+        <App>
+          <ThemeProvider>
+            <Routes>
+              <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+              <Route path="*" element={<LocationView />} />
+            </Routes>
+          </ThemeProvider>
+        </App>
+      </MemoryRouter>,
+    );
+
+    const styleTitle = await screen.findByText('当前仍在使用系统通用预设文风');
+    expect(styleTitle.closest('.ant-card')?.textContent ?? '').not.toContain('技术详情');
+    expect(screen.getByText('状态良好')).toBeInTheDocument();
+    expect(screen.getByText('另有 1 项技术详情')).toBeInTheDocument();
+
+    const text = container.textContent ?? '';
+    expect(text.indexOf('当前仍在使用系统通用预设文风')).toBeLessThan(
+      text.indexOf('第 1 章的出场人物都对得上'),
+    );
+    // 技术折叠区收起时不渲染 prompt.* 条目。
+    expect(text.indexOf('有内容被重复塞进了提示词')).toBe(-1);
+
+    fireEvent.click(screen.getByText('技术详情 (1)'));
+    expect(await screen.findByText('有内容被重复塞进了提示词')).toBeInTheDocument();
+  });
 });
