@@ -87,6 +87,7 @@ class PromptAnomaly(BaseModel):
         "duplicate_content",
         "source_not_injected",
         "full_book_budget_usage",
+        "content_truncated",
     ]
     severity: Literal["info", "warning"]
     block_keys: list[str]

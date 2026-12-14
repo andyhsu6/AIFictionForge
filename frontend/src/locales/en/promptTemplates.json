@@ -74,6 +74,7 @@
   "inspector": {
     "advanced": "Advanced parameters",
     "anomalies": {
+      "content_truncated": "Content truncated or chunked",
       "duplicate_content": "Cross-block duplicate content",
       "empty_block": "Empty key block",
       "full_book_budget_usage": "Full-book block at budget",
@@ -81,7 +82,7 @@
       "source_not_injected": "Source not injected"
     },
     "blocks": {
-      "analysis_body": "Analysis body (truncated)",
+      "analysis_body": "Analysis body",
       "base_template": "Template skeleton / fixed instructions",
       "characters": "Characters",
       "context_after": "Following context",

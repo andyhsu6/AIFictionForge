@@ -636,10 +636,54 @@ async def test_inspect_plot_analysis_truncates_and_derives_characters(tmp_path):
 
     assert response.system_prompt == ""
     body = next(b for b in response.blocks if b.key == "analysis_body")
-    assert body.char_count == 8000
+    assert body.char_count == len(chapter.content)
+    assert not any(a.code == "content_truncated" for a in response.anomalies)
     assert "人物甲" in response.user_prompt
     assert "<project_overlays" in response.user_prompt
     assert response.user_prompt.index("<project_overlays") < response.user_prompt.index("<output")
+    _assert_blocks_close(response)
+
+
+@pytest.mark.anyio
+async def test_inspect_plot_analysis_over_60k_emits_content_truncated_and_matches_segment_header(
+    tmp_path,
+):
+    from app.services.plot_analyzer import (
+        format_plot_analysis_segment,
+        split_plot_analysis_chunks,
+    )
+
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        chapter = (await db.execute(select(Chapter).where(Chapter.id == "chap-2"))).scalar_one()
+        chapter.content = "段落。" * 25_000
+        chapter.word_count = len(chapter.content)
+        await db.commit()
+
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="plot_analysis",
+                project_id=PROJECT_ID,
+                chapter_id="chap-2",
+            ),
+        )
+
+    chunks = split_plot_analysis_chunks(chapter.content)
+    expected_body = format_plot_analysis_segment(chunks[0], 1, len(chunks))
+    assert len(chunks) == 2
+    assert expected_body in response.user_prompt
+    body = next(b for b in response.blocks if b.key == "analysis_body")
+    assert body.char_count == len(expected_body)
+    anomaly = next(a for a in response.anomalies if a.code == "content_truncated")
+    assert anomaly.severity == "warning"
+    assert anomaly.block_keys == ["analysis_body"]
+    assert anomaly.detail == f"{len(chunks[0])}/{len(chapter.content)}"
+    assert {"content_truncated", "over_budget_block"} <= {
+        item.code for item in response.anomalies
+    }
+    assert "plot_analysis_chunked_preview" in response.notes
     _assert_blocks_close(response)
 
 

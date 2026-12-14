@@ -328,10 +328,11 @@ async def test_long_chapter_scans_full_body_and_merges_three_channels():
     )
 
     assert result is not None
-    # 传给 AI 的 prompt 使用前 8000 字截断正文，不应包含 8200 字之后的违禁样本
+    # 新契约（#414）：正文不再截断，8500 字整章完整送入 AI（单段、无分段头）
     prompt = ai.calls[0]["prompt"]
-    assert "神识" not in prompt
-    assert "劍" not in prompt
+    assert "神识" in prompt
+    assert "劍" in prompt
+    assert "[本章超长" not in prompt
 
     forbidden = _ai_value(result, category="跨题材禁词")
     assert forbidden is not None

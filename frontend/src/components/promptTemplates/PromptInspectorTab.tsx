@@ -65,6 +65,7 @@ const ANOMALY_CODES = [
   'duplicate_content',
   'source_not_injected',
   'full_book_budget_usage',
+  'content_truncated',
 ] as const;
 
 interface ProjectSummary {

@@ -167,6 +167,52 @@ describe('PromptInspectorTab', () => {
     });
   }, 20000);
 
+  it('renders content_truncated anomaly label in zh and en without raw code', async () => {
+    const truncatedResponse = {
+      ...inspectResponse,
+      anomalies: [
+        ...inspectResponse.anomalies,
+        {
+          code: 'content_truncated',
+          severity: 'warning',
+          block_keys: ['analysis_body'],
+          detail: '60000/75000',
+        },
+      ],
+    };
+    axiosMock.post.mockResolvedValueOnce({ data: truncatedResponse });
+
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText('项目甲')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /开始透视/ }));
+    expect(await screen.findByText('告警（6）')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('告警（6）'));
+    expect(await screen.findByText('正文超长已切片/截断')).toBeInTheDocument();
+    expect(screen.queryByText('content_truncated')).not.toBeInTheDocument();
+
+    cleanup();
+    await i18n.changeLanguage('en');
+    axiosMock.post.mockResolvedValueOnce({ data: truncatedResponse });
+
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText('项目甲')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /开始透视|Inspect/ }));
+    expect(await screen.findByText('Anomalies (6)')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Anomalies (6)'));
+    expect(await screen.findByText('Content truncated or chunked')).toBeInTheDocument();
+    expect(screen.queryByText('content_truncated')).not.toBeInTheDocument();
+  }, 20000);
+
   it('auto-runs exactly once when the deep link is ready', async () => {
     render(
       <ThemeProvider>
