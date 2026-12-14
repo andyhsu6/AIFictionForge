@@ -34,6 +34,7 @@ from app.schemas.prompt_inspector import (
     PromptInspectRequest,
 )
 from app.services.agent_prompt_budget import CHARS_PER_TOKEN, estimate_tokens
+from app.services.prompt_service import PromptService
 from app.services.prompt_inspector_service import (
     DEFAULT_INSPECTOR_FULL_BOOK_BUDGET_CHARS,
     detect_prompt_anomalies,
@@ -919,3 +920,78 @@ def test_style_block_overlap_with_prior_context_is_not_flagged(
     """语感锚点/尾块复用上一章原文或摘要，不应报重复注入。"""
     anomalies = _two_block_anomalies(prior_block, style_block)
     assert not [a for a in anomalies if a.code == "duplicate_content"]
+
+
+# ---------------------------------------------------------------------------
+# OUTLINE_CONTINUE 接入 {foreshadow_reminders}（issue #419）
+# ---------------------------------------------------------------------------
+
+
+def _outline_continue_kwargs(**overrides):
+    kwargs = {
+        "title": "占位书名",
+        "theme": "占位主题",
+        "genre": "占位题材",
+        "narrative_perspective": "第三人称",
+        "chapter_count": 2,
+        "time_period": "占位时代",
+        "location": "占位地点",
+        "atmosphere": "占位氛围",
+        "rules": "占位规则",
+        "recent_outlines": "占位前文大纲",
+        "characters_info": "占位角色",
+        "current_chapter_count": 3,
+        "plot_stage_instruction": "占位阶段",
+        "start_chapter": 4,
+        "end_chapter": 5,
+        "story_direction": "占位方向",
+        "requirements": "无",
+    }
+    kwargs.update(overrides)
+    return kwargs
+
+
+def test_outline_continue_template_includes_foreshadow_reminders_and_metadata_matches():
+    template = PromptService.OUTLINE_CONTINUE
+    assert "{foreshadow_reminders}" in template
+    assert "<foreshadow_reminders" in template
+    assert "foreshadow_reminders" in PromptService.OPTIONAL_TEMPLATE_PLACEHOLDERS
+
+    params = PromptService.get_system_template_info("OUTLINE_CONTINUE")["parameters"]
+    assert "recent_outlines" in params
+    assert "characters_info" in params
+    assert "foreshadow_reminders" in params
+    for deprecated in ("all_chapters_brief", "recent_plot", "memory_context"):
+        assert deprecated not in params
+
+
+def test_outline_continue_format_prompt_handles_missing_foreshadow_and_custom_template():
+    # 缺参时兜底为空串：不抛 ValueError，也不留字面占位符
+    rendered = PromptService.format_prompt(
+        PromptService.OUTLINE_CONTINUE, **_outline_continue_kwargs()
+    )
+    assert "{foreshadow_reminders}" not in rendered
+    assert "<foreshadow_reminders" in rendered
+
+    rendered_with = PromptService.format_prompt(
+        PromptService.OUTLINE_CONTINUE,
+        **_outline_continue_kwargs(foreshadow_reminders="占位伏笔：一条待回收。"),
+    )
+    assert "占位伏笔：一条待回收。" in rendered_with
+
+    # 旧自定义模板省略 {foreshadow_reminders}：仍校验通过且可正常渲染
+    old_template = "\n".join(
+        line
+        for line in PromptService.OUTLINE_CONTINUE.splitlines()
+        if "{foreshadow_reminders}" not in line
+    )
+    assert "{foreshadow_reminders}" not in old_template
+    validation = PromptService.validate_template_placeholders(
+        "OUTLINE_CONTINUE", old_template
+    )
+    assert validation["valid"] is True, validation
+
+    custom_rendered = PromptService.format_prompt(
+        old_template, **_outline_continue_kwargs()
+    )
+    assert "占位前文大纲" in custom_rendered

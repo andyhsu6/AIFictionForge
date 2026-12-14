@@ -792,6 +792,12 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 {characters_info}
 </characters>
 
+<foreshadow_reminders priority="P1">
+【伏笔提醒】
+{foreshadow_reminders}
+若有待回收或即将到期的伏笔，请在续写大纲中自然安排推进或回收，避免遗忘或断线。
+</foreshadow_reminders>
+
 <user_input priority="P0">
 【用户输入】
 续写章节数：{chapter_count}章
@@ -2662,6 +2668,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
             "previous_chapter_summary",
             "recent_chapters_context",
             "continuation_point",
+            "foreshadow_reminders",
         ):
             token = "{" + optional_placeholder + "}"
             if token in template and optional_placeholder not in kwargs:
@@ -2939,6 +2946,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
             "world_context",
             "previous_context",
             "project_world_rules",
+            "foreshadow_reminders",
         }
     )
     # 不经 .format 渲染的模板：正文里的花括号是字面量，只校验语法合法性。
@@ -3125,10 +3133,11 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
                 "name": "大纲续写",
                 "category": "大纲生成",
                 "description": "基于已有章节续写大纲",
-                "parameters": ["title", "theme", "genre", "narrative_perspective", "chapter_count", "time_period", 
-                             "location", "atmosphere", "rules", "characters_info", "current_chapter_count", 
-                             "all_chapters_brief", "recent_plot", "memory_context", 
-                             "plot_stage_instruction", "start_chapter", "end_chapter", "story_direction", "requirements"]
+                "parameters": ["title", "theme", "genre", "narrative_perspective", "chapter_count",
+                               "time_period", "location", "atmosphere", "rules", "recent_outlines",
+                               "characters_info", "foreshadow_reminders", "current_chapter_count",
+                               "plot_stage_instruction", "start_chapter", "end_chapter",
+                               "story_direction", "requirements"]
             },
             "CHAPTER_GENERATION": {
                 "name": "章节创作",
