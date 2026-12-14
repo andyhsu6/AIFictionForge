@@ -611,9 +611,8 @@ class PlotAnalyzer:
         """
         logger.info(f"🔍 开始分析第{chapter_number}章: {title}")
         
-        # 如果内容过长,截取前8000字(避免超token)
-        analysis_content = content[:8000] if len(content) > 8000 else content
-        
+        chunks = split_plot_analysis_chunks(content)
+
         # 获取自定义提示词模板
         try:
             if user_id and db:
@@ -624,7 +623,7 @@ class PlotAnalyzer:
         except Exception as e:
             logger.warning(f"⚠️ 获取提示词模板失败，使用默认模板: {str(e)}")
             template = PromptService.PLOT_ANALYSIS
-        
+
         # 格式化已有伏笔列表
         foreshadows_text = self._format_existing_foreshadows(existing_foreshadows)
 
@@ -634,29 +633,84 @@ class PlotAnalyzer:
                 db, project_id, "plot_analysis"
             )
 
-        # 格式化提示词（规则块插在 <output> 之前，避免干扰 JSON 契约）
-        prompt = PromptService.format_prompt(
-            template,
-            chapter_number=chapter_number,
-            title=title,
-            word_count=word_count,
-            content=analysis_content,
-            existing_foreshadows=foreshadows_text,
-            characters_info=characters_info if characters_info else "（暂无角色信息）",
-            world_context=world_context if world_context else "（暂无世界观设定）",
-            previous_context=previous_context if previous_context else "（暂无前文摘要）",
-            project_overlays_block=overlays_block,
-            overlays_before_marker="<output",
-        )
-        
-        last_error = None
         self.last_error: Optional[str] = None
-        logger.debug(f"章节分析提示词完成: chapter_number={chapter_number}, prompt_length={len(prompt)}")
+        segment_results: List[Dict[str, Any]] = []
+        for index, chunk in enumerate(chunks, start=1):
+            segment_content = format_plot_analysis_segment(chunk, index, len(chunks))
+            # 格式化提示词（规则块插在 <output> 之前，避免干扰 JSON 契约）
+            prompt = PromptService.format_prompt(
+                template,
+                chapter_number=chapter_number,
+                title=title,
+                word_count=word_count,
+                content=segment_content,
+                existing_foreshadows=foreshadows_text,
+                characters_info=characters_info if characters_info else "（暂无角色信息）",
+                world_context=world_context if world_context else "（暂无世界观设定）",
+                previous_context=previous_context if previous_context else "（暂无前文摘要）",
+                project_overlays_block=overlays_block,
+                overlays_before_marker="<output",
+            )
+            logger.debug(
+                f"章节分析提示词完成: chapter_number={chapter_number}, "
+                f"segment={index}/{len(chunks)}, prompt_length={len(prompt)}"
+            )
+            segment_result = await self._analyze_single_segment(
+                chapter_number=chapter_number,
+                prompt=prompt,
+                segment_chars=len(segment_content),
+                max_retries=max_retries,
+                on_retry=on_retry,
+            )
+            if segment_result is None:
+                # fail-fast：任何一段失败都不落库残缺前段，保留 self.last_error
+                return None
+            segment_results.append(segment_result)
+
+        if len(chunks) == 1:
+            analysis_result = segment_results[0]
+        else:
+            analysis_result = _merge_chunk_analyses(
+                segment_results, [len(chunk) for chunk in chunks]
+            )
+
+        # 本地 cfl 词库零 token 合流：仅扫描完整正文 content（绝不使用分段文本）
+        try:
+            self._merge_static_scan(
+                analysis_result,
+                chapter_number=chapter_number,
+                title=title,
+                content=content,
+                genre=genre,
+                script_mode=script_mode,
+                static_scanner=static_scanner,
+            )
+        except Exception as merge_error:
+            logger.warning(f"⚠️ 本地静态校验合流失败（忽略，不影响分析结果）: {merge_error}")
+        self._finalize_editorial_audit(analysis_result)
+        logger.info(f"✅ 第{chapter_number}章分析完成")
+        logger.info(f"  - 钩子: {len(analysis_result.get('hooks', []))}个")
+        logger.info(f"  - 伏笔: {len(analysis_result.get('foreshadows', []))}个")
+        logger.info(f"  - 情节点: {len(analysis_result.get('plot_points', []))}个")
+        logger.info(f"  - 整体评分: {analysis_result.get('scores', {}).get('overall', 'N/A')}")
+        return analysis_result
+
+    async def _analyze_single_segment(
+        self,
+        *,
+        chapter_number: int,
+        prompt: str,
+        segment_chars: int,
+        max_retries: int,
+        on_retry: Optional[OnRetryCallback],
+    ) -> Optional[Dict[str, Any]]:
+        """对单个分段执行流式调用与重试；成功返回解析结果（不含静态扫描）。"""
+        last_error = None
         for attempt in range(1, max_retries + 1):
             accumulated_text = ""
             try:
                 # 调用AI进行分析
-                logger.info(f"  📡 调用AI分析(内容长度: {len(analysis_content)}字, 尝试 {attempt}/{max_retries})...")
+                logger.info(f"  📡 调用AI分析(本段长度: {segment_chars}字, 尝试 {attempt}/{max_retries})...")
 
                 try:
                     async for chunk in self.ai_service.generate_text_stream(
@@ -710,25 +764,8 @@ class PlotAnalyzer:
                 analysis_result = self._parse_analysis_response(response_text)
                 
                 if analysis_result:
-                    # 本地 cfl 词库零 token 合流：仅扫描完整正文 content（绝不使用截断后的 analysis_content）
-                    try:
-                        self._merge_static_scan(
-                            analysis_result,
-                            chapter_number=chapter_number,
-                            title=title,
-                            content=content,
-                            genre=genre,
-                            script_mode=script_mode,
-                            static_scanner=static_scanner,
-                        )
-                    except Exception as merge_error:
-                        logger.warning(f"⚠️ 本地静态校验合流失败（忽略，不影响分析结果）: {merge_error}")
-                    self._finalize_editorial_audit(analysis_result)
-                    logger.info(f"✅ 第{chapter_number}章分析完成 (尝试 {attempt}/{max_retries})")
-                    logger.info(f"  - 钩子: {len(analysis_result.get('hooks', []))}个")
-                    logger.info(f"  - 伏笔: {len(analysis_result.get('foreshadows', []))}个")
-                    logger.info(f"  - 情节点: {len(analysis_result.get('plot_points', []))}个")
-                    logger.info(f"  - 整体评分: {analysis_result.get('scores', {}).get('overall', 'N/A')}")
+                    # 分段内不做静态扫描：全文仅在 analyze_chapter 合流后扫描一次
+                    logger.info(f"  ✅ 第{chapter_number}章分段分析完成 (尝试 {attempt}/{max_retries})")
                     return analysis_result
                 else:
                     # JSON解析失败，重试

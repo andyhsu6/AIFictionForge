@@ -313,3 +313,134 @@ def test_merge_chunk_analyses_covers_all_real_downstream_fields():
 
     # ---- 无 summary 时不注入空键（保留 plot_points 回退语义） ----
     assert "summary" not in merged
+
+
+# --------------------------------------------------------------------------- #
+# Task 2.2: analyze_chapter 分段调用与 fail-fast
+# --------------------------------------------------------------------------- #
+
+class _RecordingAI:
+    """按调用顺序返回预置响应，并记录每次收到的 prompt。"""
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.prompts = []
+        self.calls = 0
+
+    def _clean_json_response(self, text: str) -> str:
+        return text
+
+    async def generate_text_stream(self, **kwargs):
+        self.prompts.append(kwargs.get("prompt", ""))
+        index = min(self.calls, len(self.responses) - 1)
+        self.calls += 1
+        yield self.responses[index]
+
+
+def _analysis_payload(**overrides: Any) -> str:
+    import json
+
+    payload: Dict[str, Any] = {
+        "hooks": [],
+        "plot_points": [],
+        "scores": {"overall": 8.0, "pacing": 7.0, "engagement": 7.0, "coherence": 8.0},
+        "suggestions": [],
+    }
+    payload.update(overrides)
+    return json.dumps(payload, ensure_ascii=False)
+
+
+@pytest.mark.anyio
+async def test_analyze_chapter_20k_sent_in_full_single_call():
+    from app.services.plot_analyzer import PlotAnalyzer
+
+    content = "文" * 20_000
+    ai = _RecordingAI([_analysis_payload()])
+    analyzer = PlotAnalyzer(ai)
+
+    result = await analyzer.analyze_chapter(1, "第一章", content, len(content))
+
+    assert result is not None
+    assert ai.calls == 1
+    assert content in ai.prompts[0]
+    assert "[本章超长" not in ai.prompts[0]
+
+
+@pytest.mark.anyio
+async def test_analyze_chapter_90k_chunks_merges_recaps_scores_and_runs_static_scan_once(
+    monkeypatch,
+):
+    from app.services.plot_analyzer import PlotAnalyzer
+
+    content = "甲" * 45_000 + "\n\n" + "乙" * 45_000
+    critical_payload = _analysis_payload(
+        scores={
+            "overall": 8.0,
+            "pacing": 6.0,
+            "engagement": 7.0,
+            "coherence": 7.0,
+        },
+        editorial_issues=[
+            {
+                "category": "硬审",
+                "severity": "critical",
+                "excerpt": "问题片段",
+                "reason": "违反硬约束",
+                "fix_direction": "改写",
+            }
+        ],
+        suggestions=["重复建议", "重复建议"],
+    )
+    second_payload = _analysis_payload(
+        scores={
+            "overall": 8.5,
+            "pacing": 7.0,
+            "engagement": 7.0,
+            "coherence": 8.0,
+        },
+    )
+    ai = _RecordingAI([critical_payload, second_payload])
+    analyzer = PlotAnalyzer(ai)
+
+    scanned: list[int] = []
+
+    def _fake_scan(self, analysis_result, *, chapter_number, title, content, **kwargs):
+        scanned.append(len(content))
+
+    monkeypatch.setattr(PlotAnalyzer, "_merge_static_scan", _fake_scan)
+
+    result = await analyzer.analyze_chapter(1, "第一章", content, len(content))
+
+    assert result is not None
+    assert ai.calls == 2
+    assert "[本章超长，当前为第 1/2 段]\n" in ai.prompts[0]
+    assert "[本章超长，当前为第 2/2 段]\n" in ai.prompts[1]
+    assert result["scores"]["overall"] <= 6.0
+    assert result["scores"]["coherence"] <= 5.5
+    suggestions = result["suggestions"]
+    assert len(suggestions) == len(set(suggestions))
+    assert scanned == [len(content)]
+
+
+@pytest.mark.anyio
+async def test_analyze_chapter_chunked_fails_fast_when_any_chunk_fails(monkeypatch):
+    from app.services.plot_analyzer import PlotAnalyzer
+
+    content = "甲" * 45_000 + "\n\n" + "乙" * 45_000
+    ai = _RecordingAI([_analysis_payload(), ""])
+    analyzer = PlotAnalyzer(ai)
+
+    scanned: list[int] = []
+    monkeypatch.setattr(
+        PlotAnalyzer,
+        "_merge_static_scan",
+        lambda self, analysis_result, **kwargs: scanned.append(len(kwargs["content"])),
+    )
+
+    result = await analyzer.analyze_chapter(
+        1, "第一章", content, len(content), max_retries=1
+    )
+
+    assert result is None
+    assert scanned == []
+    assert analyzer.last_error
