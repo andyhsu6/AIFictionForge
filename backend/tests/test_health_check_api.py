@@ -51,7 +51,7 @@ from app.schemas.health_check import (
     REQUIRED_EVIDENCE_FIELDS,
 )
 from app.services.chapter_context_service import extract_world_hard_limits
-from app.services.health_check_service import _overall_status
+from app.services.health_check_service import _deep_validator, _overall_status
 from app.services.lexicon_service import invalidate_lexicon_caches
 
 USER_ID = "user-health-check"
@@ -1007,6 +1007,20 @@ async def test_deep_unknown_or_missing_scope_falls_back_to_none(harness):
         item["action_code"] is None and item["action_path"] is None for item in items
     )
     assert stub.calls == 1
+
+
+def test_deep_validator_never_rejects_illegal_scope():
+    """校验器不得碰 scope：非法/缺失 scope 不能触发解析重试。"""
+    _deep_validator(
+        {
+            "items": [
+                {"severity": "yellow", "title": "占位标题", "scope": "system_prompt"},
+                {"severity": "yellow", "title": "占位标题", "scope": ["style"]},
+                {"severity": "yellow", "title": "占位标题", "scope": None},
+                {"severity": "red", "title": "占位标题"},
+            ]
+        }
+    )
 
 
 async def test_tune_plan_parse_failure_returns_registered_502(harness):
