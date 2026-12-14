@@ -1796,7 +1796,7 @@ async def test_quick_oversized_thresholds_and_bounds(harness):
     assert char_counts == [28_000, 27_000, 26_000, 26_000, 25_000]
     assert [entry["chapter_number"] for entry in evidence_chapters] == [2, 4, 1, 6, 5]
     assert item["action_code"] == "actions.open_oversized_chapters"
-    assert item["action_path"] == f"chapters?chapterId={ids[1]}"
+    assert item["action_path"] == f"chapters?chapterId={ids[1]}&open=split"
 
 
 async def test_quick_oversized_uses_live_content_length_not_stale_word_count(harness):
@@ -1816,7 +1816,7 @@ async def test_quick_oversized_uses_live_content_length_not_stale_word_count(har
     assert len(evidence_chapters) == 1
     assert evidence_chapters[0]["chapter_number"] == 2
     assert evidence_chapters[0]["char_count"] == 60_000
-    assert item["action_path"] == f"chapters?chapterId={ids[1]}"
+    assert item["action_path"] == f"chapters?chapterId={ids[1]}&open=split"
 
 
 async def test_quick_style_is_preset_info_and_exclusions(harness):

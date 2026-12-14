@@ -181,6 +181,7 @@
     "noContent": "暂无内容",
     "okDelete": "删除",
     "read": "阅读",
+    "split": "拆分",
     "viewPlanDetail": "查看展开详情"
   },
   "manual": {
@@ -254,6 +255,34 @@
     "sceneLocation": "📍 地点：",
     "scenePurpose": "🎯 目的：",
     "title": "第{{number}}章展开规划"
+  },
+  "splitModal": {
+    "analysisNotice": "源章节已有剧情分析，请重跑分析。",
+    "anchorNotice": "源章节的语感锚点已失效，请重新选择锚点。",
+    "autoSplit": "按目标字数自动切分",
+    "autoSplitHint": "目标约 {{target}} 字，最多 {{total}} 份",
+    "cancel": "取消",
+    "close": "知道了",
+    "description": "把当前章节按段落切分为多章；拆分后会自动平移后续章节、大纲、故事记忆与伏笔章号。",
+    "emptyPreview": "暂无内容",
+    "expectedChapter": "预计第 {{number}} 章",
+    "mergeHere": "取消切分",
+    "noParagraphs": "正文没有可切分的段落，请先在编辑器中分段。",
+    "noticeTitle": "拆分完成，请检查以下内容",
+    "paragraphItem": "第 {{number}} 段（{{total}} 字）",
+    "paragraphs": "正文段落",
+    "partItem": "第 {{number}} 份",
+    "parts": "拆分预览",
+    "splitHere": "在此切分",
+    "splitSuccess": "已拆分为 {{total}} 份，后续 {{shifted}} 章已平移",
+    "submit": "开始拆分",
+    "submitFailed": "拆分失败，请稍后重试",
+    "submitting": "正在拆分...",
+    "title": "拆分章节",
+    "titlePlaceholder": "章节标题",
+    "titleRequired": "每份都需要填写标题",
+    "tooManyParts": "最多只能拆分为 {{total}} 份。",
+    "wordCount": "{{total}} 字"
   },
   "status": {
     "completed": "已完成",

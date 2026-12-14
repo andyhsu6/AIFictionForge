@@ -183,6 +183,7 @@
     "noContent": "No content yet",
     "okDelete": "Delete",
     "read": "Read",
+    "split": "Split",
     "viewPlanDetail": "View expansion details"
   },
   "manual": {
@@ -256,6 +257,34 @@
     "sceneLocation": "📍 Location:",
     "scenePurpose": "🎯 Purpose:",
     "title": "Expansion Plan for Chapter {{number}}"
+  },
+  "splitModal": {
+    "analysisNotice": "The source chapter already has plot analysis. Please rerun the analysis.",
+    "anchorNotice": "The source chapter's style anchors were invalidated. Please reselect anchors.",
+    "autoSplit": "Auto split by target length",
+    "autoSplitHint": "About {{target}} chars per part, up to {{total}} parts",
+    "cancel": "Cancel",
+    "close": "Got it",
+    "description": "Split the current chapter into multiple chapters by paragraphs. Subsequent chapter, outline, story-memory and foreshadow numbers shift automatically.",
+    "emptyPreview": "No content",
+    "expectedChapter": "Chapter {{number}}",
+    "mergeHere": "Remove split",
+    "noParagraphs": "No splittable paragraphs. Add paragraph breaks in the editor first.",
+    "noticeTitle": "Split complete. Please review:",
+    "paragraphItem": "Paragraph {{number}} ({{total}} chars)",
+    "paragraphs": "Paragraphs",
+    "partItem": "Part {{number}}",
+    "parts": "Preview",
+    "splitHere": "Split here",
+    "splitSuccess": "Split into {{total}} parts; {{shifted}} later chapters shifted",
+    "submit": "Split",
+    "submitFailed": "Split failed. Please try again.",
+    "submitting": "Splitting...",
+    "title": "Split chapter",
+    "titlePlaceholder": "Chapter title",
+    "titleRequired": "Every part needs a title",
+    "tooManyParts": "At most {{total}} parts are allowed.",
+    "wordCount": "{{total}} chars"
   },
   "status": {
     "completed": "Completed",
