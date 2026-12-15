@@ -36,6 +36,11 @@ class Project(Base):
     ai_world_profile_snapshot = Column(Text, comment="上一次 AI 写入的世界设定快照(JSON)")
     # issue #242：世界设定的可溯源事实（JSON claims：field/text/evidence/source）
     world_facts = Column(Text, comment="世界设定事实(JSON claims，含证据与来源)")
+
+    # 拆书导入失败待重试步骤持久化（JSON 数组；重启后无内存任务也能恢复重试）
+    import_failed_steps_json = Column(
+        Text, nullable=True, comment="拆书导入失败待重试步骤(JSON)"
+    )
     
     # 项目配置
     chapter_count = Column(Integer, comment="章节数量")

@@ -334,3 +334,98 @@ def test_world_building_validation_failure_uses_lightweight_json_repair_instead_
     assert len(calls[0]["prompt"]) > 40000
     assert len(calls[1]["prompt"]) < 5000
     assert calls[1].get("reasoning_effort") == "low"
+
+
+def _watermark_extraction_stub(monkeypatch, *, budget_chars: int):
+    async def fake_get_template(name, user_id=None, db=None):
+        return PromptService.WORLD_BUILDING_EXTRACTION
+
+    async def fake_generation_language(db, user_id, content_language=None):
+        return "zh"
+
+    monkeypatch.setattr(PromptService, "get_template", staticmethod(fake_get_template))
+    monkeypatch.setattr(bis, "resolve_user_generation_language", fake_generation_language)
+
+    payload = _valid_payload()
+    calls: list[dict] = []
+
+    class _FakeAI:
+        default_model = "stub-model"
+
+        async def resolve_full_book_budget_chars(self, model_name=None):
+            return budget_chars
+
+        async def call_with_json_retry(self, **kwargs):
+            calls.append(kwargs)
+            validator = kwargs.get("validator")
+            if validator:
+                validator(payload)
+            return payload
+
+    return _FakeAI(), calls
+
+
+def _watermark_project():
+    return SimpleNamespace(
+        title="占位书名",
+        genre="占位类型",
+        theme="占位主题",
+        description="占位简介",
+        world_time_period="",
+        world_location="",
+        world_atmosphere="",
+        world_rules="",
+        ai_world_profile_snapshot=None,
+        world_facts=None,
+        world_profile_synced_through_chapter=0,
+    )
+
+
+def _watermark_chapters():
+    return [
+        SimpleNamespace(chapter_number=1, title="第1章 占位", content=CHAPTER_TEXT, summary=None),
+        SimpleNamespace(chapter_number=2, title="第2章 占位", content="占位第二段正文。", summary=None),
+        SimpleNamespace(chapter_number=3, title="第3章 占位", content="占位第三段正文。", summary=None),
+    ]
+
+
+def test_world_extraction_advances_world_watermark_when_full_book_untruncated(monkeypatch):
+    ai, _calls = _watermark_extraction_stub(monkeypatch, budget_chars=200000)
+    project = _watermark_project()
+
+    async def run():
+        return await BookImportService()._generate_world_building_from_project(
+            db=None,
+            user_id="user-1",
+            project=project,
+            ai_service=ai,
+            chapters=_watermark_chapters(),
+            extraction_mode=True,
+            advance_watermark_if_full=True,
+        )
+
+    updated = asyncio.run(run())
+
+    assert updated == 1
+    assert project.world_profile_synced_through_chapter == 3
+
+
+def test_world_extraction_keeps_watermark_zero_when_budget_truncated(monkeypatch):
+    ai, _calls = _watermark_extraction_stub(monkeypatch, budget_chars=20)
+    project = _watermark_project()
+
+    async def run():
+        return await BookImportService()._generate_world_building_from_project(
+            db=None,
+            user_id="user-1",
+            project=project,
+            ai_service=ai,
+            chapters=_watermark_chapters(),
+            extraction_mode=True,
+            advance_watermark_if_full=True,
+        )
+
+    updated = asyncio.run(run())
+
+    assert updated == 1
+    assert project.world_profile_synced_through_chapter == 0

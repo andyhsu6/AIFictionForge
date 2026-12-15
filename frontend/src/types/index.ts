@@ -1342,6 +1342,11 @@ export interface BookImportResult {
     outlines: number;
     generated_entities?: number;
     generated_world_building?: number;
+    extracted_relationships?: number;
+    skipped_empty_headings?: number;
+    degraded_outline_batches?: number;
+    skipped_chapters?: BookImportSkippedChapter[];
+    profile_stats?: { profiles_still_thin_count?: number; [key: string]: unknown };
   };
   warnings: BookImportWarning[];
   /** 被上游内容审核拦截、未参与生成的章节（issue #168） */

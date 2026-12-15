@@ -321,3 +321,106 @@ async def retry_failed_steps_stream(
             yield await SSEResponse.send_error(str(exc), 500)
 
     return create_sse_response(_streaming_generator())
+
+@router.get("/projects/{project_id}/failed-steps", summary="获取项目持久化的失败待重试步骤")
+async def get_project_failed_steps(project_id: str, request: Request):
+    """读取项目列持久化的失败步骤（重启后无内存任务也能恢复重试入口）。"""
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise ApiError(code="auth.unauthorized")
+
+    return await book_import_service.get_project_failed_steps(
+        project_id=project_id,
+        user_id=user_id,
+        db=None,
+    )
+
+
+@router.post("/projects/{project_id}/retry-stream", summary="按项目重试失败步骤（SSE流式进度）")
+async def retry_project_failed_steps_stream(
+    project_id: str,
+    payload: BookImportRetryRequest,
+    request: Request,
+):
+    """SSE 流式接口：重启后无内存任务时按项目持久化失败步骤重试。"""
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise ApiError(code="auth.unauthorized")
+
+    progress_queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+    async def _progress_callback(
+        message: str,
+        progress: int,
+        status: str = "processing",
+        code: Optional[str] = None,
+        params: Optional[dict] = None,
+    ) -> None:
+        await progress_queue.put(
+            await SSEResponse.send_progress(message, progress, status, code=code, params=params)
+        )
+
+    async def _run_retry() -> None:
+        try:
+            result = await book_import_service.retry_project_failed_steps_stream(
+                project_id=project_id,
+                user_id=user_id,
+                steps_to_retry=payload.steps,
+                db=None,
+                progress_callback=_progress_callback,
+                allow_overwrite_edited=payload.overwrite_style_profile,
+            )
+
+            await progress_queue.put(await SSEResponse.send_result(result))
+
+            if result.get("still_failed"):
+                await progress_queue.put(await SSEResponse.send_progress(
+                    f"重试完成，仍有 {len(result['still_failed'])} 个步骤失败",
+                    100,
+                    "warning",
+                    code="progress.import_retry_partial",
+                    params={"still_failed_count": len(result["still_failed"])},
+                    raw=f"重试完成，仍有 {len(result['still_failed'])} 个步骤失败",
+                ))
+            else:
+                await progress_queue.put(await SSEResponse.send_progress(
+                    "所有步骤重试成功！", 100, "success",
+                    code="progress.import_retry_all_done", raw="所有步骤重试成功！",
+                ))
+            await progress_queue.put(await SSEResponse.send_done())
+        except (HTTPException, ApiError) as exc:
+            error_code, error_params = sse_code_for_exception(exc)
+            if error_code:
+                await progress_queue.put(await SSEResponse.send_error(
+                    error=exc.detail, code=error_code, params=error_params or None, raw=exc.detail
+                ))
+            else:
+                await progress_queue.put(await SSEResponse.send_error(exc.detail, exc_status(exc)))
+        except Exception as exc:
+            logger.error(f"拆书项目级SSE重试失败: {exc}", exc_info=True)
+            await progress_queue.put(await SSEResponse.send_error(str(exc), 500))
+        finally:
+            await progress_queue.put(None)
+
+    async def _streaming_generator() -> AsyncGenerator[str, None]:
+        yield await SSEResponse.send_progress(
+            "开始重试失败的生成步骤...", 0, "processing",
+            code="progress.import_retry_start", raw="开始重试失败的生成步骤...",
+        )
+
+        retry_task = asyncio.create_task(_run_retry())
+
+        try:
+            while True:
+                msg = await progress_queue.get()
+                if msg is None:
+                    break
+                yield msg
+        except GeneratorExit:
+            retry_task.cancel()
+        except Exception as exc:
+            logger.error(f"SSE项目级重试生成器异常: {exc}", exc_info=True)
+            yield await SSEResponse.send_error(str(exc), 500)
+
+    return create_sse_response(_streaming_generator())
+
