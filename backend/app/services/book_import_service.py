@@ -1383,11 +1383,17 @@ class BookImportService:
             await _notify("数据保存完成", 98, code="import.progress.savedDb")
 
             if use_production_sessions:
-                await self._persist_project_failed_steps(
-                    user_id=user_id,
-                    project_id=project_id,
-                    failed_steps=failed_steps,
-                )
+                try:
+                    await self._persist_project_failed_steps(
+                        user_id=user_id,
+                        project_id=project_id,
+                        failed_steps=failed_steps,
+                    )
+                except Exception as persist_exc:
+                    logger.warning(
+                        "拆书导入：失败步骤持久化回项目列失败（不影响导入终态，异常类型 %s）",
+                        type(persist_exc).__name__,
+                    )
 
             # issue #174/#175：导入成功后异步刷新档案与世界设定（失败不影响导入终态）
             _schedule_profile_sync(user_id, project_id)
@@ -2006,14 +2012,6 @@ class BookImportService:
                             params={"error": str(exc)[:80]},
                         )
 
-            # 提交数据库（生产模式各步骤已通过独立短事务提交）
-            await _notify("正在保存到数据库...", 93, code="import.progress.savingDb")
-            if not use_production_sessions and db is not None:
-                await db.commit()
-            if retry_results:
-                _schedule_profile_sync(user_id, project_id)
-            await _notify("数据保存完成", 96, code="import.progress.savedDb")
-
             # 按 scope 合并内容审核跳过记录与档案体检统计
             preserved_skipped = [
                 entry
@@ -2021,8 +2019,6 @@ class BookImportService:
                 if isinstance(entry, dict) and entry.get("scope") not in retried_scopes
             ]
             merged_skipped = _finalize_skipped_chapters(preserved_skipped + retry_skipped)
-            if task is not None:
-                task.skipped_chapters = merged_skipped
             if retry_profile_stats:
                 retry_results["profile_stats"] = retry_profile_stats
 
@@ -2031,19 +2027,37 @@ class BookImportService:
             remaining_failed = [
                 f for f in base_failed_steps if f.step_name not in retried_step_set
             ] + still_failed
+
+            # 单测注入会话模式：持久化列需在本次提交前写入
+            if not use_production_sessions:
+                project.import_failed_steps_json = _serialize_failed_steps(remaining_failed)
+
+            # 提交数据库（生产模式各步骤已通过独立短事务提交）
+            await _notify("正在保存到数据库...", 93, code="import.progress.savingDb")
+            if not use_production_sessions and db is not None:
+                await db.commit()
+            if retry_results:
+                _schedule_profile_sync(user_id, project_id)
+            await _notify("数据保存完成", 96, code="import.progress.savedDb")
+
             if task is not None:
+                task.skipped_chapters = merged_skipped
                 task.failed_steps = remaining_failed
                 task.updated_at = datetime.utcnow()
 
-            # 写回项目持久化列（生产模式锁内短事务；单测注入会话时直接写属性）
+            # 写回项目持久化列（生产模式锁内短事务，失败不影响已提交的重试结果）
             if use_production_sessions:
-                await self._persist_project_failed_steps(
-                    user_id=user_id,
-                    project_id=project_id,
-                    failed_steps=remaining_failed,
-                )
-            else:
-                project.import_failed_steps_json = _serialize_failed_steps(remaining_failed)
+                try:
+                    await self._persist_project_failed_steps(
+                        user_id=user_id,
+                        project_id=project_id,
+                        failed_steps=remaining_failed,
+                    )
+                except Exception as persist_exc:
+                    logger.warning(
+                        "拆书重试：失败步骤持久化回项目列失败（异常类型 %s）",
+                        type(persist_exc).__name__,
+                    )
 
             if remaining_failed:
                 failed_info = [
