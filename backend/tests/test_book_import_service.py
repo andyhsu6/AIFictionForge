@@ -470,3 +470,91 @@ def test_retry_schedules_profile_sync_after_commit(monkeypatch):
     assert [f["step_name"] for f in result2["still_failed"]] == ["world_building"]
     assert scheduled2 == []
     assert events == ["commit"]
+
+
+def test_import_duplicate_chapter_titles_bind_one_to_one_outlines(tmp_path):
+    """同名章节必须按序号 1 对 1 绑大纲，同时兼容旧 mock 的标题键 dict。"""
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.database import Base
+    from app.models.chapter import Chapter
+    from app.models.outline import Outline
+    from app.schemas.book_import import BookImportOutline
+
+    async def run():
+        db_path = tmp_path / "duplicate-outlines.db"
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(bind=engine, expire_on_commit=False)
+            svc = BookImportService()
+            async with Session() as db:
+                outlines_payload = [
+                    BookImportOutline(title="番外", content=f"大纲{i}", order_index=i)
+                    for i in (1, 2, 3)
+                ]
+                outline_map = await svc._import_outlines(
+                    db=db,
+                    project_id="proj-dup",
+                    outlines=outlines_payload,
+                    import_mode="append",
+                )
+                chapters_payload = [
+                    BookImportChapter(
+                        title="番外", content=f"正文{i}", chapter_number=i, outline_title="番外"
+                    )
+                    for i in (1, 2, 3)
+                ]
+                await svc._import_chapters(
+                    db=db,
+                    project_id="proj-dup",
+                    chapters=chapters_payload,
+                    outline_id_map=outline_map,
+                    import_mode="append",
+                )
+                await db.commit()
+
+                chapters = (
+                    await db.execute(
+                        select(Chapter)
+                        .where(Chapter.project_id == "proj-dup")
+                        .order_by(Chapter.chapter_number)
+                    )
+                ).scalars().all()
+                outlines = (
+                    await db.execute(
+                        select(Outline)
+                        .where(Outline.project_id == "proj-dup")
+                        .order_by(Outline.order_index)
+                    )
+                ).scalars().all()
+                assert len(chapters) == 3
+                assert len(outlines) == 3
+                assert len({c.outline_id for c in chapters}) == 3
+                assert [c.outline_id for c in chapters] == [o.id for o in outlines]
+
+                # 旧 mock 形态（仅标题键）仍需回退命中
+                await svc._import_chapters(
+                    db=db,
+                    project_id="proj-legacy",
+                    chapters=[
+                        BookImportChapter(
+                            title="番外", content="正文", chapter_number=1, outline_title="番外"
+                        )
+                    ],
+                    outline_id_map={"番外": "oid-legacy"},
+                    import_mode="append",
+                )
+                await db.commit()
+                legacy = (
+                    await db.execute(
+                        select(Chapter).where(Chapter.project_id == "proj-legacy")
+                    )
+                ).scalars().one()
+                assert legacy.outline_id == "oid-legacy"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())

@@ -1835,7 +1835,7 @@ class BookImportService:
         project_id: str,
         outlines: list[BookImportOutline],
         import_mode: str,
-    ) -> dict[str, str]:
+    ) -> dict[int | str, str]:
         if not outlines:
             return {}
 
@@ -1844,7 +1844,7 @@ class BookImportService:
             res = await db.execute(select(func.max(Outline.order_index)).where(Outline.project_id == project_id))
             existing_max_order = res.scalar_one() or 0
 
-        title_to_id: dict[str, str] = {}
+        outline_map: dict[int | str, str] = {}
         for idx, item in enumerate(outlines, start=1):
             outline_content = item.content
             if not outline_content and item.structure and isinstance(item.structure, dict):
@@ -1860,9 +1860,11 @@ class BookImportService:
             )
             db.add(outline)
             await db.flush()
-            title_to_id[item.title] = outline.id
+            outline_map[idx] = outline.id
+            outline_map.setdefault(item.order_index, outline.id)
+            outline_map[item.title] = outline.id
 
-        return title_to_id
+        return outline_map
 
     async def _import_chapters(
         self,
@@ -1870,7 +1872,7 @@ class BookImportService:
         db: AsyncSession,
         project_id: str,
         chapters: list[BookImportChapter],
-        outline_id_map: dict[str, str],
+        outline_id_map: dict[Any, str],
         import_mode: str,
     ) -> tuple[int, int]:
         if not chapters:
@@ -1886,6 +1888,9 @@ class BookImportService:
         for item in sorted(chapters, key=lambda x: x.chapter_number):
             chapter_number = chapter_number_offset + item.chapter_number
             word_count = len(item.content or "")
+            outline_id = outline_id_map.get(item.chapter_number)
+            if outline_id is None:
+                outline_id = outline_id_map.get(item.outline_title or "")
 
             chapter = Chapter(
                 project_id=project_id,
@@ -1895,7 +1900,7 @@ class BookImportService:
                 chapter_number=chapter_number,
                 word_count=word_count,
                 status="draft",
-                outline_id=outline_id_map.get(item.outline_title or ""),
+                outline_id=outline_id,
                 sub_index=1,
             )
             db.add(chapter)
