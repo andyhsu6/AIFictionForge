@@ -4,6 +4,7 @@ import {
   App,
   Button,
   Card,
+  Checkbox,
   Divider,
   Empty,
   Input,
@@ -15,6 +16,10 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import { chapterApi } from '../../services/api';
+import {
+  detectHeadingBlocks,
+  type DetectedHeadingBlock,
+} from '../../utils/chapterHeadingDetector';
 import { splitParagraphsWithOffsets } from '../../utils/chapterParagraphs';
 import type {
   Chapter,
@@ -44,7 +49,10 @@ interface SplitParagraphSpan {
  * 所有 chunk 最终都由 `raw.slice(start, end)` 拼装，绝不 trim 或归一化换行，
  * 保证拆分结果与手稿原文逐字一致。
  */
-function splitChapterParagraphSpans(raw: string): SplitParagraphSpan[] {
+function splitChapterParagraphSpans(
+  raw: string,
+  splitBlockStarts: ReadonlySet<number>,
+): SplitParagraphSpan[] {
   const lines = splitParagraphsWithOffsets(raw);
   if (lines.length === 0) return [];
 
@@ -68,7 +76,7 @@ function splitChapterParagraphSpans(raw: string): SplitParagraphSpan[] {
   let first = lines[0];
   let last = lines[0];
   for (const line of lines.slice(1)) {
-    if (gapHasBlankLine(last.end, line.start)) {
+    if (gapHasBlankLine(last.end, line.start) || splitBlockStarts.has(line.start)) {
       spans.push({
         start: first.start,
         end: last.end,
@@ -86,18 +94,48 @@ function splitChapterParagraphSpans(raw: string): SplitParagraphSpan[] {
   return spans;
 }
 
-function buildChunks(
+interface ChunkPart {
+  rawStart: number;
+  rawEnd: number;
+  content: string;
+  removedChars: number;
+  isEmptyAfterStrip: boolean;
+}
+
+function buildChunkParts(
   raw: string,
   spans: SplitParagraphSpan[],
   splitAfter: number[],
-): string[] {
+  stripDetectedHeaders: boolean,
+  leadingHeader: DetectedHeadingBlock | null,
+  blockByStart: ReadonlyMap<number, DetectedHeadingBlock>,
+): ChunkPart[] {
   const cuts = Array.from(new Set(splitAfter))
     .filter((index) => index >= 0 && index < spans.length - 1)
     .sort((left, right) => left - right);
   const starts = [0, ...cuts.map((cut) => spans[cut + 1].start)];
-  return starts.map((start, index) =>
-    raw.slice(start, index + 1 < starts.length ? starts[index + 1] : raw.length),
-  );
+  return starts.map((rawStart, index) => {
+    const rawEnd = index + 1 < starts.length ? starts[index + 1] : raw.length;
+    let effectiveStart = rawStart;
+    if (stripDetectedHeaders) {
+      if (index === 0 && leadingHeader && leadingHeader.bodyStart <= rawEnd) {
+        effectiveStart = leadingHeader.bodyStart;
+      } else if (index > 0) {
+        const matched = blockByStart.get(rawStart);
+        if (matched && matched.bodyStart <= rawEnd) {
+          effectiveStart = matched.bodyStart;
+        }
+      }
+    }
+    const content = raw.slice(effectiveStart, rawEnd);
+    return {
+      rawStart,
+      rawEnd,
+      content,
+      removedChars: effectiveStart - rawStart,
+      isEmptyAfterStrip: !content.trim(),
+    };
+  });
 }
 
 function previewText(text: string): string {
@@ -114,39 +152,101 @@ export default function ChapterSplitModal({
   const { t } = useTranslation('chapters');
   const { message, modal } = App.useApp();
   const [splitAfter, setSplitAfter] = useState<number[]>([]);
-  const [titles, setTitles] = useState<string[]>([]);
+  const [editedTitlesByStart, setEditedTitlesByStart] = useState<Record<number, string>>({});
+  const [autoTitlesByStart, setAutoTitlesByStart] = useState<Record<number, string>>({});
+  const [stripDetectedHeaders, setStripDetectedHeaders] = useState(true);
+  const [headingsTruncated, setHeadingsTruncated] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const rawContent = chapter?.content ?? '';
-  const spans = useMemo(
-    () => splitChapterParagraphSpans(rawContent),
+  const detectedBlocks = useMemo(
+    () =>
+      detectHeadingBlocks(rawContent, {
+        minCharsBeforeSplit: 200,
+        includeSeparatorOnly: true,
+      }),
     [rawContent],
   );
-  const chunks = useMemo(
-    () => buildChunks(rawContent, spans, splitAfter),
-    [rawContent, spans, splitAfter],
+  const splittableHeadings = useMemo(
+    () =>
+      detectedBlocks.filter(
+        (block) => !block.isLeadingHeader && block.kind !== 'forum_separator_only',
+      ),
+    [detectedBlocks],
+  );
+  const leadingHeader = useMemo(
+    () => detectedBlocks.find((block) => block.isLeadingHeader) ?? null,
+    [detectedBlocks],
+  );
+  const hasRemovableHeaders = Boolean(leadingHeader || splittableHeadings.length > 0);
+  const splitBlockStarts = useMemo(
+    () => new Set(splittableHeadings.map((block) => block.blockStart)),
+    [splittableHeadings],
+  );
+  const headingSpanStarts = useMemo(() => {
+    const starts = new Set<number>(
+      splittableHeadings.map((block) => block.blockStart),
+    );
+    if (leadingHeader) starts.add(leadingHeader.blockStart);
+    return starts;
+  }, [splittableHeadings, leadingHeader]);
+  const blockByStart = useMemo(() => {
+    const map = new Map<number, DetectedHeadingBlock>();
+    for (const block of detectedBlocks) map.set(block.blockStart, block);
+    return map;
+  }, [detectedBlocks]);
+  const spans = useMemo(
+    () => splitChapterParagraphSpans(rawContent, splitBlockStarts),
+    [rawContent, splitBlockStarts],
+  );
+  const chunkParts = useMemo(
+    () =>
+      buildChunkParts(
+        rawContent,
+        spans,
+        splitAfter,
+        stripDetectedHeaders && hasRemovableHeaders,
+        leadingHeader,
+        blockByStart,
+      ),
+    [
+      rawContent,
+      spans,
+      splitAfter,
+      stripDetectedHeaders,
+      hasRemovableHeaders,
+      leadingHeader,
+      blockByStart,
+    ],
+  );
+  const baseTitle = chapter?.title || '';
+  const resolvedTitles = useMemo(
+    () =>
+      chunkParts.map((part, index) => {
+        if (
+          Object.prototype.hasOwnProperty.call(editedTitlesByStart, part.rawStart)
+        ) {
+          return editedTitlesByStart[part.rawStart];
+        }
+        const autoTitle = autoTitlesByStart[part.rawStart];
+        if (autoTitle) return autoTitle;
+        return index === 0 ? baseTitle : `${baseTitle}（${index + 1}）`;
+      }),
+    [chunkParts, editedTitlesByStart, autoTitlesByStart, baseTitle],
   );
 
   useEffect(() => {
     if (!open) return;
     setSplitAfter([]);
     setSubmitting(false);
-    setTitles([]);
+    setEditedTitlesByStart({});
+    setAutoTitlesByStart({});
+    setStripDetectedHeaders(true);
+    setHeadingsTruncated(false);
   }, [open, chapter?.id]);
 
-  useEffect(() => {
-    if (!open || !chapter) return;
-    const baseTitle = chapter.title || '';
-    setTitles((previous) =>
-      Array.from({ length: chunks.length }, (_, index) => {
-        const existing = previous[index];
-        if (existing && existing.trim()) return existing;
-        return index === 0 ? baseTitle : `${baseTitle}（${index + 1}）`;
-      }),
-    );
-  }, [open, chapter, chunks.length]);
-
   const toggleSplit = (index: number) => {
+    setHeadingsTruncated(false);
     setSplitAfter((previous) =>
       previous.includes(index)
         ? previous.filter((item) => item !== index)
@@ -169,20 +269,55 @@ export default function ChapterSplitModal({
       }
     });
     setSplitAfter(cuts);
+    setAutoTitlesByStart({});
+    setHeadingsTruncated(false);
+  };
+
+  const splitByDetectedHeadings = () => {
+    const spanIndexByStart = new Map(
+      spans.map((span, index) => [span.start, index]),
+    );
+    const acceptedBlocks: DetectedHeadingBlock[] = [];
+    const cutsSet = new Set<number>();
+    for (const block of splittableHeadings) {
+      const spanIndex = spanIndexByStart.get(block.blockStart);
+      if (spanIndex === undefined || spanIndex <= 0) continue;
+      const cut = spanIndex - 1;
+      if (cutsSet.has(cut)) continue;
+      if (cutsSet.size >= MAX_PARTS - 1) break;
+      cutsSet.add(cut);
+      acceptedBlocks.push(block);
+    }
+    const cuts = Array.from(cutsSet).sort((left, right) => left - right);
+    setSplitAfter(cuts);
+    setHeadingsTruncated(splittableHeadings.length > MAX_PARTS - 1);
+    const nextAutoTitles: Record<number, string> = {};
+    for (const block of acceptedBlocks) {
+      nextAutoTitles[block.blockStart] = block.cleanedTitle;
+    }
+    if (leadingHeader?.cleanedTitle) {
+      nextAutoTitles[0] = leadingHeader.cleanedTitle;
+    }
+    setAutoTitlesByStart(nextAutoTitles);
   };
 
   const submit = async () => {
     if (!chapter) return;
-    const invalidTitle = titles.some((title) => !title.trim());
-    if (invalidTitle || chunks.length < 2) {
+    const invalidTitle = resolvedTitles.some((title) => !title.trim());
+    const hasEmptyPart = chunkParts.some((part) => part.isEmptyAfterStrip);
+    if (invalidTitle || chunkParts.length < 2) {
       message.error(t('splitModal.titleRequired'));
+      return;
+    }
+    if (hasEmptyPart) {
+      message.error(t('splitModal.emptyPartBlocked'));
       return;
     }
     setSubmitting(true);
     try {
-      const parts: ChapterSplitPart[] = chunks.map((content, index) => ({
-        title: titles[index].trim(),
-        content,
+      const parts: ChapterSplitPart[] = chunkParts.map((part, index) => ({
+        title: resolvedTitles[index].trim(),
+        content: part.content,
       }));
       const result = await chapterApi.splitChapter(chapter.id, parts);
       message.success(
@@ -220,10 +355,15 @@ export default function ChapterSplitModal({
   };
 
   const noParagraphs = spans.length < 2;
-  const tooManyParts = chunks.length > MAX_PARTS;
-  const titleMissing = titles.some((title) => !title.trim());
+  const tooManyParts = chunkParts.length > MAX_PARTS;
+  const titleMissing = resolvedTitles.some((title) => !title.trim());
+  const hasEmptyPart = chunkParts.some((part) => part.isEmptyAfterStrip);
   const canSubmit =
-    Boolean(chapter) && chunks.length >= 2 && !tooManyParts && !titleMissing;
+    Boolean(chapter) &&
+    chunkParts.length >= 2 &&
+    !tooManyParts &&
+    !titleMissing &&
+    !hasEmptyPart;
 
   return (
     <Modal
@@ -253,10 +393,47 @@ export default function ChapterSplitModal({
         <Alert type="warning" showIcon message={t('splitModal.noParagraphs')} />
       ) : (
         <>
+          {splittableHeadings.length > 0 && (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 8 }}
+              message={t('splitModal.detectedHeadingsAlert', {
+                total: splittableHeadings.length,
+              })}
+            />
+          )}
+          {headingsTruncated && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 8 }}
+              message={t('splitModal.headingsTruncated', { total: MAX_PARTS })}
+            />
+          )}
           <Space style={{ marginBottom: 8 }} wrap>
+            {splittableHeadings.length > 0 && (
+              <Button
+                size="small"
+                type="primary"
+                onClick={splitByDetectedHeadings}
+              >
+                {t('splitModal.splitByHeadings')}
+              </Button>
+            )}
             <Button size="small" onClick={autoSplit}>
               {t('splitModal.autoSplit')}
             </Button>
+            {hasRemovableHeaders && (
+              <Checkbox
+                checked={stripDetectedHeaders}
+                onChange={(event) =>
+                  setStripDetectedHeaders(event.target.checked)
+                }
+              >
+                {t('splitModal.stripDetectedHeaders')}
+              </Checkbox>
+            )}
             <Typography.Text type="secondary">
               {t('splitModal.autoSplitHint', {
                 target: TARGET_CHARS,
@@ -272,6 +449,9 @@ export default function ChapterSplitModal({
               <div key={`paragraph-${index}`} style={{ marginBottom: 8 }}>
                 <Space size={6} wrap>
                   <Tag>{index + 1}</Tag>
+                  {headingSpanStarts.has(span.start) && (
+                    <Tag color="cyan">{t('splitModal.detectedHeadingTag')}</Tag>
+                  )}
                   <Typography.Text type="secondary">
                     {t('splitModal.paragraphItem', {
                       number: index + 1,
@@ -311,50 +491,74 @@ export default function ChapterSplitModal({
               message={t('splitModal.tooManyParts', { total: MAX_PARTS })}
             />
           )}
-          {chunks.length <= 1 ? (
+          {chunkParts.length <= 1 ? (
             <Empty description={t('splitModal.emptyPreview')} />
           ) : (
             <Space direction="vertical" size={8} style={{ width: '100%' }}>
-              {chunks.map((chunk, index) => (
-                <Card
-                  key={`part-${index}`}
-                  size="small"
-                  title={t('splitModal.partItem', { number: index + 1 })}
-                  extra={
-                    <Space size={6}>
-                      <Tag color="blue">
-                        {t('splitModal.expectedChapter', {
-                          number: (chapter?.chapter_number ?? 0) + index,
-                        })}
-                      </Tag>
-                      <Typography.Text type="secondary">
-                        {t('splitModal.wordCount', { total: chunk.length })}
-                      </Typography.Text>
-                    </Space>
-                  }
-                >
-                  <Input
-                    value={titles[index] ?? ''}
-                    status={titles[index]?.trim() ? undefined : 'error'}
-                    placeholder={t('splitModal.titlePlaceholder')}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      setTitles((previous) => {
-                        const next = [...previous];
-                        next[index] = value;
-                        return next;
-                      });
-                    }}
-                  />
-                  <Typography.Paragraph
-                    type="secondary"
-                    style={{ margin: '6px 0 0' }}
-                    ellipsis={{ rows: 2 }}
+              {chunkParts.map((part, index) => {
+                const partTitle = resolvedTitles[index] ?? '';
+                return (
+                  <Card
+                    key={`part-${index}`}
+                    size="small"
+                    style={
+                      part.isEmptyAfterStrip
+                        ? { borderColor: '#ff4d4f' }
+                        : undefined
+                    }
+                    title={t('splitModal.partItem', { number: index + 1 })}
+                    extra={
+                      <Space size={6}>
+                        <Tag color="blue">
+                          {t('splitModal.expectedChapter', {
+                            number: (chapter?.chapter_number ?? 0) + index,
+                          })}
+                        </Tag>
+                        {part.removedChars > 0 && (
+                          <Tag color="green">
+                            {t('splitModal.removedHeaderChars', {
+                              total: part.removedChars,
+                            })}
+                          </Tag>
+                        )}
+                        <Typography.Text type="secondary">
+                          {t('splitModal.wordCount', {
+                            total: part.content.length,
+                          })}
+                        </Typography.Text>
+                      </Space>
+                    }
                   >
-                    {previewText(chunk)}
-                  </Typography.Paragraph>
-                </Card>
-              ))}
+                    {part.isEmptyAfterStrip && (
+                      <Alert
+                        type="error"
+                        showIcon
+                        style={{ marginBottom: 8 }}
+                        message={t('splitModal.emptyPartBlocked')}
+                      />
+                    )}
+                    <Input
+                      value={partTitle}
+                      status={partTitle.trim() ? undefined : 'error'}
+                      placeholder={t('splitModal.titlePlaceholder')}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setEditedTitlesByStart((previous) => ({
+                          ...previous,
+                          [part.rawStart]: value,
+                        }));
+                      }}
+                    />
+                    <Typography.Paragraph
+                      type="secondary"
+                      style={{ margin: '6px 0 0' }}
+                      ellipsis={{ rows: 2 }}
+                    >
+                      {previewText(part.content)}
+                    </Typography.Paragraph>
+                  </Card>
+                );
+              })}
             </Space>
           )}
           {titleMissing && (
