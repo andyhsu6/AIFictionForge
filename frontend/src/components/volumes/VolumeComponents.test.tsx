@@ -6,7 +6,7 @@ import type { Volume } from '../../types';
 import { VolumeModal } from './VolumeModal';
 import { VolumeAssignModal } from './VolumeAssignModal';
 import { VolumeHeaderBar } from './VolumeHeaderBar';
-import { buildStyleVolumeRangesFromVolumes, groupByVolume } from './utils';
+import { groupByVolume } from './utils';
 
 const baseVolume: Volume = {
   id: 'v1',
@@ -165,24 +165,5 @@ describe('volume components', () => {
     expect(groups[1].total).toBe(2);
     expect(groups[1].pages).toHaveLength(1);
     expect(groups[2].total).toBe(1);
-  });
-
-  it('buildStyleVolumeRangesFromVolumes drops volumes without chapters', () => {
-    const emptyVolume: Volume = {
-      ...baseVolume,
-      id: 'v3',
-      volume_number: 3,
-      title: '空卷',
-      order_index: 3,
-      chapter_count: 0,
-      start_chapter_number: null,
-      end_chapter_number: null,
-    };
-
-    const ranges = buildStyleVolumeRangesFromVolumes([emptyVolume, secondVolume, baseVolume]);
-    expect(ranges).toEqual([
-      { start_chapter: 1, end_chapter: 2 },
-      { start_chapter: 3, end_chapter: 4 },
-    ]);
   });
 });

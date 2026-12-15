@@ -338,7 +338,6 @@ ERROR_REGISTRY: Dict[str, Tuple[str, int]] = {
     "validation.prompt_template_unknown_variables": ("模板包含未知变量：{{variables}}", 400),
     "validation.prompt_template_syntax_error": ("模板占位符语法错误：{{error}}", 400),
     "validation.profile_preset_reserved": ("profile: 前缀为文笔画像保留标识，不能手动创建", 400),
-    "validation.volume_profile_cannot_be_default": ("分卷画像只作用于其章节区间，不能设为项目默认风格", 400),
     "validation.chapter_content_empty": ("章节内容为空", 400),
     "validation.chapter_content_empty_for_analysis": ("章节内容为空，无法分析", 400),
     "validation.chapter_content_empty_for_regenerate": ("章节内容为空，无法重新生成", 400),
