@@ -62,7 +62,6 @@ from app.models.background_task import BackgroundTask
 from app.services.cascade_cleanup import delete_chapter_children
 from app.services.prompt_overlay_service import load_project_overlays_block
 from app.services.style_anchors import append_project_style_anchors
-from app.services.style_profile import profile_preset_id
 from app.services.partial_rewrite_helpers import (
     CONTINUE_PREFIXES_TO_REMOVE,
     STYLE_CORE_RULES_HEADER,
@@ -76,7 +75,6 @@ from app.services.partial_rewrite_helpers import (
     extract_style_core_rules,
     strip_anchor_block,
 )
-from app.services.style_volumes import parse_volume_preset_id, resolve_volume_for_chapter
 from app.schemas.chapter import (
     ChapterCreate,
     ChapterUpdate,
@@ -2365,53 +2363,29 @@ async def _resolve_project_style_content(
     *,
     use_project_default: bool = False,
 ) -> str:
-    """解析生成用的写作风格内容（计划 §13-3：按目标章节自动选卷）。
+    """解析生成用的写作风格内容（两级查找）。
 
     优先级：
-    1. ``style_id`` 指向本项目的卷画像 → 直接用该卷内容（用户显式选择）；
-    2. ``style_id`` 为空或指向本项目全书画像（``profile:<project_id>``）→ 按章号
-       匹配卷画像，命中则用卷画像；
-    3. 其余保留原有语义：显式普通风格直接用，``use_project_default`` 时回退项目默认风格。
+    1. 显式 ``style_id``：按 id 查询；不存在、属于其他用户的私有风格时直接返回
+       ``""``，既不越权读取也不静默回退项目默认风格；
+    2. ``use_project_default=True`` 且 ``project`` 非空：回退项目默认风格
+       （全局预设 ``user_id=None`` 或本人风格）；
+    3. 否则返回 ``""``。
 
-    显式选择普通风格时不会被卷画像覆盖。
+    ``chapter_number`` 为兼容既有调用方保留的位置参数，不再参与风格选择。
     """
     style: Optional[WritingStyle] = None
     if style_id:
         style = (
             await db.execute(select(WritingStyle).where(WritingStyle.id == style_id))
         ).scalar_one_or_none()
-        # 全局预设（user_id 为 NULL）或本人风格可用；其他用户的风格忽略
-        if style is not None and style.user_id is not None and style.user_id != user_id:
-            logger.warning(f"风格 {style_id} 不属于当前用户，跳过")
-            style = None
         if style is None:
             logger.warning(f"未找到风格 {style_id}")
-
-    if style is not None:
-        volume_ref = parse_volume_preset_id(style.preset_id)
-        if volume_ref is not None:
-            if project is None or volume_ref[0] != project.id:
-                logger.warning(f"风格 {style_id} 属于其他项目的卷画像，跳过")
-                return ""
-            logger.info(f"使用指定卷画像: {style.name}（第 {volume_ref[1]} 卷）")
-            return style.prompt_content or ""
-        # 非画像风格（用户显式选择）：尊重用户选择，不参与选卷
-        if project is None or style.preset_id != profile_preset_id(project.id):
-            return style.prompt_content or ""
-
-    # 未指定风格 / 指向本项目全书画像：按目标章节匹配卷画像
-    if project is not None and chapter_number:
-        volume = await resolve_volume_for_chapter(db, project.id, chapter_number)
-        if volume is not None:
-            volume_ref = parse_volume_preset_id(volume.preset_id)
-            index_label = volume_ref[1] if volume_ref else "?"
-            logger.info(
-                f"按第 {chapter_number} 章匹配到卷画像（第 {index_label} 卷）: {volume.name}"
-            )
-            return volume.prompt_content or ""
-
-    if style is not None:
-        # 全书画像：无卷画像命中时沿用原逻辑
+            return ""
+        # 全局预设（user_id 为 NULL）或本人风格可用；其他用户的私有风格拒绝
+        if style.user_id is not None and style.user_id != user_id:
+            logger.warning(f"风格 {style_id} 不属于当前用户，跳过")
+            return ""
         return style.prompt_content or ""
 
     if use_project_default and project is not None:

@@ -66,7 +66,6 @@ from app.services.lexicon_service import (
 )
 from app.services.prompt_inspector_service import inspect_prompt
 from app.services.style_profile import is_profile_preset_id
-from app.services.style_volumes import parse_volume_preset_id
 
 logger = get_logger(__name__)
 
@@ -912,7 +911,7 @@ def _is_generic_preset_style(style: Optional[WritingStyle]) -> bool:
         return False
     if (style.profile_json or "").strip():
         return False
-    if is_profile_preset_id(style.preset_id) or parse_volume_preset_id(style.preset_id) is not None:
+    if is_profile_preset_id(style.preset_id):
         return False
     return style.user_id is None or (style.style_type or "") == "preset"
 
@@ -1325,7 +1324,7 @@ async def _style_write_gate(
     if (style.profile_json or "").strip():
         return False, "profiled"
     preset_id = style.preset_id
-    if is_profile_preset_id(preset_id) or parse_volume_preset_id(preset_id) is not None:
+    if is_profile_preset_id(preset_id):
         return False, "profile_row"
     return True, None
 
