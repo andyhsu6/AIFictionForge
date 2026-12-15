@@ -62,6 +62,7 @@ from app.models.background_task import BackgroundTask
 from app.services.cascade_cleanup import delete_chapter_children
 from app.services.prompt_overlay_service import load_project_overlays_block
 from app.services.style_anchors import append_project_style_anchors
+from app.services.style_profile import is_profile_preset_id
 from app.services.partial_rewrite_helpers import (
     CONTINUE_PREFIXES_TO_REMOVE,
     STYLE_CORE_RULES_HEADER,
@@ -2407,8 +2408,19 @@ async def _resolve_project_style_content(
             if default_style is not None and (
                 default_style.user_id is None or default_style.user_id == user_id
             ):
-                logger.info(f"使用项目默认写作风格: {default_style_id}")
-                return default_style.prompt_content or ""
+                # 历史库残留的分卷画像行（profile:<project_id>:v<index>）已下线，
+                # 不得作为默认风格对全部章节生效（与 set-default 的拒绝口径一致）。
+                project_part, _, legacy_suffix = (
+                    default_style.preset_id or ""
+                ).rpartition(":v")
+                is_legacy_volume = (
+                    is_profile_preset_id(default_style.preset_id)
+                    and bool(project_part)
+                    and legacy_suffix.isdigit()
+                )
+                if not is_legacy_volume:
+                    logger.info(f"使用项目默认写作风格: {default_style_id}")
+                    return default_style.prompt_content or ""
 
     return ""
 

@@ -14,8 +14,10 @@ import inspect
 import os
 import uuid
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from starlette.requests import Request
 
 import app.api.chapters as chapters_module
 from app.api.chapters import (
@@ -25,10 +27,13 @@ from app.api.chapters import (
     generate_single_chapter_for_batch,
     regenerate_chapter_stream,
 )
+from app.api.writing_styles import set_default_style
+from app.core.errors import ApiError
 from app.database import Base
 from app.models.project import Project
 from app.models.project_default_style import ProjectDefaultStyle
 from app.models.writing_style import WritingStyle
+from app.schemas.writing_style import SetDefaultStyleRequest
 from app.services.style_profile import PROFILE_STYLE_TYPE, profile_preset_id
 
 USER_ID = "user-1"
@@ -202,6 +207,84 @@ def test_resolve_style_content_falls_back_to_project_default():
             db, None, 3, None, USER_ID, use_project_default=True
         )
         assert content == ""
+
+    _run(scenario)
+
+
+def test_resolve_style_content_ignores_legacy_volume_default():
+    """历史库残留分卷画像行被绑为默认时，不得对全部章节生效。"""
+
+    async def scenario(db):
+        legacy_id = 3
+        legacy = WritingStyle(
+            id=legacy_id,
+            user_id=USER_ID,
+            name="历史卷画像",
+            style_type=PROFILE_STYLE_TYPE,
+            preset_id=f"{profile_preset_id(PROJECT_ID)}:v1",
+            prompt_content="历史卷画像内容",
+            profile_json='{"volume": {"index": 1, "start_chapter": 1, "end_chapter": 10}}',
+            order_index=0,
+        )
+        db.add(legacy)
+        await db.commit()
+        project = await _seed_project(db, default_style_id=legacy_id)
+
+        content = await _resolve_project_style_content(
+            db, project, 5, None, USER_ID, use_project_default=True
+        )
+        assert content == ""
+
+    _run(scenario)
+
+
+def _make_request(user_id: str = USER_ID) -> Request:
+    request = Request({"type": "http", "method": "POST", "path": "/", "headers": []})
+    request.state.user_id = user_id
+    return request
+
+
+def test_set_default_rejects_legacy_volume_profile():
+    """历史分卷画像行不能设为项目默认风格；全书画像仍允许。"""
+
+    async def scenario(db):
+        full_profile = WritingStyle(
+            id=1,
+            user_id=USER_ID,
+            name="全书画像",
+            style_type=PROFILE_STYLE_TYPE,
+            preset_id=profile_preset_id(PROJECT_ID),
+            prompt_content="全书画像内容",
+            order_index=0,
+        )
+        legacy = WritingStyle(
+            id=2,
+            user_id=USER_ID,
+            name="历史卷画像",
+            style_type=PROFILE_STYLE_TYPE,
+            preset_id=f"{profile_preset_id(PROJECT_ID)}:v1",
+            prompt_content="历史卷画像内容",
+            order_index=0,
+        )
+        db.add_all([full_profile, legacy])
+        await db.commit()
+        await _seed_project(db)
+
+        with pytest.raises(ApiError):
+            await set_default_style(
+                2,
+                request_data=SetDefaultStyleRequest(project_id=PROJECT_ID),
+                request=_make_request(),
+                db=db,
+            )
+
+        result = await set_default_style(
+            1,
+            request_data=SetDefaultStyleRequest(project_id=PROJECT_ID),
+            request=_make_request(),
+            db=db,
+        )
+        assert result["style_id"] == 1
 
     _run(scenario)
 

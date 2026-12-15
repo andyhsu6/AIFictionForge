@@ -46,6 +46,19 @@ def get_current_user_id(request: Request) -> str:
     return user_id
 
 
+def _is_legacy_volume_profile_preset(preset_id: str | None) -> bool:
+    """历史库残留的分卷画像行（``profile:<project_id>:v<index>``）。
+
+    分卷画像功能已下线、不再产生新行，旧数据可能仍留在 ``writing_styles`` 表里
+    且不在任何列表展示；必须阻止其被设为项目默认风格，否则单卷文风会对全部
+    章节生效。
+    """
+    if not is_profile_preset_id(preset_id):
+        return False
+    project_part, _, suffix = preset_id.rpartition(":v")
+    return bool(project_part) and suffix.isdigit() and int(suffix) >= 1
+
+
 @router.get("/presets/list", response_model=List[dict])
 async def get_preset_styles(db: AsyncSession = Depends(get_db)):
     """
@@ -724,6 +737,14 @@ async def set_default_style(
     # 验证风格是否属于该用户（自定义风格）或是全局预设风格
     if style.user_id is not None and style.user_id != user_id:
         raise ApiError(code="forbidden.other_user_style", detail="无权操作其他用户的风格")
+
+    # 历史库残留的分卷画像行不能设为默认：它会绕过章号区间，作用于全部章节
+    if _is_legacy_volume_profile_preset(style.preset_id):
+        raise ApiError(
+            code="validation.profile_preset_reserved",
+            detail="历史分卷画像不能设为项目默认风格",
+            status=400,
+        )
 
     # 使用 UPSERT 逻辑：先删除该项目的旧默认风格记录，再插入新的
     await db.execute(
