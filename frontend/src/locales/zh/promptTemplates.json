@@ -166,6 +166,7 @@
       "plot_analysis": "情节分析"
     },
     "selectedText": "续写锚点文本（缺省取章节尾部 300 字）",
+    "skippedInDryRun": "预览跳过向量检索（实发时启用）",
     "style": "写作风格",
     "systemChars": "System：{{n}} 字符",
     "tabs": {

@@ -110,6 +110,7 @@ interface PromptBlockStat {
   ratio: number;
   is_empty: boolean;
   is_reserved: boolean;
+  skipped_in_dry_run?: boolean;
 }
 
 interface PromptAnomaly {
@@ -366,7 +367,11 @@ export default function PromptInspectorTab({
           <Text>{blockLabel(key)}</Text>
           {row.target === 'system' && <Tag color="geekblue">{t('inspector.target.system')}</Tag>}
           {row.is_reserved && <Tag>{t('inspector.reserved')}</Tag>}
-          {row.is_empty && <Tag color="default">{t('inspector.empty')}</Tag>}
+          {row.skipped_in_dry_run ? (
+            <Tag color="blue">{t('inspector.skippedInDryRun')}</Tag>
+          ) : (
+            row.is_empty && <Tag color="default">{t('inspector.empty')}</Tag>
+          )}
         </Space>
       ),
     },

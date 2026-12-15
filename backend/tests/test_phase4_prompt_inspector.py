@@ -312,6 +312,30 @@ async def test_inspect_chapter_generation_reuses_real_blocks_and_counts_match(tm
 
 
 @pytest.mark.anyio
+async def test_chapter_generation_memories_block_marks_skipped_in_dry_run(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_generation",
+                project_id=PROJECT_ID,
+                chapter_id="chap-2",
+                style_id=1,
+            ),
+        )
+
+    blocks_by_key = {b.key: b for b in response.blocks}
+    memories = blocks_by_key["memories"]
+    assert memories.is_empty is True
+    assert memories.skipped_in_dry_run is True
+    for key in ("outline", "characters", "base_template"):
+        assert blocks_by_key[key].skipped_in_dry_run is False
+    assert "memory_service_disabled" in response.notes
+
+
+@pytest.mark.anyio
 async def test_chapter_generation_falls_back_to_project_default_style(tmp_path):
     async with _db(tmp_path) as db:
         await _seed_project(db)

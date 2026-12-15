@@ -108,6 +108,7 @@ class _Collector:
         text: Optional[str] = None,
         is_empty: bool = False,
         is_reserved: bool = False,
+        skipped_in_dry_run: bool = False,
     ) -> None:
         self.blocks.append(
             {
@@ -116,6 +117,7 @@ class _Collector:
                 "char_count": max(0, int(char_count)),
                 "is_empty": is_empty,
                 "is_reserved": is_reserved,
+                "skipped_in_dry_run": skipped_in_dry_run,
             }
         )
         if text:
@@ -130,6 +132,7 @@ class _Collector:
         *,
         is_empty: bool = False,
         is_reserved: bool = False,
+        skipped_in_dry_run: bool = False,
     ) -> int:
         """模板注入型块：`count(source) * len(source)`。空来源不产出块。"""
         if not source:
@@ -137,7 +140,15 @@ class _Collector:
         count = rendered.count(source)
         count = min(count, 1)
         char_count = count * len(source)
-        self.add(key, target, char_count, text=source, is_empty=is_empty, is_reserved=is_reserved)
+        self.add(
+            key,
+            target,
+            char_count,
+            text=source,
+            is_empty=is_empty,
+            is_reserved=is_reserved,
+            skipped_in_dry_run=skipped_in_dry_run,
+        )
         if count == 0:
             self.missing.append(key)
         return char_count
@@ -372,7 +383,14 @@ async def _inspect_chapter_generation(
     collector.add_source("characters", "user", prompt, characters_info, is_empty=characters_info.strip() in ("暂无角色信息",))
     collector.add_source("outline", "user", prompt, context.chapter_outline, is_empty=context.chapter_outline.strip() in ("暂无大纲", ""))
     collector.add_source("foreshadows", "user", prompt, foreshadow_text, is_empty=not context.foreshadow_reminders)
-    collector.add_source("memories", "user", prompt, memories_text, is_empty=not context.relevant_memories)
+    collector.add_source(
+        "memories",
+        "user",
+        prompt,
+        memories_text,
+        is_empty=not context.relevant_memories,
+        skipped_in_dry_run=True,
+    )
 
     if resolved_key == "CHAPTER_GENERATION":
         previous_block = PromptService.build_chapter_previous_context_block(
@@ -973,6 +991,7 @@ def _finalize_blocks(
                 "char_count": residual,
                 "is_empty": False,
                 "is_reserved": False,
+                "skipped_in_dry_run": False,
             }
         )
         for block in rows:
@@ -986,6 +1005,7 @@ def _finalize_blocks(
                     ratio=(char_count / target_len) if target_len else 0.0,
                     is_empty=block["is_empty"],
                     is_reserved=block["is_reserved"],
+                    skipped_in_dry_run=bool(block.get("skipped_in_dry_run", False)),
                 )
             )
     return stats

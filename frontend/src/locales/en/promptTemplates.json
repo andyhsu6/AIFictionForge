@@ -166,6 +166,7 @@
       "plot_analysis": "Plot analysis"
     },
     "selectedText": "Continuation anchor (defaults to the last 300 chars)",
+    "skippedInDryRun": "Vector recall skipped in dry-run (enabled at runtime)",
     "style": "Writing style",
     "systemChars": "System: {{n}} chars",
     "tabs": {

@@ -13,9 +13,13 @@ const healthCheckApiMock = vi.hoisted(() => ({
   triggers: vi.fn(),
 }));
 
-vi.mock('../../services/healthCheckApi', () => ({
-  healthCheckApi: healthCheckApiMock,
-}));
+vi.mock('../../services/healthCheckApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/healthCheckApi')>();
+  return {
+    ...actual,
+    healthCheckApi: healthCheckApiMock,
+  };
+});
 
 const apiMock = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 vi.mock('../../services/api', () => ({ default: apiMock }));
@@ -71,6 +75,7 @@ describe('WritingHealthCheck', () => {
     await i18n.changeLanguage('zh');
     healthCheckApiMock.quick.mockReset();
     healthCheckApiMock.deep.mockReset();
+    healthCheckApiMock.tunePlan.mockReset();
     apiMock.post.mockReset();
     apiMock.get.mockReset();
     healthCheckApiMock.quick.mockResolvedValue({
@@ -424,5 +429,67 @@ describe('WritingHealthCheck', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent(
       /^\/prompt-templates\?tab=overlays&projectId=p1$/,
     );
+  }, 20000);
+
+  it('shows a plain-language message when the deep check times out', async () => {
+    healthCheckApiMock.deep.mockRejectedValue({
+      code: 'ECONNABORTED',
+      message: 'timeout of 300000ms exceeded',
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/project/p1/health-check']}>
+        <App>
+          <ThemeProvider>
+            <Routes>
+              <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+            </Routes>
+          </ThemeProvider>
+        </App>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /深度冲突体检/ }));
+
+    const notice = await screen.findByText(
+      '这次深度检查花的时间太长，连接断开了；建议先精简规则后再试',
+    );
+    expect(notice).toBeInTheDocument();
+    const noticeText = notice.textContent ?? '';
+    expect(noticeText).not.toMatch(/timeout|API|token/);
+  }, 20000);
+
+  it('shows a plain-language message when drafting tune changes times out', async () => {
+    healthCheckApiMock.tunePlan.mockRejectedValue({ code: 'ECONNABORTED' });
+
+    render(
+      <MemoryRouter initialEntries={['/project/p1/health-check']}>
+        <App>
+          <ThemeProvider>
+            <Routes>
+              <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+            </Routes>
+          </ThemeProvider>
+        </App>
+      </MemoryRouter>,
+    );
+
+    await screen.findByPlaceholderText(/例如：少用 AI 套话/);
+    fireEvent.click(screen.getByText('少用 AI 套话'));
+    await waitFor(() =>
+      expect(
+        (screen.getByPlaceholderText(/例如：少用 AI 套话/) as HTMLTextAreaElement).value,
+      ).toBe('少用 AI 套话'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /生成修改方案/ }));
+    await waitFor(() => {
+      expect(healthCheckApiMock.tunePlan).toHaveBeenCalledTimes(1);
+    });
+
+    const notice = await screen.findByText(
+      '这次生成修改方案花的时间太长，连接断开了；建议把意见拆短后再试',
+    );
+    expect(notice).toBeInTheDocument();
+    expect(notice.textContent ?? '').not.toMatch(/timeout|API|token/);
   }, 20000);
 });

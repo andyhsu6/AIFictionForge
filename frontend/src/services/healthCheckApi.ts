@@ -198,6 +198,14 @@ export interface HealthTriggersResponse {
 
 const base = (projectId: string) => `/projects/${projectId}/health-check`;
 
+export const HEALTH_CHECK_AI_TIMEOUT_MS = 300_000;
+
+export function isRequestTimeoutError(error: unknown): boolean {
+  const candidate = error as { code?: string; message?: unknown } | null | undefined;
+  if (candidate?.code === 'ECONNABORTED') return true;
+  return typeof candidate?.message === 'string' && /timeout/i.test(candidate.message);
+}
+
 // 注意：`services/api.ts` 的响应拦截器已经把 AxiosResponse 拆成 `response.data`，
 // 因此这里**不能**再取一层 `.data`（否则拿到 undefined）。
 export const healthCheckApi = {
@@ -205,20 +213,26 @@ export const healthCheckApi = {
     return api.post<QuickHealthCheckResponse>(`${base(projectId)}/quick`) as unknown as QuickHealthCheckResponse;
   },
   async deep(projectId: string, uiLanguage: 'zh' | 'en'): Promise<DeepHealthCheckResponse> {
-    return api.post<DeepHealthCheckResponse>(`${base(projectId)}/deep`, {
-      ui_language: uiLanguage,
-    }) as unknown as DeepHealthCheckResponse;
+    return api.post<DeepHealthCheckResponse>(
+      `${base(projectId)}/deep`,
+      { ui_language: uiLanguage },
+      { timeout: HEALTH_CHECK_AI_TIMEOUT_MS },
+    ) as unknown as DeepHealthCheckResponse;
   },
   async tunePlan(
     projectId: string,
     feedback: string,
     options?: { contextHint?: string; uiLanguage?: 'zh' | 'en' },
   ): Promise<TunePlanResponse> {
-    return api.post<TunePlanResponse>(`${base(projectId)}/tune/plan`, {
-      feedback,
-      context_hint: options?.contextHint ?? null,
-      ui_language: options?.uiLanguage ?? 'zh',
-    }) as unknown as TunePlanResponse;
+    return api.post<TunePlanResponse>(
+      `${base(projectId)}/tune/plan`,
+      {
+        feedback,
+        context_hint: options?.contextHint ?? null,
+        ui_language: options?.uiLanguage ?? 'zh',
+      },
+      { timeout: HEALTH_CHECK_AI_TIMEOUT_MS },
+    ) as unknown as TunePlanResponse;
   },
   async tuneApply(projectId: string, proposals: TuningApplyItem[]): Promise<TuneApplyResponse> {
     return api.post<TuneApplyResponse>(`${base(projectId)}/tune/apply`, {

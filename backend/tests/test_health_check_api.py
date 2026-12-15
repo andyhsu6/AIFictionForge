@@ -84,9 +84,11 @@ class StubAIService:
         self.payload = payload
         self.error = error
         self.calls = 0
+        self.call_kwargs: list[dict[str, Any]] = []
 
     async def call_with_json_retry(self, **kwargs: Any):
         self.calls += 1
+        self.call_kwargs.append(dict(kwargs))
         if self.error is not None:
             raise self.error
         return self.payload
@@ -1084,6 +1086,30 @@ async def test_tune_plan_downgrades_shared_style_proposal(harness):
     assert proposal["target_bucket"] == "writing_rule"
     assert proposal["downgraded_from"] == "writing_style"
     assert proposal["safety_note_code"].startswith("safety.style_downgraded.")
+
+
+async def test_deep_and_tune_plan_pass_low_reasoning_effort(harness):
+    """深度体检与调优方案均应显式请求低推理档位以缩短等待。"""
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    stub = StubAIService(
+        payload={
+            "items": [],
+            "checked_scopes": [],
+            "proposals": [],
+            "unmapped_note": "",
+        }
+    )
+    AIServiceHolder["ai"] = stub
+    async with harness.client() as client:
+        deep_resp = await client.post(_base_url("deep"), json={"ui_language": "zh"})
+        plan_resp = await client.post(
+            _base_url("tune/plan"), json={"feedback": "少用套话", "ui_language": "zh"}
+        )
+    assert deep_resp.status_code == 200, deep_resp.text
+    assert plan_resp.status_code == 200, plan_resp.text
+    assert len(stub.call_kwargs) == 2
+    assert stub.call_kwargs[0].get("reasoning_effort") == "low"
+    assert stub.call_kwargs[1].get("reasoning_effort") == "low"
 
 
 # ---------------------------------------------------------------------------

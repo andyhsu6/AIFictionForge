@@ -1968,7 +1968,9 @@ export default interface Resources {
       "world_hard_limits": "绝对不能写的红线"
     },
     "error": {
-      "requestFailed": "请求失败，请稍后再试"
+      "deepTimeout": "这次深度检查花的时间太长，连接断开了；建议先精简规则后再试",
+      "requestFailed": "请求失败，请稍后再试",
+      "tuneTimeout": "这次生成修改方案花的时间太长，连接断开了；建议把意见拆短后再试"
     },
     "evidence": {
       "chapterCharsTag": "第 {{number}} 章（{{chars}} 字）",
@@ -2127,7 +2129,7 @@ export default interface Resources {
       "deep": "深度冲突体检",
       "deepEmpty": "AI 没有发现规则互相打架或过于笼统的地方",
       "deepHint": "需调用 AI · 解析失败会自动重试",
-      "deepRunning": "正在请 AI 检查规则冲突…",
+      "deepRunning": "正在请 AI 检查规则冲突，可能需要 1–2 分钟，请稍候…",
       "overall": {
         "green": "状态良好",
         "red": "建议先修",
@@ -3775,6 +3777,7 @@ export default interface Resources {
         "plot_analysis": "情节分析"
       },
       "selectedText": "续写锚点文本（缺省取章节尾部 300 字）",
+      "skippedInDryRun": "预览跳过向量检索（实发时启用）",
       "style": "写作风格",
       "systemChars": "System：{{n}} 字符",
       "tabs": {

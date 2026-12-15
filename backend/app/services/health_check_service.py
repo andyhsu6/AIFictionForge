@@ -1390,6 +1390,7 @@ async def build_deep_report(
             validator=_deep_validator,
             max_retries=2,
             temperature=0.2,
+            reasoning_effort="low",
         )
     except Exception as exc:  # noqa: BLE001 - 统一转成注册错误码，绝不 500
         raise ApiError(
@@ -1616,6 +1617,7 @@ async def build_tune_plan(
             validator=_tune_validator,
             max_retries=2,
             temperature=0.3,
+            reasoning_effort="low",
         )
     except Exception as exc:  # noqa: BLE001 - 统一转成注册错误码，绝不 500
         raise ApiError(
