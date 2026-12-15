@@ -13,7 +13,7 @@ import { ExperimentOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-de
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import api from '../services/api';
-import { healthCheckApi } from '../services/healthCheckApi';
+import { healthCheckApi, isRequestTimeoutError } from '../services/healthCheckApi';
 import type {
   DeepHealthCheckResponse,
   HealthCheckItem,
@@ -101,8 +101,8 @@ export default function WritingHealthCheck() {
       const data: DeepHealthCheckResponse = await healthCheckApi.deep(projectId, language);
       setDeepItems(data.items);
       if (!data.items.length) message.info(t('page.deepEmpty'));
-    } catch {
-      message.error(t('error.requestFailed'));
+    } catch (err) {
+      message.error(isRequestTimeoutError(err) ? t('error.deepTimeout') : t('error.requestFailed'));
     } finally {
       setLoadingDeep(false);
     }

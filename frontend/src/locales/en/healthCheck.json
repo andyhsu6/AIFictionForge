@@ -44,7 +44,9 @@
     "world_hard_limits": "Hard limits"
   },
   "error": {
-    "requestFailed": "Request failed, please try again"
+    "deepTimeout": "This deep check took too long and disconnected; try trimming your rules and running it again",
+    "requestFailed": "Request failed, please try again",
+    "tuneTimeout": "Drafting changes took too long and disconnected; try a shorter note and run it again"
   },
   "evidence": {
     "chapterCharsTag": "Ch. {{number}} ({{chars}} chars)",
@@ -203,7 +205,7 @@
     "deep": "Deep rule check",
     "deepEmpty": "The model found no conflicting or overly vague rules",
     "deepHint": "Uses AI · retried automatically on parse failure",
-    "deepRunning": "Asking the model to look for rule conflicts…",
+    "deepRunning": "Asking the model to look for rule conflicts — this may take 1–2 minutes…",
     "overall": {
       "green": "All good",
       "red": "Fix these first",

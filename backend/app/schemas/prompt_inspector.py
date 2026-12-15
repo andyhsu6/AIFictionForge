@@ -78,6 +78,7 @@ class PromptBlockStat(BaseModel):
     ratio: float
     is_empty: bool = False
     is_reserved: bool = False
+    skipped_in_dry_run: bool = False
 
 
 class PromptAnomaly(BaseModel):

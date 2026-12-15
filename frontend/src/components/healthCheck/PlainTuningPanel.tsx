@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Empty, Input, Select, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { healthCheckApi } from '../../services/healthCheckApi';
+import { healthCheckApi, isRequestTimeoutError } from '../../services/healthCheckApi';
 import { tDynamic } from './translate';
 import type {
   ExtraTermEntry,
@@ -161,8 +161,8 @@ export default function PlainTuningPanel({ projectId, prefillFeedback, onApplied
       if (!data.proposals.length && !data.unmapped_note) {
         message.info(t('tuning.empty'));
       }
-    } catch {
-      message.error(t('error.requestFailed'));
+    } catch (err) {
+      message.error(isRequestTimeoutError(err) ? t('error.tuneTimeout') : t('error.requestFailed'));
     } finally {
       setLoading(false);
     }

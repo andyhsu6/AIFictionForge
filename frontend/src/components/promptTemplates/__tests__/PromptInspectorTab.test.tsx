@@ -38,6 +38,16 @@ const inspectResponse = {
       is_empty: true,
       is_reserved: true,
     },
+    {
+      key: 'memories',
+      target: 'user',
+      char_count: 6,
+      estimated_tokens: 6,
+      ratio: 0.01,
+      is_empty: true,
+      is_reserved: false,
+      skipped_in_dry_run: true,
+    },
   ],
   anomalies: [
     { code: 'empty_block', severity: 'info', block_keys: ['characters'], detail: '0' },
@@ -351,5 +361,47 @@ describe('PromptInspectorTab', () => {
     fireEvent.click(screen.getByRole('button', { name: /开始透视/ }));
 
     expect(await screen.findByText('custom_backend_note')).toBeInTheDocument();
+  }, 20000);
+
+  it('marks the memories block as skipped in dry-run with a blue tag in zh and en', async () => {
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText('项目甲')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /开始透视/ }));
+
+    const zhTag = await screen.findByText('预览跳过向量检索（实发时启用）');
+    expect(zhTag).toBeInTheDocument();
+    expect(zhTag.closest('.ant-tag')).toHaveClass('ant-tag-blue');
+    const zhRow = screen.getByText('相关记忆').closest('tr') as HTMLElement;
+    expect(zhRow).not.toBeNull();
+    expect(zhRow.textContent ?? '').toContain('预览跳过向量检索（实发时启用）');
+    expect(zhRow.textContent ?? '').not.toContain('空');
+
+    cleanup();
+    await i18n.changeLanguage('en');
+    axiosMock.post.mockResolvedValueOnce({ data: inspectResponse });
+
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText('项目甲')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /开始透视|Inspect/ }));
+
+    const enTag = await screen.findByText('Vector recall skipped in dry-run (enabled at runtime)');
+    expect(enTag).toBeInTheDocument();
+    const enRow = screen.getByText('Relevant memories').closest('tr') as HTMLElement;
+    expect(enRow).not.toBeNull();
+    expect(enRow.textContent ?? '').toContain(
+      'Vector recall skipped in dry-run (enabled at runtime)',
+    );
+    expect(enRow.textContent ?? '').not.toContain('Empty');
+    expect(/[\u4e00-\u9fff]/.test(enRow.textContent ?? '')).toBe(false);
   }, 20000);
 });
