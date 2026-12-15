@@ -9,13 +9,21 @@
    relationship_changes 保持 dict、power_change 排除 bool、deceased 锁定等）；
 4. `analyze_chapter` 的分段调用、fail-fast 与全文单次静态扫描。
 """
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any, Dict
 
 import pytest
 
 from app.services.plot_analyzer import (
+    VALID_PACING_VALUES,
     _merge_chunk_analyses,
     format_plot_analysis_segment,
+    normalize_pacing,
     split_plot_analysis_chunks,
 )
 
@@ -451,3 +459,233 @@ async def test_analyze_chapter_chunked_fails_fast_when_any_chunk_fails(monkeypat
     assert result is None
     assert scanned == []
     assert analyzer.last_error
+
+
+# --------------------------------------------------------------------------- #
+# Task 4.1: PlotAnalysis.pacing 枚举收敛与 normalize_pacing
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # 精确英文枚举（含大小写/空白与 medium 别名）
+        ("slow", "slow"),
+        ("moderate", "moderate"),
+        ("fast", "fast"),
+        ("varied", "varied"),
+        ("medium", "moderate"),
+        (" FAST ", "fast"),
+        # 波动/多变类优先于单一快慢
+        ("先慢后快", "varied"),
+        ("张弛有度", "varied"),
+        ("快慢交替", "varied"),
+        ("起伏较大", "varied"),
+        ("节奏先缓后快，尾段加快", "varied"),
+        ("先紧后松", "varied"),
+        ("舒缓但不失紧凑", "varied"),
+        # 偏快 / 偏慢
+        ("紧凑", "fast"),
+        ("偏快", "fast"),
+        ("中快", "fast"),
+        ("舒缓", "slow"),
+        ("中慢", "slow"),
+        ("偏慢", "slow"),
+        # 适中
+        ("适中", "moderate"),
+        ("平稳", "moderate"),
+        ("中等", "moderate"),
+        # 兜底
+        (None, "moderate"),
+        ("", "moderate"),
+        (123, "moderate"),
+        (
+            "作者的叙事风格独树一帜，文字细腻，情节铺陈颇具匠心，颇有韵味",
+            "moderate",
+        ),
+    ],
+)
+def test_normalize_pacing_priority_branches(raw, expected):
+    assert normalize_pacing(raw) == expected
+    assert normalize_pacing(raw) in VALID_PACING_VALUES
+
+
+def test_parse_analysis_response_normalizes_pacing():
+    from app.services.plot_analyzer import PlotAnalyzer
+
+    ai = _RecordingAI([])
+    analyzer = PlotAnalyzer(ai)
+
+    payload = {
+        "hooks": [],
+        "plot_points": [],
+        "scores": {"overall": 8.0, "pacing": 7.0},
+        "pacing": "中快",
+    }
+    result = analyzer._parse_analysis_response(json.dumps(payload, ensure_ascii=False))
+    assert result is not None
+    assert result["pacing"] == "fast"
+
+    payload.pop("pacing")
+    missing_result = analyzer._parse_analysis_response(
+        json.dumps(payload, ensure_ascii=False)
+    )
+    assert missing_result is not None
+    assert missing_result["pacing"] == "moderate"
+
+
+def test_merge_chunk_analyses_normalizes_pacing_last_segment_and_valid_enum():
+    merged = _merge_chunk_analyses(
+        [{"pacing": "慢"}, {"pacing": "中快"}, {"pacing": "张弛有度"}],
+        [100, 100, 100],
+    )
+    assert merged["pacing"] == "varied"
+    assert merged["pacing"] in VALID_PACING_VALUES
+
+    # 单段与缺失 pacing 的合并输出也必须落在合法枚举内
+    for results in (
+        [{"pacing": "先慢后快"}],
+        [{"pacing": "中慢"}],
+        [{}],
+        [{"pacing": "紧凑"}, {}],
+    ):
+        output = _merge_chunk_analyses(results, [100] * len(results))
+        assert output["pacing"] in VALID_PACING_VALUES
+
+
+def test_plot_analysis_prompt_enforces_pacing_enum():
+    from app.services.prompt_service import PromptService
+
+    template = PromptService.PLOT_ANALYSIS
+    assert "叙事节奏(pacing: slow/moderate/fast/varied)" in template
+    assert "叙事节奏(快/中/慢)" not in template
+    assert "pacing严格枚举" in template
+    for value in ("slow", "moderate", "fast", "varied"):
+        assert value in template
+
+
+# --------------------------------------------------------------------------- #
+# Task 4.2: 存量 plot_analysis.pacing 幂等回填脚本
+# --------------------------------------------------------------------------- #
+
+_DIRTY_PACING_ROWS = {
+    "d1": None,
+    "d2": "",
+    "d3": "中快",
+    "d4": "先慢后快",
+    "d5": "medium",
+    "d6": "作者的叙事风格独树一帜，文字细腻，情节铺陈颇具匠心，颇有韵味",
+}
+_VALID_PACING_ROWS = {"ok1": "fast", "ok2": "varied"}
+_EXPECTED_PACING = {
+    "d1": "moderate",
+    "d2": "moderate",
+    "d3": "fast",
+    "d4": "varied",
+    "d5": "moderate",
+    "d6": "moderate",
+    "ok1": "fast",
+    "ok2": "varied",
+}
+
+
+def _create_plot_analyses_db(db_path: Path) -> None:
+    from app.models.memory import PlotAnalysis
+
+    table = PlotAnalysis.__tablename__
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(f"CREATE TABLE {table} (id TEXT PRIMARY KEY, pacing TEXT)")
+        conn.executemany(
+            f"INSERT INTO {table} (id, pacing) VALUES (?, ?)",
+            list(_DIRTY_PACING_ROWS.items()) + list(_VALID_PACING_ROWS.items()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _read_pacing_rows(db_path: Path) -> Dict[str, Any]:
+    from app.models.memory import PlotAnalysis
+
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute(
+            f"SELECT id, pacing FROM {PlotAnalysis.__tablename__}"
+        ).fetchall()
+        return dict(rows)
+    finally:
+        conn.close()
+
+
+def test_backfill_script_plan_apply_and_idempotent(tmp_path):
+    import importlib.util
+
+    script_path = (
+        Path(__file__).resolve().parents[1]
+        / "scripts"
+        / "backfill_plot_analysis_pacing.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "backfill_plot_analysis_pacing", script_path
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    db_path = tmp_path / "test.db"
+    _create_plot_analyses_db(db_path)
+
+    conn = sqlite3.connect(db_path)
+    try:
+        planned = module.plan_updates(conn)
+        assert len(planned) == len(_DIRTY_PACING_ROWS)
+        applied = module.apply_updates(conn, planned)
+        assert applied == len(_DIRTY_PACING_ROWS)
+        assert _read_pacing_rows(db_path) == _EXPECTED_PACING
+        # 严格幂等：第二次计划变更数为 0
+        assert module.plan_updates(conn) == []
+        assert module.apply_updates(conn, []) == 0
+    finally:
+        conn.close()
+
+
+def test_backfill_cli_dry_run_apply_and_idempotent_without_pythonpath(tmp_path):
+    repo_root = Path(__file__).resolve().parents[2]
+    script_path = repo_root / "backend" / "scripts" / "backfill_plot_analysis_pacing.py"
+    db_path = tmp_path / "cli.db"
+    _create_plot_analyses_db(db_path)
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+
+    dry = subprocess.run(
+        [sys.executable, str(script_path), "--db", str(db_path)],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert _read_pacing_rows(db_path) == {
+        **_DIRTY_PACING_ROWS,
+        **_VALID_PACING_ROWS,
+    }
+
+    applied = subprocess.run(
+        [sys.executable, str(script_path), "--db", str(db_path), "--apply"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert applied.returncode == 0, applied.stderr
+    assert _read_pacing_rows(db_path) == _EXPECTED_PACING
+
+    again = subprocess.run(
+        [sys.executable, str(script_path), "--db", str(db_path), "--apply"],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert again.returncode == 0, again.stderr
+    assert "待回填行数：0" in again.stdout
+    assert _read_pacing_rows(db_path) == _EXPECTED_PACING
