@@ -39,6 +39,7 @@ from app.services.project_agent_extended_tools import (
     ProjectAgentExtendedTools,
     normalize_outline_metadata,
 )
+from app.services.project_agent_selectors import find_outline
 from app.services.project_agent_tools import ProjectAgentToolRegistry
 
 PROJECT_ID = "proj-outline-metadata-1"
@@ -336,4 +337,105 @@ def test_agent_normalize_outline_metadata_still_rejects_non_list_or_non_dict_cha
         normalize_outline_metadata({"characters": "RoleA"})
     with pytest.raises(ValueError):
         normalize_outline_metadata({"characters": ["RoleA"]})
+
+
+# --- (h) 跨项目 outline_id 与重复 order_index 边界 ---------------------------
+
+
+@pytest.mark.anyio
+async def test_manage_chapter_rejects_empty_string_outline_id(project, db_session):
+    tools = ProjectAgentExtendedTools(project, db_session)
+    arguments = {
+        "action": "create",
+        "chapter_number": 1,
+        "title": "placeholder chapter",
+        "outline_id": "",
+    }
+
+    with pytest.raises(ValueError):
+        await tools.preview("manage_chapter", arguments)
+    with pytest.raises(ValueError):
+        await tools.execute("manage_chapter", arguments)
+
+
+@pytest.mark.anyio
+async def test_agent_one_to_one_outline_lookup_does_not_fallback_on_cross_project_id(
+    project, db_session
+):
+    db_session.add(
+        Project(id="proj-other", user_id="user-1", title="placeholder other project")
+    )
+    db_session.add_all(
+        [
+            Outline(
+                id="out-same",
+                project_id=PROJECT_ID,
+                title="placeholder same outline",
+                content="placeholder outline content",
+                order_index=1,
+            ),
+            Outline(
+                id="out-foreign",
+                project_id="proj-other",
+                title="placeholder foreign outline",
+                content="placeholder outline content",
+                order_index=1,
+            ),
+            Chapter(
+                id="ch-cross",
+                project_id=PROJECT_ID,
+                chapter_number=1,
+                title="placeholder chapter",
+                outline_id="out-foreign",
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    registry = ProjectAgentToolRegistry(project, db_session)
+    chapter = (
+        await db_session.execute(select(Chapter).where(Chapter.id == "ch-cross"))
+    ).scalar_one()
+    assert await registry._find_outline_for_one_to_one_chapter(chapter) is None
+
+
+@pytest.mark.anyio
+async def test_agent_outline_lookup_handles_duplicate_order_index(project, db_session):
+    db_session.add_all(
+        [
+            Outline(
+                id="out-dup-b",
+                project_id=PROJECT_ID,
+                title="placeholder outline B",
+                content="placeholder outline content",
+                order_index=3,
+            ),
+            Outline(
+                id="out-dup-a",
+                project_id=PROJECT_ID,
+                title="placeholder outline A",
+                content="placeholder outline content",
+                order_index=3,
+            ),
+            Chapter(
+                id="ch-dup-order",
+                project_id=PROJECT_ID,
+                chapter_number=3,
+                title="placeholder chapter",
+                outline_id=None,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    found = await find_outline(db_session, project.id, {"order_index": 3})
+    assert found.id == "out-dup-a"
+
+    registry = ProjectAgentToolRegistry(project, db_session)
+    chapter = (
+        await db_session.execute(select(Chapter).where(Chapter.id == "ch-dup-order"))
+    ).scalar_one()
+    looked_up = await registry._find_outline_for_one_to_one_chapter(chapter)
+    assert looked_up is not None
+    assert looked_up.id == "out-dup-a"
 

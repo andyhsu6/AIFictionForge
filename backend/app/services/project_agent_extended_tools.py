@@ -864,7 +864,7 @@ class ProjectAgentExtendedTools:
             raise ValueError(f"第 {chapter_number} 章已存在")
         allowed = {"chapter_number", "title", "content", "summary", "status", "outline_id", "sub_index", "expansion_plan"}
         after = self._fields({**data, "chapter_number": chapter_number, "title": title}, allowed)
-        if after.get("outline_id"):
+        if after.get("outline_id") is not None:
             await self._find_outline(after["outline_id"])
         return {}, after, f"创建第{chapter_number}章《{title}》"
 
@@ -873,7 +873,7 @@ class ProjectAgentExtendedTools:
         data["chapter_number"] = data.get("chapter_number", arguments.get("chapter_number"))
         allowed = {"chapter_number", "title", "content", "summary", "status", "outline_id", "sub_index", "expansion_plan"}
         fields = self._fields(data, allowed)
-        if fields.get("outline_id"):
+        if fields.get("outline_id") is not None:
             await self._find_outline(fields["outline_id"])
         if isinstance(fields.get("expansion_plan"), (dict, list)):
             fields["expansion_plan"] = json.dumps(fields["expansion_plan"], ensure_ascii=False)

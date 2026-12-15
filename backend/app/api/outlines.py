@@ -145,7 +145,7 @@ async def get_outlines(
     if outline_ids:
         chapters_count_result = await db.execute(
             select(Chapter.outline_id, func.count(Chapter.id))
-            .where(Chapter.outline_id.in_(outline_ids))
+            .where(Chapter.project_id == project_id, Chapter.outline_id.in_(outline_ids))
             .group_by(Chapter.outline_id)
         )
         outline_has_chapters_map = {
@@ -374,7 +374,7 @@ async def delete_outline(
     else:
         # one-to-many模式：通过outline_id获取关联章节
         chapters_result = await db.execute(
-            select(Chapter).where(Chapter.outline_id == outline_id)
+            select(Chapter).where(Chapter.project_id == project_id, Chapter.outline_id == outline_id)
         )
         chapters_to_delete = chapters_result.scalars().all()
         deleted_word_count = sum(ch.word_count or 0 for ch in chapters_to_delete)
@@ -411,7 +411,7 @@ async def delete_outline(
         
         # 删除章节
         delete_result = await db.execute(
-            delete(Chapter).where(Chapter.outline_id == outline_id)
+            delete(Chapter).where(Chapter.project_id == project_id, Chapter.outline_id == outline_id)
         )
         deleted_chapters_count = delete_result.rowcount
         logger.info(f"一对多模式：删除大纲 {outline_id}，同时删除了 {deleted_chapters_count} 个关联章节（{deleted_word_count}字，{deleted_foreshadow_count}个伏笔）")
@@ -2939,7 +2939,7 @@ async def _run_batch_outline_expansion_background(
                 )
 
                 existing_chapters_result = await bg_db.execute(
-                    select(Chapter).where(Chapter.outline_id == outline.id).limit(1)
+                    select(Chapter).where(Chapter.project_id == project_id, Chapter.outline_id == outline.id).limit(1)
                 )
                 existing_chapter = existing_chapters_result.scalar_one_or_none()
                 if existing_chapter:
@@ -3246,7 +3246,7 @@ async def get_outline_chapters(
     # 查询该大纲关联的章节
     chapters_result = await db.execute(
         select(Chapter)
-        .where(Chapter.outline_id == outline_id)
+        .where(Chapter.project_id == outline.project_id, Chapter.outline_id == outline_id)
         .order_by(Chapter.sub_index)
     )
     chapters = chapters_result.scalars().all()
@@ -3376,7 +3376,7 @@ async def batch_expand_outlines_generator(
                 # 检查大纲是否已经展开过
                 existing_chapters_result = await db.execute(
                     select(Chapter)
-                    .where(Chapter.outline_id == outline.id)
+                    .where(Chapter.project_id == project_id, Chapter.outline_id == outline.id)
                     .limit(1)
                 )
                 existing_chapter = existing_chapters_result.scalar_one_or_none()

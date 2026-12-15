@@ -119,12 +119,14 @@ async def build_established_names_block(
     if chapter_number:
         outline = (
             await db.execute(
-                select(Outline).where(
+                select(Outline)
+                .where(
                     Outline.project_id == project.id,
                     Outline.order_index == chapter_number,
                 )
+                .order_by(Outline.id)
             )
-        ).scalar_one_or_none()
+        ).scalars().first()
         if outline is not None:
             try:
                 structure = json.loads(outline.structure or "{}")

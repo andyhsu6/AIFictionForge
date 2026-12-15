@@ -404,7 +404,7 @@ class PlotExpansionService:
         
         # 1. 获取当前大纲信息（无论是否指定起始章节号都需要，用于继承 volume_id）
         outline_result = await db.execute(
-            select(Outline).where(Outline.id == outline_id)
+            select(Outline).where(Outline.id == outline_id, Outline.project_id == project_id)
         )
         current_outline = outline_result.scalar_one_or_none()
 
@@ -624,7 +624,7 @@ class PlotExpansionService:
         
         # 1. 获取当前大纲信息
         current_outline_result = await db.execute(
-            select(Outline).where(Outline.id == current_outline_id)
+            select(Outline).where(Outline.id == current_outline_id, Outline.project_id == project_id)
         )
         current_outline = current_outline_result.scalar_one_or_none()
         

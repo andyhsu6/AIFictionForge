@@ -37,6 +37,7 @@ from app.services.agent_prompt_budget import CHARS_PER_TOKEN, estimate_tokens
 from app.services.prompt_service import PromptService
 from app.services.prompt_inspector_service import (
     DEFAULT_INSPECTOR_FULL_BOOK_BUDGET_CHARS,
+    _load_outline_for_chapter,
     detect_prompt_anomalies,
     inspect_prompt,
 )
@@ -1080,3 +1081,146 @@ def test_outline_continue_format_prompt_handles_missing_foreshadow_and_custom_te
         old_template, **_outline_continue_kwargs()
     )
     assert "占位前文大纲" in custom_rendered
+
+
+# ---------------------------------------------------------------------------
+# 跨项目 outline_id 隔离与重复 order_index 兜底（issue #431）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_load_outline_for_chapter_rejects_cross_project_outline_id(tmp_path):
+    async with _db(tmp_path) as db:
+        db.add_all(
+            [
+                Project(id="proj-a", user_id="user-a", title="Project A"),
+                Project(
+                    id="proj-b",
+                    user_id="user-b",
+                    title="Project B",
+                    outline_mode="one-to-one",
+                ),
+                Outline(
+                    id="out-a",
+                    project_id="proj-a",
+                    title="他项目机密大纲",
+                    content="绝密大纲正文TOKEN",
+                    structure=json.dumps({"characters": ["人物乙"]}, ensure_ascii=False),
+                    order_index=1,
+                ),
+                Character(id="char-b1", project_id="proj-b", name="人物乙"),
+                Character(id="char-b2", project_id="proj-b", name="人物丙"),
+                Chapter(
+                    id="ch-b",
+                    project_id="proj-b",
+                    chapter_number=1,
+                    title="第1章",
+                    content="占位正文",
+                    word_count=4,
+                    outline_id="out-a",
+                ),
+                Outline(
+                    id="out-b-same-order",
+                    project_id="proj-b",
+                    title="第1章",
+                    content="本项目同章号大纲TOKEN",
+                    order_index=1,
+                ),
+            ]
+        )
+        await db.commit()
+
+        chapter = (
+            await db.execute(select(Chapter).where(Chapter.id == "ch-b"))
+        ).scalar_one()
+        assert await _load_outline_for_chapter(db, chapter) is None
+
+        generation = await inspect_prompt(
+            db,
+            user_id="user-b",
+            req=PromptInspectRequest(
+                scene="chapter_generation",
+                project_id="proj-b",
+                chapter_id="ch-b",
+            ),
+        )
+        assert "绝密大纲正文TOKEN" not in generation.user_prompt
+        assert "本项目同章号大纲TOKEN" not in generation.user_prompt
+
+        rewrite = await inspect_prompt(
+            db,
+            user_id="user-b",
+            req=PromptInspectRequest(
+                scene="chapter_rewrite",
+                project_id="proj-b",
+                chapter_id="ch-b",
+            ),
+        )
+        assert "绝密大纲正文TOKEN" not in rewrite.user_prompt
+        assert "本项目同章号大纲TOKEN" not in rewrite.user_prompt
+        assert "人物乙" in rewrite.user_prompt
+        assert "人物丙" in rewrite.user_prompt
+
+        analysis = await inspect_prompt(
+            db,
+            user_id="user-b",
+            req=PromptInspectRequest(
+                scene="plot_analysis",
+                project_id="proj-b",
+                chapter_id="ch-b",
+            ),
+        )
+        assert "人物乙" in analysis.user_prompt
+        assert "人物丙" in analysis.user_prompt
+
+
+@pytest.mark.anyio
+async def test_load_outline_for_chapter_and_inspect_handle_duplicate_order_index(tmp_path):
+    async with _db(tmp_path) as db:
+        db.add_all(
+            [
+                Project(id="proj-dup", user_id="user-dup", title="Project Dup"),
+                Character(id="char-dup", project_id="proj-dup", name="人物甲"),
+                Outline(
+                    id="out-dup-b",
+                    project_id="proj-dup",
+                    title="第2章 B",
+                    content="重复大纲B",
+                    order_index=2,
+                ),
+                Outline(
+                    id="out-dup-a",
+                    project_id="proj-dup",
+                    title="第2章 A",
+                    content="重复大纲A",
+                    order_index=2,
+                ),
+                Chapter(
+                    id="ch-dup",
+                    project_id="proj-dup",
+                    chapter_number=2,
+                    title="第2章",
+                    content="占位正文",
+                    word_count=4,
+                    outline_id=None,
+                ),
+            ]
+        )
+        await db.commit()
+
+        chapter = (
+            await db.execute(select(Chapter).where(Chapter.id == "ch-dup"))
+        ).scalar_one()
+        outline = await _load_outline_for_chapter(db, chapter)
+        assert outline is not None and outline.id == "out-dup-a"
+
+        response = await inspect_prompt(
+            db,
+            user_id="user-dup",
+            req=PromptInspectRequest(
+                scene="chapter_generation",
+                project_id="proj-dup",
+                chapter_id="ch-dup",
+            ),
+        )
+        assert "重复大纲A" in response.user_prompt

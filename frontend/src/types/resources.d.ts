@@ -1622,6 +1622,7 @@ export default interface Resources {
       "outline_import_mode": "导入模式必须是 append 或 merge",
       "outline_mode_single_create_blocked": "当前项目为{{outline_mode}}模式，不支持一对一创建。请使用展开功能。",
       "outline_mode_unsupported": "不支持的模式: {{mode}}",
+      "outline_not_in_project": "大纲不属于当前项目",
       "outline_plan_list_empty": "章节规划列表不能为空",
       "password_too_short": "密码长度至少为6个字符",
       "plugin_config_json_invalid": "配置JSON格式错误: {{error}}",

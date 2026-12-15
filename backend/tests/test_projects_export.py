@@ -71,3 +71,104 @@ def test_export_project_without_chapters_returns_404_envelope(client):
     assert body["code"] == "not_found.project_chapters"
     assert body["detail"] == "项目没有任何章节"
     assert "导出失败" not in resp.text
+
+
+@pytest.fixture
+async def async_db_session():
+    """临时文件 SQLite 异步会话，测试后清理。"""
+    from app.database import Base
+
+    db_path = f"/tmp/test_projects_export_async_{uuid.uuid4().hex}.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    Session = async_sessionmaker(bind=engine, expire_on_commit=False)
+    async with Session() as session:
+        yield session
+    await engine.dispose()
+    if os.path.exists(db_path):
+        os.remove(db_path)
+
+
+@pytest.mark.anyio
+async def test_export_chapters_excludes_cross_project_outline_title(async_db_session):
+    from app.models.chapter import Chapter
+    from app.models.outline import Outline
+    from app.services.import_export_service import ImportExportService
+
+    async_db_session.add_all(
+        [
+            Project(id="proj-a", user_id="user-1", title="Project A"),
+            Project(id="proj-b", user_id="user-1", title="Project B"),
+            Outline(
+                id="out-b",
+                project_id="proj-b",
+                title="他项目机密大纲",
+                content="占位大纲正文",
+                order_index=1,
+            ),
+            Chapter(
+                id="ch-a",
+                project_id="proj-a",
+                chapter_number=1,
+                title="Chapter A",
+                content="占位正文",
+                word_count=4,
+                outline_id="out-b",
+            ),
+        ]
+    )
+    await async_db_session.commit()
+
+    exported = await ImportExportService._export_chapters("proj-a", async_db_session)
+    assert len(exported) == 1
+    assert exported[0].outline_title is None
+
+
+@pytest.mark.anyio
+async def test_plot_expansion_service_rejects_cross_project_outline(async_db_session):
+    from sqlalchemy import func, select
+
+    from app.models.chapter import Chapter
+    from app.models.outline import Outline
+    from app.services.plot_expansion_service import PlotExpansionService
+
+    async_db_session.add_all(
+        [
+            Project(id="proj-a", user_id="user-1", title="Project A"),
+            Project(id="proj-b", user_id="user-1", title="Project B"),
+            Outline(
+                id="out-b",
+                project_id="proj-b",
+                title="Outline B",
+                content="占位大纲正文",
+                order_index=1,
+            ),
+        ]
+    )
+    await async_db_session.commit()
+
+    service = PlotExpansionService(None)
+    with pytest.raises(ValueError):
+        await service.create_chapters_from_plans(
+            outline_id="out-b",
+            chapter_plans=[{"title": "C1"}],
+            project_id="proj-a",
+            db=async_db_session,
+        )
+
+    await service._renumber_subsequent_chapters(
+        project_id="proj-a",
+        current_outline_id="out-b",
+        db=async_db_session,
+    )
+
+    outline = await async_db_session.get(Outline, "out-b")
+    assert outline is not None
+    assert outline.order_index == 1
+    chapter_count = (
+        await async_db_session.execute(
+            select(func.count()).select_from(Chapter).where(Chapter.project_id == "proj-a")
+        )
+    ).scalar_one()
+    assert chapter_count == 0

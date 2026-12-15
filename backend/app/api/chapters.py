@@ -826,6 +826,25 @@ async def _set_analysis_task_terminal_state(
     return False
 
 
+async def ensure_outline_in_project(
+    db: AsyncSession, project_id: str, outline_id: Optional[str]
+) -> Optional[Outline]:
+    """校验 `outline_id` 属于当前项目（None 直接放行，空串或跨项目均以 400 拒绝）。"""
+    if outline_id is None:
+        return None
+    outline = (
+        await db.execute(
+            select(Outline).where(
+                Outline.id == outline_id,
+                Outline.project_id == project_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if outline is None:
+        raise ApiError(code="validation.outline_not_in_project")
+    return outline
+
+
 @router.post("", response_model=ChapterResponse, summary="创建章节")
 async def create_chapter(
     chapter: ChapterCreate,
@@ -838,14 +857,12 @@ async def create_chapter(
     project = await verify_project_access(chapter.project_id, user_id, db)
 
     chapter_data = chapter.model_dump()
+    outline = await ensure_outline_in_project(
+        db, chapter.project_id, chapter_data.get("outline_id")
+    )
     # 未显式指定分卷时继承所属大纲的分卷
-    if chapter_data.get("volume_id") is None and chapter_data.get("outline_id"):
-        inherited = (
-            await db.execute(
-                select(Outline.volume_id).where(Outline.id == chapter_data["outline_id"])
-            )
-        ).scalar_one_or_none()
-        chapter_data["volume_id"] = inherited
+    if chapter_data.get("volume_id") is None and outline is not None:
+        chapter_data["volume_id"] = outline.volume_id
     await ensure_volume_in_project(db, chapter.project_id, chapter_data.get("volume_id"))
 
     # 计算字数(处理content可能为None的情况)
@@ -1033,7 +1050,7 @@ async def get_project_chapters(
     outlines_map = {}
     if outline_ids:
         outlines_result = await db.execute(
-            select(Outline).where(Outline.id.in_(outline_ids))
+            select(Outline).where(Outline.project_id == project_id, Outline.id.in_(outline_ids))
         )
         outlines_map = {o.id: o for o in outlines_result.scalars().all()}
     
@@ -1310,7 +1327,7 @@ async def update_chapter(
     # 如果章节关联了大纲，查询大纲信息
     if chapter.outline_id:
         outline_result = await db.execute(
-            select(Outline).where(Outline.id == chapter.outline_id)
+            select(Outline).where(Outline.id == chapter.outline_id, Outline.project_id == chapter.project_id)
         )
         outline = outline_result.scalar_one_or_none()
         if outline:
@@ -1940,7 +1957,7 @@ async def _analyze_chapter_background_impl(
         if not filter_character_names and chapter.outline_id:
             try:
                 outline_result = await db_session.execute(
-                    select(Outline).where(Outline.id == chapter.outline_id)
+                    select(Outline).where(Outline.id == chapter.outline_id, Outline.project_id == chapter.project_id)
                 )
                 chapter_outline = outline_result.scalar_one_or_none()
                 if chapter_outline and chapter_outline.structure:
@@ -2530,6 +2547,7 @@ async def generate_chapter_content_stream(
                     outline_result = await db_session.execute(
                         select(Outline)
                         .where(Outline.id == current_chapter.outline_id)
+                        .where(Outline.project_id == current_chapter.project_id)
                         .execution_options(populate_existing=True)
                     )
                 else:
@@ -2538,9 +2556,10 @@ async def generate_chapter_content_stream(
                         select(Outline)
                         .where(Outline.project_id == current_chapter.project_id)
                         .where(Outline.order_index == current_chapter.chapter_number)
+                        .order_by(Outline.id)
                         .execution_options(populate_existing=True)
                     )
-                outline = outline_result.scalar_one_or_none()
+                outline = outline_result.scalars().first()
                 
                 # 获取写作风格（§13-3：未显式选择普通风格时按目标章节选卷）
                 style_content = await _resolve_project_style_content(
@@ -3866,15 +3885,16 @@ async def _run_chapter_generation_bg(
     # 获取大纲
     if current_chapter.outline_id:
         outline_result = await db.execute(
-            select(Outline).where(Outline.id == current_chapter.outline_id)
+            select(Outline).where(Outline.id == current_chapter.outline_id, Outline.project_id == current_chapter.project_id)
         )
     else:
         outline_result = await db.execute(
             select(Outline)
             .where(Outline.project_id == current_chapter.project_id)
             .where(Outline.order_index == current_chapter.chapter_number)
+            .order_by(Outline.id)
         )
-    outline = outline_result.scalar_one_or_none()
+    outline = outline_result.scalars().first()
 
     # 获取写作风格（§13-3：未显式选择普通风格时按目标章节选卷）
     style_content = await _resolve_project_style_content(
@@ -6010,7 +6030,7 @@ async def generate_single_chapter_for_batch(
     # 获取对应的大纲（优先使用 chapter.outline_id 直接关联）
     if chapter.outline_id:
         outline_result = await db_session.execute(
-            select(Outline).where(Outline.id == chapter.outline_id)
+            select(Outline).where(Outline.id == chapter.outline_id, Outline.project_id == chapter.project_id)
         )
     else:
         # 回退到按序号查找
@@ -6018,8 +6038,9 @@ async def generate_single_chapter_for_batch(
             select(Outline)
             .where(Outline.project_id == chapter.project_id)
             .where(Outline.order_index == chapter.chapter_number)
+            .order_by(Outline.id)
         )
-    outline = outline_result.scalar_one_or_none()
+    outline = outline_result.scalars().first()
     
     # 获取写作风格（§13-3：未显式选择普通风格时按目标章节选卷）
     style_content = await _resolve_project_style_content(
@@ -6447,14 +6468,16 @@ async def regenerate_chapter_stream(
                     outline_result_temp = await temp_db.execute(
                         select(Outline.structure)
                         .where(Outline.id == chapter.outline_id)
+                        .where(Outline.project_id == chapter.project_id)
                     )
                 else:
                     outline_result_temp = await temp_db.execute(
                         select(Outline.structure)
                         .where(Outline.project_id == chapter.project_id)
                         .where(Outline.order_index == chapter.chapter_number)
+                        .order_by(Outline.id)
                     )
-                outline_structure = outline_result_temp.scalar_one_or_none()
+                outline_structure = outline_result_temp.scalars().first()
                 if outline_structure:
                     try:
                         structure = json.loads(outline_structure)
@@ -6489,7 +6512,7 @@ async def regenerate_chapter_stream(
             # 获取章节大纲（优先使用 chapter.outline_id 直接关联）
             if chapter.outline_id:
                 outline_result = await temp_db.execute(
-                    select(Outline).where(Outline.id == chapter.outline_id)
+                    select(Outline).where(Outline.id == chapter.outline_id, Outline.project_id == chapter.project_id)
                 )
             else:
                 # 回退到按序号查找
@@ -6497,8 +6520,9 @@ async def regenerate_chapter_stream(
                     select(Outline)
                     .where(Outline.project_id == chapter.project_id)
                     .where(Outline.order_index == chapter.chapter_number)
+                    .order_by(Outline.id)
                 )
-            outline = outline_result.scalar_one_or_none()
+            outline = outline_result.scalars().first()
             
             # 获取写作风格（§13-3：未指定/全书画像时按目标章节选卷，无卷命中再回退默认风格）
             style_content = await _resolve_project_style_content(
