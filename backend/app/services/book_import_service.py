@@ -1302,6 +1302,9 @@ class BookImportService:
 
             retry_results: dict[str, Any] = {}
             still_failed: list[_StepFailure] = []
+            retry_skipped: list[dict[str, Any]] = []
+            retry_profile_stats: dict[str, Any] = {}
+            retried_scopes: set[str] = set()
             total_steps = len(steps_to_retry)
 
             for step_idx, step_name in enumerate(steps_to_retry):
@@ -1325,7 +1328,9 @@ class BookImportService:
                             )
                             for c in (
                                 await db.execute(
-                                    select(Chapter).where(Chapter.project_id == project.id)
+                                    select(Chapter)
+                                    .where(Chapter.project_id == project.id)
+                                    .order_by(Chapter.chapter_number)
                                 )
                             ).scalars().all()
                         ]
@@ -1387,7 +1392,10 @@ class BookImportService:
                             progress_callback=progress_callback,
                             progress_range=(step_start_pct, step_end_pct),
                             content_language=task.content_language,
+                            skipped_chapters=retry_skipped,
+                            profile_stats=retry_profile_stats,
                         )
+                        retried_scopes.add("characters")
                         retry_results["generated_entities"] = result
                         await _notify(
                             f"✅ 角色/组织重试成功（{result}个）", step_end_pct,
@@ -1427,13 +1435,17 @@ class BookImportService:
                                 )
                                 for c in (
                                     await db.execute(
-                                        select(Chapter).where(Chapter.project_id == project.id)
+                                        select(Chapter)
+                                        .where(Chapter.project_id == project.id)
+                                        .order_by(Chapter.chapter_number)
                                     )
                                 ).scalars().all()
                             ],
                             ai_service=ai_service,
                             content_language=task.content_language,
                         )
+                        retried_scopes.add("relationships")
+                        retry_skipped.extend(result.get("skipped_chapters") or [])
                         retry_results["relationship_extraction"] = result
                         await _notify("✅ 原文关系抽取重试成功", step_end_pct, code="import.progress.retryRelationshipsDone")
                     except Exception as exc:
@@ -1466,7 +1478,9 @@ class BookImportService:
                             )
                             for c in (
                                 await db.execute(
-                                    select(Chapter).where(Chapter.project_id == project.id)
+                                    select(Chapter)
+                                    .where(Chapter.project_id == project.id)
+                                    .order_by(Chapter.chapter_number)
                                 )
                             ).scalars().all()
                         ]
@@ -1570,22 +1584,44 @@ class BookImportService:
             # 提交数据库
             await _notify("正在保存到数据库...", 93, code="import.progress.savingDb")
             await db.commit()
+            if retry_results:
+                _schedule_profile_sync(user_id, project.id)
             await _notify("数据保存完成", 96, code="import.progress.savedDb")
 
-            # 更新任务的失败步骤记录
-            task.failed_steps = still_failed
+            # 按 scope 合并内容审核跳过记录与档案体检统计
+            preserved_skipped = [
+                entry
+                for entry in task.skipped_chapters
+                if isinstance(entry, dict) and entry.get("scope") not in retried_scopes
+            ]
+            task.skipped_chapters = _finalize_skipped_chapters(preserved_skipped + retry_skipped)
+            if retry_profile_stats:
+                retry_results["profile_stats"] = retry_profile_stats
 
-            if still_failed:
+            # 更新任务的失败步骤记录：保留未选中的失败项
+            retried_step_set = set(steps_to_retry)
+            remaining_failed = [
+                f for f in task.failed_steps if f.step_name not in retried_step_set
+            ] + still_failed
+            task.failed_steps = remaining_failed
+
+            if remaining_failed:
                 failed_info = [
                     {
                         "step_name": f.step_name, "step_label": f.step_label, "error": f.error_message,
                         "retry_count": f.retry_count, "error_code": f.error_code, "error_params": f.error_params,
                     }
-                    for f in still_failed
+                    for f in remaining_failed
                 ]
                 if progress_callback:
                     await progress_callback(
-                        json.dumps({"failed_steps": failed_info}, ensure_ascii=False),
+                        json.dumps(
+                            {
+                                "failed_steps": failed_info,
+                                "skipped_chapters": task.skipped_chapters,
+                            },
+                            ensure_ascii=False,
+                        ),
                         98,
                         "step_failures",
                     )
@@ -1599,7 +1635,7 @@ class BookImportService:
                         "step_name": f.step_name, "step_label": f.step_label, "error": f.error_message,
                         "retry_count": f.retry_count, "error_code": f.error_code, "error_params": f.error_params,
                     }
-                    for f in still_failed
+                    for f in remaining_failed
                 ],
             }
         except (HTTPException, ApiError):

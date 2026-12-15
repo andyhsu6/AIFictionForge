@@ -166,6 +166,7 @@ def test_apply_stream_notify_with_code_forwards_structured_channel(monkeypatch):
 def test_retry_stream_notify_with_code_forwards_structured_channel(monkeypatch):
     """retry 流 _notify 同样透传 code/params。"""
     import app.api.common as api_common
+    import app.services.book_import_service as bis
 
     svc = BookImportService()
     task = _completed_task("t-i18n-retry")
@@ -183,6 +184,7 @@ def test_retry_stream_notify_with_code_forwards_structured_channel(monkeypatch):
 
     monkeypatch.setattr(api_common, "verify_project_access", fake_verify)
     monkeypatch.setattr(svc, "_generate_world_building_from_project", fake_generate_world)
+    monkeypatch.setattr(bis, "_schedule_profile_sync", lambda *a, **kw: None)
     # db.execute 被 await 后返回同步结果，其 .scalars().all() 为同步链（MagicMock）
     exec_result = MagicMock()
     exec_result.scalars.return_value.all.return_value = []

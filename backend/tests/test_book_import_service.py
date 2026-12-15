@@ -211,3 +211,262 @@ def test_non_stream_append_zero_world_fields_does_not_warn(monkeypatch):
     """append：0 条新字段属正常（已有设定无需补写），不应误报。"""
     response = _apply_with_generated_world(monkeypatch, 0, "append")
     assert response.warnings == []
+
+
+def _retry_fixture(monkeypatch, task_id: str, failed_steps: list[str]):
+    import app.api.common as api_common
+    import app.services.book_import_service as bis
+    from types import SimpleNamespace
+    from app.services.book_import_service import _StepFailure
+
+    svc = BookImportService()
+    task = _completed_task(task_id)
+    task.imported_project_id = "p1"
+    task.failed_steps = [
+        _StepFailure(step_name=name, step_label=name, error_message="boom")
+        for name in failed_steps
+    ]
+    svc._tasks[task.task_id] = task
+    project = SimpleNamespace(
+        id="p1",
+        character_count=5,
+        world_time_period="",
+        world_location="",
+        world_atmosphere="",
+        world_rules="",
+    )
+
+    async def fake_verify(project_id, user_id, db):
+        return project
+
+    monkeypatch.setattr(api_common, "verify_project_access", fake_verify)
+    scheduled: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        bis,
+        "_schedule_profile_sync",
+        lambda user_id, project_id: scheduled.append((user_id, project_id)),
+    )
+    return svc, task, project, scheduled
+
+
+def _recording_retry_callback(calls: list[dict]):
+    async def cb(message, progress, status="processing", code=None, params=None):
+        calls.append({
+            "message": message,
+            "progress": progress,
+            "status": status,
+            "code": code,
+            "params": params,
+        })
+    return cb
+
+
+def test_retry_partial_steps_preserves_unselected_failed_steps(monkeypatch):
+    from unittest.mock import MagicMock
+
+    svc, task, _project, _scheduled = _retry_fixture(
+        monkeypatch, "t-retry-partial", ["world_building", "characters"]
+    )
+
+    async def fake_generate_world(**kwargs):
+        return 1
+
+    monkeypatch.setattr(svc, "_generate_world_building_from_project", fake_generate_world)
+    exec_result = MagicMock()
+    exec_result.scalars.return_value.all.return_value = []
+    db = AsyncMock()
+    db.execute.return_value = exec_result
+
+    calls: list[dict] = []
+    result = asyncio.run(svc.retry_failed_steps_stream(
+        task_id=task.task_id,
+        user_id=task.user_id,
+        steps_to_retry=["world_building"],
+        db=db,
+        progress_callback=_recording_retry_callback(calls),
+        ai_service=None,
+    ))
+
+    assert [f.step_name for f in task.failed_steps] == ["characters"]
+    assert [f["step_name"] for f in result["still_failed"]] == ["characters"]
+    failure_calls = [c for c in calls if c["status"] == "step_failures"]
+    assert len(failure_calls) == 1
+    payload = __import__("json").loads(failure_calls[0]["message"])
+    assert [f["step_name"] for f in payload["failed_steps"]] == ["characters"]
+    assert "skipped_chapters" in payload
+
+
+def test_retry_queries_chapters_ordered_by_chapter_number_and_passes_skipped(monkeypatch):
+    from unittest.mock import MagicMock
+
+    svc, task, _project, _scheduled = _retry_fixture(
+        monkeypatch,
+        "t-retry-ordered",
+        ["world_building", "characters", "relationship_extraction", "style_profile"],
+    )
+    task.skipped_chapters = [
+        {"chapter_number": 1, "reason": "content_filter", "scope": "characters"},
+        {"chapter_number": 2, "reason": "content_filter", "scope": "relationships"},
+    ]
+
+    statements: list[str] = []
+
+    async def fake_execute(stmt):
+        compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
+        statements.append(compiled)
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = []
+        result.scalar_one_or_none.return_value = None
+        return result
+
+    db = AsyncMock()
+    db.execute.side_effect = fake_execute
+
+    async def fake_generate_world(**kwargs):
+        return 1
+
+    async def fake_generate_characters(**kwargs):
+        kwargs["skipped_chapters"].append(
+            {"chapter_number": 3, "reason": "content_filter", "scope": "characters"}
+        )
+        kwargs["profile_stats"]["profiles_still_thin_count"] = 2
+        return 2
+
+    async def fake_extract_relationships(**kwargs):
+        return {
+            "extracted_relationships": 1,
+            "created_types": 0,
+            "created_characters": 0,
+            "skipped_chapters": [
+                {"chapter_number": 4, "reason": "content_filter", "scope": "relationships"}
+            ],
+        }
+
+    async def fake_extract_style_profile(**kwargs):
+        return {
+            "prompt_content": "占位画像",
+            "description": "占位描述",
+            "profile_data": {},
+            "profile_version": 1,
+            "anchor_ranges": [],
+        }
+
+    async def fake_upsert_style_profile(**kwargs):
+        return None
+
+    monkeypatch.setattr(svc, "_generate_world_building_from_project", fake_generate_world)
+    monkeypatch.setattr(
+        svc, "_generate_characters_and_organizations_from_project", fake_generate_characters
+    )
+    monkeypatch.setattr(svc, "_extract_relationships_from_chapters", fake_extract_relationships)
+    monkeypatch.setattr(svc, "_extract_style_profile", fake_extract_style_profile)
+    monkeypatch.setattr(svc, "_upsert_project_profile_style", fake_upsert_style_profile)
+
+    result = asyncio.run(svc.retry_failed_steps_stream(
+        task_id=task.task_id,
+        user_id=task.user_id,
+        steps_to_retry=[
+            "world_building",
+            "characters",
+            "relationship_extraction",
+            "style_profile",
+        ],
+        db=db,
+        progress_callback=None,
+        ai_service=None,
+    ))
+
+    chapter_selects = [
+        s for s in statements if "FROM chapters" in s
+    ]
+    assert len(chapter_selects) == 3
+    assert all("ORDER BY chapters.chapter_number" in s for s in chapter_selects)
+
+    assert task.skipped_chapters == [
+        {"chapter_number": 3, "reason": "content_filter", "scope": "characters"},
+        {"chapter_number": 4, "reason": "content_filter", "scope": "relationships"},
+    ]
+    assert result["retry_results"]["profile_stats"] == {"profiles_still_thin_count": 2}
+
+
+def test_retry_schedules_profile_sync_after_commit(monkeypatch):
+    from unittest.mock import MagicMock
+
+    events: list[str] = []
+    svc, task, project, scheduled = _retry_fixture(
+        monkeypatch, "t-retry-sync-ok", ["world_building"]
+    )
+    import app.services.book_import_service as bis
+
+    def record_sync(user_id, project_id):
+        events.append("sync")
+        scheduled.append((user_id, project_id))
+
+    monkeypatch.setattr(bis, "_schedule_profile_sync", record_sync)
+
+    async def fake_generate_world(**kwargs):
+        return 1
+
+    monkeypatch.setattr(svc, "_generate_world_building_from_project", fake_generate_world)
+
+    exec_result = MagicMock()
+    exec_result.scalars.return_value.all.return_value = []
+    db = AsyncMock()
+    db.execute.return_value = exec_result
+
+    async def record_commit():
+        events.append("commit")
+
+    db.commit.side_effect = record_commit
+
+    result = asyncio.run(svc.retry_failed_steps_stream(
+        task_id=task.task_id,
+        user_id=task.user_id,
+        steps_to_retry=["world_building"],
+        db=db,
+        progress_callback=None,
+        ai_service=None,
+    ))
+
+    assert result["success"] is True
+    assert scheduled == [(task.user_id, project.id)]
+    assert events == ["commit", "sync"]
+
+    # 全部失败时不触发后台档案同步
+    events.clear()
+    scheduled.clear()
+    svc2, task2, _project2, scheduled2 = _retry_fixture(
+        monkeypatch, "t-retry-sync-fail", ["world_building"]
+    )
+
+    def record_sync_fail(user_id, project_id):
+        events.append("sync")
+        scheduled2.append((user_id, project_id))
+
+    monkeypatch.setattr(bis, "_schedule_profile_sync", record_sync_fail)
+
+    async def fake_generate_world_fail(**kwargs):
+        raise RuntimeError("占位失败")
+
+    monkeypatch.setattr(svc2, "_generate_world_building_from_project", fake_generate_world_fail)
+    db2 = AsyncMock()
+    db2.execute.return_value = exec_result
+
+    async def record_commit_fail():
+        events.append("commit")
+
+    db2.commit.side_effect = record_commit_fail
+
+    result2 = asyncio.run(svc2.retry_failed_steps_stream(
+        task_id=task2.task_id,
+        user_id=task2.user_id,
+        steps_to_retry=["world_building"],
+        db=db2,
+        progress_callback=None,
+        ai_service=None,
+    ))
+
+    assert result2["success"] is True
+    assert [f["step_name"] for f in result2["still_failed"]] == ["world_building"]
+    assert scheduled2 == []
+    assert events == ["commit"]
