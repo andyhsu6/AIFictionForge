@@ -852,7 +852,6 @@ class BookImportService:
                 await progress_callback(message, progress, status, code=code, params=params)
 
         use_production_sessions = db is None
-        phase_a_committed = False
 
         @asynccontextmanager
         async def _step_scope():
@@ -999,7 +998,6 @@ class BookImportService:
                 async with self._step_write_guard(user_id, use_lock=False):
                     project = await _run_phase_a(db)
                     await db.commit()
-            phase_a_committed = True
             project_id = project.id
             project_character_count = getattr(project, "character_count", None) or 0
             task.imported_project_id = project_id

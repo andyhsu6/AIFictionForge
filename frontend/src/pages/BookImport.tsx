@@ -346,6 +346,61 @@ export default function BookImport() {
       if (!taskId || !taskStatus) return;
       if (taskStatus.status !== 'completed' || preview || isApplyComplete || applying) return;
 
+      const isPreviewMissingError = (err: unknown): boolean => {
+        if (!err || typeof err !== 'object') return false;
+        const response = (err as {
+          response?: { status?: number; data?: { code?: string } };
+        }).response;
+        return response?.status === 500 && response?.data?.code === 'internal.import_preview_missing';
+      };
+
+      if (applyProgress > 0) {
+        // 刷新恢复到应用中途：先与后端对账，避免任务已应用并清空 preview 后回源 500
+        try {
+          const active = await bookImportApi.getActiveTask();
+          if (active?.task_id === taskId && active.applied) {
+            try {
+              const status = await bookImportApi.getTaskStatus(taskId);
+              setTaskStatus(status);
+            } catch (statusError) {
+              console.warn('恢复任务状态失败:', statusError);
+            }
+            setIsApplyComplete(true);
+            setApplyProgress(100);
+            setApplyMessage(t('msg.importDone'));
+            return;
+          }
+          if (!active) {
+            // 已应用成功且无失败步骤时后端不再返回 active 任务；以任务态确认后收口
+            try {
+              const status = await bookImportApi.getTaskStatus(taskId);
+              if (status.status === 'completed') {
+                setTaskStatus(status);
+                setIsApplyComplete(true);
+                setApplyProgress(100);
+                setApplyMessage(t('msg.importDone'));
+                return;
+              }
+            } catch (statusError) {
+              if (isNotFoundError(statusError)) {
+                clearBookImportCache();
+                setTaskId(null);
+                setTaskStatus(null);
+                setPreview(null);
+                setApplyProgress(0);
+                setApplyMessage('');
+                setApplyError(null);
+                setIsApplyComplete(false);
+                message.warning(t('toast.taskInvalid'));
+                return;
+              }
+            }
+          }
+        } catch (reconcileError) {
+          console.warn('对账拆书应用状态失败:', reconcileError);
+        }
+      }
+
       try {
         setLoadingPreview(true);
         const data = await bookImportApi.getPreview(taskId);
@@ -362,6 +417,18 @@ export default function BookImport() {
           setApplyError(null);
           setIsApplyComplete(false);
           message.warning(t('toast.previewMissing'));
+        } else if (isPreviewMissingError(error)) {
+          // 阶段 A 已落库后的刷新竞态：按已完成态收口，避免卡死在无预览状态
+          try {
+            const status = await bookImportApi.getTaskStatus(taskId);
+            setTaskStatus(status);
+          } catch (statusError) {
+            console.warn('恢复任务状态失败:', statusError);
+          }
+          clearBookImportCache();
+          setIsApplyComplete(true);
+          setApplyProgress(100);
+          setApplyMessage(t('msg.importDone'));
         } else {
           message.error(t('toast.previewFailed'));
         }
@@ -371,7 +438,7 @@ export default function BookImport() {
     };
 
     fetchPreview();
-  }, [taskId, taskStatus, preview, message, t, isApplyComplete, applying]);
+  }, [taskId, taskStatus, preview, message, t, isApplyComplete, applying, applyProgress]);
 
   useEffect(() => {
     // 页面恢复（刷新/重新登录/换标签）后，失败步骤只存在于后端任务里；
