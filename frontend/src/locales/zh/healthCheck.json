@@ -6,6 +6,7 @@
     "exempt_term_named": "放行「{{term}}」",
     "exempt_terms": "本书放行",
     "help_me_fix": "让 AI 帮我改",
+    "open_chapter_editor": "去清理章节",
     "open_chapters": "去补出场人物",
     "open_chapters_analysis": "去补跑剧情分析",
     "open_characters": "去角色库",
@@ -13,6 +14,7 @@
     "open_outline": "去写大纲",
     "open_oversized_chapters": "去查看章节",
     "open_prompt_inspector": "去透视台查看",
+    "open_split_chapter": "去拆章",
     "open_world_setting": "去世界设定",
     "open_writing_rules": "去写作规范",
     "open_writing_styles": "去选文风"
@@ -93,6 +95,14 @@
       }
     },
     "chapters": {
+      "embedded_heading": {
+        "hint": "可能是导入时几章合在了一起；点「去拆章」可以按正文里的标题一键分开",
+        "title": "有 {{total}} 章正文中混入了章节标题（共 {{hits}} 处）"
+      },
+      "import_noise": {
+        "hint": "清理掉多余的发帖行和重复段落，避免后续分析和续写受干扰",
+        "title": "有 {{total}} 章残留发帖信息或整段重复内容（共 {{hits}} 处）"
+      },
       "oversized": {
         "hint": "单章超过 {{threshold}} 字，可能是导入拆章漏切或合章过长；建议拆分后再分析或续写",
         "title": "有 {{total}} 章篇幅异常过长（最长 {{max_chars}} 字）"
@@ -102,6 +112,10 @@
       "focus_missing": {
         "hint": "补上出场人物，AI 更不容易写漏人或串人",
         "title": "第 {{chapter_number}} 章还没写清出场人物"
+      },
+      "missing_traits": {
+        "hint": "补几条简短的特征标签，写作时人物口吻和行事会更稳",
+        "title": "有 {{total}} 位重要或已出场角色还没补全性格特征标签"
       },
       "not_in_library": {
         "hint": "找不到的人物：{{names}}",

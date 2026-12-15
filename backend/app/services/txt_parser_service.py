@@ -4,18 +4,16 @@ from __future__ import annotations
 import re
 
 from app.logger import get_logger
+from app.services.chapter_heading_detector import (
+    detect_heading_blocks,
+    strip_edge_forum_noise,
+)
 
 logger = get_logger(__name__)
 
 
 class TxtParserService:
     """TXT 解析服务（规则优先）"""
-
-    STRONG_CHAPTER_PATTERNS = [
-        re.compile(r"^第[一二三四五六七八九十百千万零〇两\d]+[章节回卷集部篇].*$"),
-        re.compile(r"^chapter\s*\d+.*$", re.IGNORECASE),
-        re.compile(r"^chap\.\s*\d+.*$", re.IGNORECASE),
-    ]
 
     def decode_bytes(self, content: bytes) -> tuple[str, str]:
         """
@@ -53,36 +51,80 @@ class TxtParserService:
         if not text.strip():
             return []
 
-        lines = text.split("\n")
-        strong_indexes: list[int] = []
-        weak_indexes: list[int] = []
+        blocks = detect_heading_blocks(
+            text,
+            min_chars_before_split=0,
+            include_separator_only=False,
+        )
+        if blocks:
+            chapters = self._split_by_heading_blocks(text, blocks)
+            if chapters:
+                return chapters
 
-        for idx, line in enumerate(lines):
-            stripped = line.strip()
-            if not stripped:
-                continue
-            if self._is_strong_heading(stripped):
-                strong_indexes.append(idx)
-            elif self._is_weak_heading(lines, idx):
-                weak_indexes.append(idx)
+        # 回退既有弱标题启发式（无强章头时的兜底）
+        lines = text.splitlines()
+        weak_indexes = [
+            idx
+            for idx, line in enumerate(lines)
+            if line.strip() and self._is_weak_heading(lines, idx)
+        ]
+        if weak_indexes:
+            chapters = self._assemble_from_line_indexes(lines, weak_indexes)
+            if chapters:
+                return chapters
 
-        # 存在强标题时只用强标题切分；弱标题仅作无强标题时的兜底
-        heading_indexes = strong_indexes if strong_indexes else weak_indexes
+        fallback = self._fallback_split(text)
+        for chapter in fallback:
+            chapter["content"] = strip_edge_forum_noise(chapter["content"])
+        return [c for c in fallback if c["title"] or c["content"]]
 
-        # 去重并排序
-        heading_indexes = sorted(set(heading_indexes))
+    def _split_by_heading_blocks(self, text: str, blocks: list) -> list[dict]:
+        chapters: list[dict] = []
+        chapter_no = 1
 
-        # 如果一个标题都识别不到，走固定窗口兜底
-        if not heading_indexes:
-            return self._fallback_split(text)
+        first_block = blocks[0]
+        if first_block.block_start > 0:
+            preface = strip_edge_forum_noise(text[: first_block.block_start])
+            if len(preface) >= 200:
+                chapters.append(
+                    {
+                        "title": "前言",
+                        "content": preface,
+                        "chapter_number": chapter_no,
+                    }
+                )
+                chapter_no += 1
 
-        # 如果第一个标题前有较长正文，作为前言章节保留
+        for index, block in enumerate(blocks):
+            next_start = (
+                blocks[index + 1].block_start
+                if index + 1 < len(blocks)
+                else len(text)
+            )
+            title = block.raw_heading[:200] or f"第{chapter_no}章"
+            body = strip_edge_forum_noise(
+                text[block.body_start : next_start]
+            ).strip()
+            chapters.append(
+                {
+                    "title": title,
+                    "content": body,
+                    "chapter_number": chapter_no,
+                }
+            )
+            chapter_no += 1
+
+        filtered = [c for c in chapters if c["title"] or c["content"]]
+        return filtered or self._fallback_split(text)
+
+    def _assemble_from_line_indexes(self, lines: list[str], indexes: list[int]) -> list[dict]:
+        heading_indexes = sorted(set(indexes))
         chapters: list[dict] = []
         chapter_no = 1
 
         first_heading = heading_indexes[0]
         if first_heading > 0:
-            preface = "\n".join(lines[:first_heading]).strip()
+            preface = strip_edge_forum_noise("\n".join(lines[:first_heading])).strip()
             if len(preface) >= 200:
                 chapters.append(
                     {
@@ -94,12 +136,19 @@ class TxtParserService:
                 chapter_no += 1
 
         for i, start_idx in enumerate(heading_indexes):
-            end_idx = heading_indexes[i + 1] if i + 1 < len(heading_indexes) else len(lines)
+            end_idx = (
+                heading_indexes[i + 1] if i + 1 < len(heading_indexes) else len(lines)
+            )
             title = lines[start_idx].strip()[:200] or f"第{chapter_no}章"
-            body = "\n".join(lines[start_idx + 1 : end_idx]).strip()
-            # 防止空标题/空正文完全丢失
+            body = strip_edge_forum_noise(
+                "\n".join(lines[start_idx + 1 : end_idx])
+            ).strip()
             if not body and i + 1 < len(heading_indexes):
-                next_line = lines[start_idx + 1].strip() if start_idx + 1 < len(lines) else ""
+                next_line = (
+                    lines[start_idx + 1].strip()
+                    if start_idx + 1 < len(lines)
+                    else ""
+                )
                 body = next_line
 
             chapters.append(
@@ -111,15 +160,8 @@ class TxtParserService:
             )
             chapter_no += 1
 
-        # 过滤掉明显噪音章节
         filtered = [c for c in chapters if c["title"] or c["content"]]
-        if filtered:
-            return filtered
-
-        return self._fallback_split(text)
-
-    def _is_strong_heading(self, line: str) -> bool:
-        return any(pattern.match(line) for pattern in self.STRONG_CHAPTER_PATTERNS)
+        return filtered
 
     def _is_weak_heading(self, lines: list[str], idx: int) -> bool:
         """

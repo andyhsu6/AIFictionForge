@@ -146,6 +146,8 @@ class HealthCheckEvidence(BaseModel):
 #: 设定类（setup.* / lexicon.rules_not_enabled）只要求定位符 missing_target。
 REQUIRED_EVIDENCE_FIELDS: dict[str, tuple[str, ...]] = {
     "chapters.oversized": ("chapters",),
+    "chapters.embedded_heading": ("chapters",),
+    "chapters.import_noise": ("chapters",),
     "analysis.coverage_lagging": ("chapters",),
     "style.profile_stale": ("missing_target",),
     "lexicon.genre_hits": ("chapters", "terms"),
@@ -154,6 +156,7 @@ REQUIRED_EVIDENCE_FIELDS: dict[str, tuple[str, ...]] = {
     "lexicon.rules_not_enabled": ("missing_target",),
     "characters.focus_missing": ("chapter_id", "chapter_number"),
     "characters.not_in_library": ("chapter_id", "names"),
+    "characters.missing_traits": ("names",),
     "characters.ok": (),
     "prompt.duplicate_content": ("pairs", "block_keys", "inspector"),
     "prompt.source_not_injected": ("block_keys", "inspector"),

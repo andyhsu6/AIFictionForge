@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Sequence
 
@@ -67,6 +68,11 @@ from app.services.lexicon_service import (
 )
 from app.services.prompt_inspector_service import inspect_prompt
 from app.services.style_profile import is_profile_preset_id
+from app.services.chapter_heading_detector import (
+    detect_forum_noise_lines,
+    detect_heading_blocks,
+    is_forum_separator_line,
+)
 
 logger = get_logger(__name__)
 
@@ -979,6 +985,205 @@ def _oversized_chapter_item(written: Sequence[Chapter]) -> Optional[HealthCheckI
     )
 
 
+def _embedded_heading_item(
+    written: Sequence[Chapter],
+) -> Optional[HealthCheckItem]:
+    """正文中混入未切分的章头（第 0 份章首残留不计）。"""
+    rows: list[tuple[int, Chapter, list[str]]] = []
+    for chapter in written:
+        hits = [
+            block
+            for block in detect_heading_blocks(
+                chapter.content or "",
+                min_chars_before_split=200,
+                include_separator_only=False,
+            )
+            if not block.is_leading_header
+        ]
+        if not hits:
+            continue
+        samples = _dedupe_strings([block.raw_heading[:30] for block in hits], 3)
+        rows.append((len(hits), chapter, samples))
+    if not rows:
+        return None
+    rows.sort(key=lambda row: (-row[0], int(row[1].chapter_number)))
+    return _item(
+        "chapters.embedded_heading",
+        "yellow",
+        evidence=HealthCheckEvidence(
+            chapters=[
+                EvidenceChapterRef(
+                    chapter_id=str(chapter.id),
+                    chapter_number=int(chapter.chapter_number),
+                    title=chapter.title or "",
+                    hit_count=hit_count,
+                    char_count=None,
+                    samples=samples,
+                )
+                for hit_count, chapter, samples in rows[:5]
+            ],
+            more_chapters=max(0, len(rows) - 5),
+        ),
+        action_code="actions.open_split_chapter",
+        action_path=f"chapters?chapterId={rows[0][1].id}&open=split",
+        total=len(rows),
+        hits=sum(row[0] for row in rows),
+    )
+
+
+def _is_pure_separator_paragraph(paragraph: str) -> bool:
+    return bool(re.fullmatch(r"[\s\-_=—－*~·\.…．。]+", paragraph or ""))
+
+
+def _import_noise_item(
+    written: Sequence[Chapter],
+) -> Optional[HealthCheckItem]:
+    """残留发帖分隔行 / 元信息行与整章重复段落（零 LLM）。"""
+    rows: list[tuple[int, Chapter, list[str]]] = []
+    for chapter in written:
+        content = chapter.content or ""
+        lines = content.splitlines()
+        raw_samples: list[str] = []
+        hit_count = 0
+
+        noise_lines = detect_forum_noise_lines(content)
+        index = 0
+        while index < len(noise_lines):
+            group = [noise_lines[index]]
+            while index + 1 < len(noise_lines):
+                prev_line = noise_lines[index]
+                next_line = noise_lines[index + 1]
+                if any(
+                    lines[between].strip()
+                    for between in range(prev_line + 1, next_line)
+                ):
+                    break
+                index += 1
+                group.append(noise_lines[index])
+            hit_count += 1
+            sample = ""
+            for line_idx in group:
+                line = lines[line_idx].strip()
+                if is_forum_separator_line(line):
+                    sample = line[:30]
+                    break
+            if not sample and group:
+                sample = lines[group[0]].strip()[:30]
+            if sample:
+                raw_samples.append(sample)
+            index += 1
+
+        seen_norms: set[str] = set()
+        for paragraph in (part.strip() for part in re.split(r"\n+", content)):
+            if not paragraph or _is_pure_separator_paragraph(paragraph):
+                continue
+            norm = re.sub(r"\s+", "", paragraph)
+            if len(norm) < 40:
+                continue
+            if norm in seen_norms:
+                hit_count += 1
+                raw_samples.append(paragraph[:20] + "…")
+            else:
+                seen_norms.add(norm)
+
+        if hit_count < 1:
+            continue
+        rows.append((hit_count, chapter, _dedupe_strings(raw_samples, 3)))
+
+    if not rows:
+        return None
+    rows.sort(key=lambda row: (-row[0], int(row[1].chapter_number)))
+    return _item(
+        "chapters.import_noise",
+        "yellow",
+        evidence=HealthCheckEvidence(
+            chapters=[
+                EvidenceChapterRef(
+                    chapter_id=str(chapter.id),
+                    chapter_number=int(chapter.chapter_number),
+                    title=chapter.title or "",
+                    hit_count=hit_count,
+                    char_count=None,
+                    samples=samples,
+                )
+                for hit_count, chapter, samples in rows[:5]
+            ],
+            more_chapters=max(0, len(rows) - 5),
+        ),
+        action_code="actions.open_chapter_editor",
+        action_path=f"chapters?chapterId={rows[0][1].id}",
+        total=len(rows),
+        hits=sum(row[0] for row in rows),
+    )
+
+
+def _has_character_traits(raw: Optional[str]) -> bool:
+    text = (raw or "").strip()
+    if not text:
+        return False
+    if text.startswith("[") or text.startswith("{") or text.lower() == "null":
+        try:
+            parsed = json.loads(text)
+        except (TypeError, ValueError):
+            return bool(text)
+        if isinstance(parsed, list):
+            return any(
+                isinstance(item, str) and item.strip() for item in parsed
+            )
+        if isinstance(parsed, dict):
+            return bool(parsed)
+        if parsed is None:
+            return False
+        return bool(parsed)
+    return True
+
+
+def _missing_traits_item(
+    characters: Sequence[Character],
+    written: Sequence[Chapter],
+    analyzed_character_names: set[str],
+) -> Optional[HealthCheckItem]:
+    """重要或已出场角色缺少性格特征标签（info，不拉低总览灯色）。"""
+    missing: list[str] = []
+    seen: set[str] = set()
+    for character in characters:
+        if bool(character.is_organization):
+            continue
+        name = (character.name or "").strip()
+        if not name:
+            continue
+        role_type = (character.role_type or "").strip().lower()
+        eligible = (
+            role_type in ("protagonist", "antagonist")
+            or name in analyzed_character_names
+            or (
+                len(name) >= 2
+                and any(name in (chapter.content or "") for chapter in written)
+            )
+        )
+        if not eligible:
+            continue
+        if _has_character_traits(character.traits):
+            continue
+        if name in seen:
+            continue
+        seen.add(name)
+        missing.append(name)
+    if not missing:
+        return None
+    return _item(
+        "characters.missing_traits",
+        "info",
+        evidence=HealthCheckEvidence(
+            names=missing[:5],
+            more_names=max(0, len(missing) - 5),
+        ),
+        action_code="actions.open_characters",
+        action_path="characters",
+        total=len(missing),
+    )
+
+
 def _analysis_coverage_item(
     written: Sequence[Chapter], analyzed_ids: set[str]
 ) -> Optional[HealthCheckItem]:
@@ -1089,19 +1294,34 @@ async def build_quick_report(
 ) -> QuickHealthCheckResponse:
     chapters = await _load_chapters(db, project.id)
     written = _written_chapters(chapters)
-    analyzed_rows = (
+    analysis_rows = (
         await db.execute(
-            select(PlotAnalysis.chapter_id)
-            .where(PlotAnalysis.project_id == project.id)
-            .distinct()
+            select(PlotAnalysis.chapter_id, PlotAnalysis.character_states).where(
+                PlotAnalysis.project_id == project.id
+            )
         )
-    ).scalars().all()
+    ).all()
     written_id_set = {str(ch.id) for ch in written}
     analyzed_ids = {
         str(cid)
-        for cid in analyzed_rows
+        for cid, _ in analysis_rows
         if cid is not None and str(cid) in written_id_set
     }
+    analyzed_character_names: set[str] = set()
+    for _, states in analysis_rows:
+        if isinstance(states, str):
+            try:
+                states = json.loads(states)
+            except (TypeError, ValueError):
+                states = None
+        if not isinstance(states, list):
+            continue
+        for entry in states:
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("character_name") or "").strip()
+            if name:
+                analyzed_character_names.add(name)
     config = await _load_config(db, project.id)
     characters = await _load_characters(db, project.id)
     notes: list[str] = []
@@ -1133,6 +1353,20 @@ async def build_quick_report(
     oversized = _oversized_chapter_item(written)
     if oversized is not None:
         items.append(oversized)
+
+    embedded_heading = _embedded_heading_item(written)
+    if embedded_heading is not None:
+        items.append(embedded_heading)
+
+    import_noise = _import_noise_item(written)
+    if import_noise is not None:
+        items.append(import_noise)
+
+    missing_traits = _missing_traits_item(
+        characters, written, analyzed_character_names
+    )
+    if missing_traits is not None:
+        items.append(missing_traits)
 
     # 4c. 剧情分析覆盖滞后。
     coverage = _analysis_coverage_item(written, analyzed_ids)
