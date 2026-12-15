@@ -6,10 +6,11 @@ import json
 import re
 import uuid
 from collections import Counter
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, AsyncIterator, Dict, Optional, Sequence
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select
@@ -19,6 +20,7 @@ from app.api.common import verify_project_access
 from app.config import settings as app_settings
 from app.database import get_engine
 from app.logger import get_logger
+from app.core.db_write_lock import db_write_lock
 from app.core.errors import ApiError, DYNAMIC_DETAIL_CODE
 from app.models.chapter import Chapter
 from app.models.character import Character
@@ -628,6 +630,8 @@ class _BookImportTask:
     skipped_chapters: list[dict[str, Any]] = field(default_factory=list)
     # 解析阶段自动折叠的无正文空章头数量
     skipped_empty_headings: int = 0
+    # 反向大纲降级回退规则大纲的批次数
+    degraded_outline_batches: int = 0
 
 
 class BookImportService:
@@ -636,6 +640,36 @@ class BookImportService:
     def __init__(self) -> None:
         self._tasks: dict[str, _BookImportTask] = {}
         self._tasks_lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def _open_step_session(self, user_id: str) -> AsyncIterator[AsyncSession]:
+        """步骤级独立短生命周期会话（autoflush=False 防只读查询触发脏写锁）。"""
+        engine = await get_engine(user_id)
+        session_factory = async_sessionmaker(
+            engine,
+            class_=AsyncSession,
+            expire_on_commit=False,
+            autoflush=False,
+        )
+        async with session_factory() as session:
+            yield session
+
+    @asynccontextmanager
+    async def _step_write_guard(self, user_id: str, *, use_lock: bool) -> AsyncIterator[None]:
+        """写临界区护栏：生产模式复用全局 db_write_lock，单测注入 db 时直通。"""
+        if use_lock:
+            async with db_write_lock(user_id):
+                yield
+        else:
+            yield
+
+    async def _load_step_project(self, db: AsyncSession, project_id: str) -> Project:
+        result = await db.execute(
+            select(Project)
+            .where(Project.id == project_id)
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one()
 
     async def create_task(
         self,
@@ -738,116 +772,30 @@ class BookImportService:
         task_id: str,
         user_id: str,
         payload: BookImportApplyRequest,
-        db: AsyncSession,
+        db: Optional[AsyncSession] = None,
     ) -> BookImportApplyResponse:
-        task = await self._get_task(task_id=task_id, user_id=user_id)
-        if task.status != "completed":
-            raise ApiError(code="task.not_completed", detail="任务未完成，无法导入")
-
-        statistics = {
-            "chapters": 0,
-            "outlines": 0,
-        }
-
-        warnings = list(task.preview.warnings) if task.preview else []
-        chapters_to_import, outlines_to_import, was_trimmed = self._select_chapters_for_import(
-            chapters=payload.chapters,
-            outlines=payload.outlines,
-            extract_mode=task.extract_mode,
-            tail_chapter_count=task.tail_chapter_count,
+        response = await self.apply_import_stream(
+            task_id=task_id,
+            user_id=user_id,
+            payload=payload,
+            db=db,
+            progress_callback=None,
         )
-        if was_trimmed:
-            warnings.append(
+        if (
+            payload.import_mode != "append"
+            and int(response.statistics.get("generated_world_building") or 0) == 0
+        ):
+            # 非流式路径没有 failed_steps 通道（SSE 路径会记失败步骤并允许重试），
+            # 至少显式告知调用方世界设定没有任何字段写入，避免"成功但空设定"
+            # 被当成正常结果（issue #242）。append 模式 0 条属正常（无需补写）。
+            response.warnings.append(
                 BookImportWarning(
-                    code="import.warning.applyTrimmed",
-                    message=f"导入阶段已按解析配置仅保留 {len(chapters_to_import)} 章",
-                    level="info",
-                    params={"kept": len(chapters_to_import)},
+                    code="import.warning.worldExtractionFailed",
+                    message="世界观抽取未写入任何字段，可稍后重试",
+                    level="warning",
                 )
             )
-
-        try:
-            project = await self._prepare_project(
-                db=db,
-                user_id=user_id,
-                task=task,
-                suggestion=payload.project_suggestion,
-                chapters=chapters_to_import,
-                import_mode=payload.import_mode,
-            )
-
-            outline_id_map = await self._import_outlines(
-                db=db,
-                project_id=project.id,
-                outlines=outlines_to_import,
-                import_mode=payload.import_mode,
-            )
-            statistics["outlines"] = len(outlines_to_import)
-
-            chapter_count, words_delta = await self._import_chapters(
-                db=db,
-                project_id=project.id,
-                chapters=chapters_to_import,
-                outline_id_map=outline_id_map,
-                import_mode=payload.import_mode,
-            )
-            statistics["chapters"] = chapter_count
-
-            if payload.import_mode == "overwrite":
-                project.current_words = words_delta
-            else:
-                project.current_words = (project.current_words or 0) + words_delta
-
-            # 基于基础信息执行"向导前2步"（先生成世界观 -> 生成角色/组织），不生成大纲
-            skipped: list[dict[str, Any]] = []
-            generated_world, generated_entities = await self._run_post_import_wizard_generation(
-                db=db,
-                user_id=user_id,
-                project=project,
-                character_count=max(project.character_count or 0, 8),
-                chapters=chapters_to_import,
-                content_language=task.content_language,
-                skipped_chapters=skipped,
-                merge_existing_world=(payload.import_mode == "append"),
-            )
-            statistics["generated_world_building"] = generated_world
-            statistics["generated_entities"] = generated_entities
-            if generated_world == 0 and payload.import_mode != "append":
-                # 非流式路径没有 failed_steps 通道（SSE 路径会记失败步骤并允许重试），
-                # 至少显式告知调用方世界设定没有任何字段写入，避免"成功但空设定"
-                # 被当成正常结果（issue #242）。append 模式 0 条属正常（无需补写）。
-                warnings.append(
-                    BookImportWarning(
-                        code="import.warning.worldExtractionFailed",
-                        message="世界观抽取未写入任何字段，可稍后重试",
-                        level="warning",
-                    )
-                )
-
-            skipped_report = _finalize_skipped_chapters(skipped)
-            statistics["skipped_chapters"] = skipped_report
-            task.skipped_chapters = skipped_report
-
-            await db.commit()
-            # issue #174/#175：导入成功后异步刷新档案与世界设定（失败不影响导入终态）
-            _schedule_profile_sync(user_id, project.id)
-            task.applied = True
-
-            return BookImportApplyResponse(
-                success=True,
-                project_id=project.id,
-                statistics=statistics,
-                warnings=warnings,
-                skipped_chapters=skipped_report,
-            )
-        except (HTTPException, ApiError):
-            await db.rollback()
-            raise
-        except Exception as exc:
-            await db.rollback()
-            logger.error(f"拆书导入落库失败: {exc}", exc_info=True)
-            detail = f"导入失败: {exc}"
-            raise ApiError(code=DYNAMIC_DETAIL_CODE, detail=detail, status=500, raw=detail)
+        return response
 
     # ---- 类型别名：进度回调 ----
     ProgressCallback = Optional[Any]  # Callable[[str, int, str], Awaitable[None]]
@@ -858,7 +806,7 @@ class BookImportService:
         task_id: str,
         user_id: str,
         payload: BookImportApplyRequest,
-        db: AsyncSession,
+        db: Optional[AsyncSession] = None,
         progress_callback: Any = None,
         ai_service: Optional[AIService] = None,
     ) -> BookImportApplyResponse:
@@ -903,11 +851,21 @@ class BookImportService:
             if progress_callback:
                 await progress_callback(message, progress, status, code=code, params=params)
 
-        try:
+        use_production_sessions = db is None
+
+        @asynccontextmanager
+        async def _step_scope():
+            if use_production_sessions:
+                async with self._open_step_session(user_id) as step_db:
+                    yield step_db, True
+            else:
+                yield db, False
+
+        async def _run_phase_a(phase_db: AsyncSession) -> Project:
             # -- 步骤1: 创建项目 (0-5%)
             await _notify("正在创建项目...", 2, code="import.progress.creatingProject")
             project = await self._prepare_project(
-                db=db,
+                db=phase_db,
                 user_id=user_id,
                 task=task,
                 suggestion=payload.project_suggestion,
@@ -919,7 +877,7 @@ class BookImportService:
             # -- 步骤2: 导入大纲 (5-10%)
             await _notify("正在导入大纲...", 6, code="import.progress.importingOutlines")
             outline_id_map = await self._import_outlines(
-                db=db,
+                db=phase_db,
                 project_id=project.id,
                 outlines=outlines_to_import,
                 import_mode=payload.import_mode,
@@ -938,7 +896,7 @@ class BookImportService:
                 params={"chapters": len(chapters_to_import)},
             )
             chapter_count, words_delta = await self._import_chapters(
-                db=db,
+                db=phase_db,
                 project_id=project.id,
                 chapters=chapters_to_import,
                 outline_id_map=outline_id_map,
@@ -950,37 +908,137 @@ class BookImportService:
                 project.current_words = words_delta
             else:
                 project.current_words = (project.current_words or 0) + words_delta
+            # 状态机护栏：阶段 A 提交前即置为可创作态，阶段 B 崩溃/断连不回滚
+            project.wizard_step = 3
+            project.wizard_status = "completed"
+            project.status = "writing"
             await _notify(
                 f"已导入 {chapter_count} 个章节（{words_delta}字）", 20,
                 code="import.progress.chaptersImported",
                 params={"chapters": chapter_count, "words": words_delta},
             )
+            return project
 
-            # -- 步骤4: 生成世界观 (20-40%)
+        async def _persist_style_profile(
+            style_profile: dict[str, Any],
+            style_db: AsyncSession,
+            style_project: Project,
+            *,
+            use_lock: bool,
+        ) -> Optional[int]:
+            async with self._step_write_guard(user_id, use_lock=use_lock):
+                try:
+                    # 默认替换判定（issue #254 §5.2）：新建一律替换；overwrite 仅在
+                    # "原本无默认 / 当前默认是画像行"时替换，用户手选的风格保留。
+                    replace_default = task.create_new_project or task.default_style_was_missing
+                    if not replace_default:
+                        current_default_id = (
+                            await style_db.execute(
+                                select(ProjectDefaultStyle.style_id).where(
+                                    ProjectDefaultStyle.project_id == style_project.id
+                                )
+                            )
+                        ).scalar_one_or_none()
+                        existing_profile_id = (
+                            await style_db.execute(
+                                select(WritingStyle.id).where(
+                                    WritingStyle.user_id == user_id,
+                                    WritingStyle.preset_id == profile_preset_id(style_project.id),
+                                )
+                            )
+                        ).scalar_one_or_none()
+                        replace_default = current_default_id == existing_profile_id
+
+                    style_id = await self._upsert_project_profile_style(
+                        db=style_db,
+                        project=style_project,
+                        user_id=user_id,
+                        prompt_content=style_profile["prompt_content"],
+                        description=style_profile["description"],
+                        replace_default=replace_default,
+                        allow_overwrite_edited=payload.overwrite_style_profile,
+                        profile_data=style_profile.get("profile_data"),
+                        profile_version=style_profile.get("profile_version"),
+                    )
+                    if style_id is not None:
+                        # 锚点只存定位与哈希，生成时再从章节正文取片段
+                        anchor_ranges = (
+                            style_profile.get("anchor_ranges")
+                            or build_tail_anchor_ranges(chapters_to_import)
+                            or style_profile.get("ranges")
+                            or []
+                        )
+                        profile_dialogue_ratio = (
+                            (style_profile.get("profile_data") or {}).get("metrics") or {}
+                        ).get("dialogue_ratio")
+                        await create_project_style_anchors(
+                            style_db,
+                            project_id=style_project.id,
+                            ranges=anchor_ranges,
+                            chapter_contents={
+                                chapter.chapter_number: chapter.content or ""
+                                for chapter in chapters_to_import
+                            },
+                            profile_dialogue_ratio=profile_dialogue_ratio,
+                        )
+                    await style_db.commit()
+                    return style_id
+                except Exception:
+                    await style_db.rollback()
+                    raise
+
+        try:
+            # -- 阶段 A：基础落库（独立短写事务，写锁 < 1s）
+            if use_production_sessions:
+                async with self._open_step_session(user_id) as phase_db:
+                    async with self._step_write_guard(user_id, use_lock=True):
+                        project = await _run_phase_a(phase_db)
+                        await phase_db.commit()
+            else:
+                async with self._step_write_guard(user_id, use_lock=False):
+                    project = await _run_phase_a(db)
+                    await db.commit()
+            project_id = project.id
+            project_character_count = getattr(project, "character_count", None) or 0
+            task.imported_project_id = project_id
+            task.applied = True
+
+            # -- 阶段 B：AI 抽取步骤（LLM 锁外、写库短事务）
             failed_steps: list[_StepFailure] = []
             # issue #168：内容审核跳过的章节（characters / relationships 两个 scope 共用）
             skipped: list[dict[str, Any]] = []
             # issue #172/#173：角色/组织档案与成员关系的生成后体检统计（与 skipped 同模式累加）
             profile_stats: dict[str, Any] = {}
 
+            # -- 步骤4: 生成世界观 (20-40%)
             await _notify("🌍 正在生成世界观...", 22, code="import.progress.generatingWorld")
             try:
-                generated_world = await self._generate_world_building_from_project(
-                    db=db,
-                    user_id=user_id,
-                    project=project,
-                    ai_service=ai_service,
-                    progress_callback=progress_callback,
-                    progress_range=(22, 40),
-                    raise_on_error=True,
-                    chapters=chapters_to_import,
-                    content_language=task.content_language,
-                    extraction_mode=True,
-                    merge_existing=(payload.import_mode == "append"),
-                )
+                async with _step_scope() as (step_db, isolated):
+                    step_project = (
+                        await self._load_step_project(step_db, project_id)
+                        if isolated
+                        else project
+                    )
+                    generated_world = await self._generate_world_building_from_project(
+                        db=step_db,
+                        user_id=user_id,
+                        project=step_project,
+                        ai_service=ai_service,
+                        progress_callback=progress_callback,
+                        progress_range=(22, 40),
+                        raise_on_error=True,
+                        chapters=chapters_to_import,
+                        content_language=task.content_language,
+                        extraction_mode=True,
+                        merge_existing=(payload.import_mode == "append"),
+                        use_write_lock=isolated,
+                        commit_writes=True,
+                    )
                 statistics["generated_world_building"] = generated_world
                 await _notify("🌍 世界观生成完成", 40, code="import.progress.worldDone")
             except Exception as exc:
+                if not use_production_sessions and db is not None:
+                    await db.rollback()
                 logger.warning(f"拆书导入：世界观生成失败（将继续后续步骤）: {exc}")
                 failed_steps.append(_StepFailure(
                     step_name="world_building",
@@ -996,21 +1054,29 @@ class BookImportService:
                 )
 
             # -- 步骤5: 生成角色/组织 (65-92%)
-            character_count_target = max(project.character_count or 0, 5)
+            character_count_target = max(project_character_count, 5)
             await _notify("👥 正在生成角色与组织...", 67, code="import.progress.generatingCharacters")
             try:
-                generated_entities = await self._generate_characters_and_organizations_from_project(
-                    db=db,
-                    user_id=user_id,
-                    project=project,
-                    count=character_count_target,
-                    ai_service=ai_service,
-                    progress_callback=progress_callback,
-                    progress_range=(67, 92),
-                    content_language=task.content_language,
-                    skipped_chapters=skipped,
-                    profile_stats=profile_stats,
-                )
+                async with _step_scope() as (step_db, isolated):
+                    step_project = (
+                        await self._load_step_project(step_db, project_id)
+                        if isolated
+                        else project
+                    )
+                    generated_entities = await self._generate_characters_and_organizations_from_project(
+                        db=step_db,
+                        user_id=user_id,
+                        project=step_project,
+                        count=character_count_target,
+                        ai_service=ai_service,
+                        progress_callback=progress_callback,
+                        progress_range=(67, 92),
+                        content_language=task.content_language,
+                        skipped_chapters=skipped,
+                        profile_stats=profile_stats,
+                        use_write_lock=isolated,
+                        commit_writes=True,
+                    )
                 statistics["generated_entities"] = generated_entities
                 await _notify(
                     f"👥 角色/组织生成完成（{generated_entities}个）", 92,
@@ -1018,6 +1084,8 @@ class BookImportService:
                     params={"entities": generated_entities},
                 )
             except Exception as exc:
+                if not use_production_sessions and db is not None:
+                    await db.rollback()
                 logger.warning(f"拆书导入：角色/组织生成失败: {exc}")
                 failed_steps.append(_StepFailure(
                     step_name="characters",
@@ -1035,14 +1103,23 @@ class BookImportService:
             # -- 步骤5.5: 原文关系抽取 (92-95%)
             await _notify("🔗 正在从原文抽取人物关系...", 93, code="import.progress.extractingRelationships")
             try:
-                extracted = await self._extract_relationships_from_chapters(
-                    db=db,
-                    user_id=user_id,
-                    project=project,
-                    chapters=chapters_to_import,
-                    ai_service=ai_service,
-                    content_language=task.content_language,
-                )
+                async with _step_scope() as (step_db, isolated):
+                    step_project = (
+                        await self._load_step_project(step_db, project_id)
+                        if isolated
+                        else project
+                    )
+                    extracted = await self._extract_relationships_from_chapters(
+                        db=step_db,
+                        user_id=user_id,
+                        project=step_project,
+                        chapters=chapters_to_import,
+                        ai_service=ai_service,
+                        content_language=task.content_language,
+                        isolate_batch_sessions=(db is None and ai_service is None),
+                        use_write_lock=use_production_sessions,
+                        commit_writes=True,
+                    )
                 statistics["extracted_relationships"] = extracted["extracted_relationships"]
                 statistics["created_relationship_types"] = extracted["created_types"]
                 statistics["created_imported_characters"] = extracted["created_characters"]
@@ -1054,6 +1131,8 @@ class BookImportService:
                     params={"relationships": extracted["extracted_relationships"]},
                 )
             except Exception as exc:
+                if not use_production_sessions and db is not None:
+                    await db.rollback()
                 logger.warning(f"拆书导入：原文关系抽取失败（将继续后续步骤）: {exc}")
                 failed_steps.append(_StepFailure(
                     step_name="relationship_extraction",
@@ -1073,99 +1152,57 @@ class BookImportService:
             if task.create_new_project or task.import_mode == "overwrite":
                 await _notify("🖊️ 正在从原文抽取文笔画像...", 95, code="import.progress.extractingStyleProfile")
                 try:
-                    style_profile = await self._extract_style_profile(
-                        db=db,
-                        user_id=user_id,
-                        project=project,
-                        chapters=chapters_to_import,
-                        ai_service=ai_service,
-                        content_language=task.content_language,
-                        extract_mode=task.extract_mode,
-                    )
-                    # 默认替换判定（issue #254 §5.2）：新建一律替换；overwrite 仅在
-                    # "原本无默认 / 当前默认是画像行"时替换，用户手选的风格保留。
-                    replace_default = task.create_new_project or task.default_style_was_missing
-                    if not replace_default:
-                        current_default_id = (
-                            await db.execute(
-                                select(ProjectDefaultStyle.style_id).where(
-                                    ProjectDefaultStyle.project_id == project.id
-                                )
-                            )
-                        ).scalar_one_or_none()
-                        existing_profile_id = (
-                            await db.execute(
-                                select(WritingStyle.id).where(
-                                    WritingStyle.user_id == user_id,
-                                    WritingStyle.preset_id == profile_preset_id(project.id),
-                                )
-                            )
-                        ).scalar_one_or_none()
-                        replace_default = current_default_id == existing_profile_id
-
-                    if style_profile.get("skipped"):
-                        statistics["style_profile"] = "skipped"
-                        await _notify(
-                            "🖊️ 原文样本不足，已跳过文笔画像抽取", 97, "warning",
-                            code="import.progress.styleProfileSkipped",
+                    async with _step_scope() as (style_db, isolated):
+                        style_project = (
+                            await self._load_step_project(style_db, project_id)
+                            if isolated
+                            else project
                         )
-                    else:
-                        style_id = await self._upsert_project_profile_style(
-                            db=db,
-                            project=project,
+                        style_profile = await self._extract_style_profile(
+                            db=style_db,
                             user_id=user_id,
-                            prompt_content=style_profile["prompt_content"],
-                            description=style_profile["description"],
-                            replace_default=replace_default,
-                            allow_overwrite_edited=payload.overwrite_style_profile,
-                            profile_data=style_profile.get("profile_data"),
-                            profile_version=style_profile.get("profile_version"),
+                            project=style_project,
+                            chapters=chapters_to_import,
+                            ai_service=ai_service,
+                            content_language=task.content_language,
+                            extract_mode=task.extract_mode,
                         )
-                        if style_id is not None:
-                            # 锚点只存定位与哈希，生成时再从章节正文取片段
-                            anchor_ranges = (
-                                style_profile.get("anchor_ranges")
-                                or build_tail_anchor_ranges(chapters_to_import)
-                                or style_profile.get("ranges")
-                                or []
-                            )
-                            profile_dialogue_ratio = (
-                                (style_profile.get("profile_data") or {}).get("metrics") or {}
-                            ).get("dialogue_ratio")
-                            await create_project_style_anchors(
-                                db,
-                                project_id=project.id,
-                                ranges=anchor_ranges,
-                                chapter_contents={
-                                    chapter.chapter_number: chapter.content or ""
-                                    for chapter in chapters_to_import
-                                },
-                                profile_dialogue_ratio=profile_dialogue_ratio,
-                            )
-                        if style_id is None:
-                            # 用户已手改画像（profile_edited），本次不覆盖
+                        if style_profile.get("skipped"):
                             statistics["style_profile"] = "skipped"
                             await _notify(
-                                "✋ 检测到用户已编辑画像，本次未覆盖", 97, "warning",
-                                code="import.progress.styleProfileEditedKept",
+                                "🖊️ 原文样本不足，已跳过文笔画像抽取", 97, "warning",
+                                code="import.progress.styleProfileSkipped",
                             )
                         else:
-                            # 模型失败但本地统计兜底成功：行已写入，标记降级便于诊断
-                            statistics["style_profile"] = (
-                                "degraded" if style_profile.get("degraded") else "created"
+                            style_id = await _persist_style_profile(
+                                style_profile, style_db, style_project, use_lock=isolated
                             )
-                            confidence = style_profile.get("confidence")
-                            confidence_text = (
-                                f"{float(confidence):.2f}"
-                                if isinstance(confidence, (int, float))
-                                else "-"
-                            )
-                            await _notify(
-                                f"🖊️ 文笔画像抽取完成（置信度 {confidence_text}）", 97,
-                                code="import.progress.styleProfileDone",
-                                params={"confidence": confidence_text},
-                            )
+                            if style_id is None:
+                                # 用户已手改画像（profile_edited），本次不覆盖
+                                statistics["style_profile"] = "skipped"
+                                await _notify(
+                                    "✋ 检测到用户已编辑画像，本次未覆盖", 97, "warning",
+                                    code="import.progress.styleProfileEditedKept",
+                                )
+                            else:
+                                # 模型失败但本地统计兜底成功：行已写入，标记降级便于诊断
+                                statistics["style_profile"] = (
+                                    "degraded" if style_profile.get("degraded") else "created"
+                                )
+                                confidence = style_profile.get("confidence")
+                                confidence_text = (
+                                    f"{float(confidence):.2f}"
+                                    if isinstance(confidence, (int, float))
+                                    else "-"
+                                )
+                                await _notify(
+                                    f"🖊️ 文笔画像抽取完成（置信度 {confidence_text}）", 97,
+                                    code="import.progress.styleProfileDone",
+                                    params={"confidence": confidence_text},
+                                )
                 except Exception as exc:
+                    if not use_production_sessions and db is not None:
+                        await db.rollback()
                     # 不打印原文：只记录异常类型（日志安全约束）
                     logger.warning(
                         f"拆书导入：文笔画像抽取失败（将继续后续步骤，异常类型 {type(exc).__name__}）"
@@ -1186,21 +1223,18 @@ class BookImportService:
             else:
                 statistics["style_profile"] = "skipped"
 
-            # 标记向导完成并将项目置为创作中
-            project.wizard_step = 3
-            project.wizard_status = "completed"
-            project.status = "writing"
-
             # -- 步骤6: 提交数据库 (97-98%)
+            # 各步骤均已通过独立短事务提交，这里仅保留进度码与兼容单测注入会话的收尾提交。
             await _notify("正在保存到数据库...", 97, code="import.progress.savingDb")
-            await db.commit()
+            if not use_production_sessions and db is not None:
+                await db.commit()
             await _notify("数据保存完成", 98, code="import.progress.savedDb")
 
             # issue #174/#175：导入成功后异步刷新档案与世界设定（失败不影响导入终态）
-            _schedule_profile_sync(user_id, project.id)
+            _schedule_profile_sync(user_id, project_id)
 
             # 记录失败步骤和项目ID到任务中，供重试使用
-            task.imported_project_id = project.id
+            task.imported_project_id = project_id
             task.failed_steps = failed_steps
             task.applied = True
 
@@ -1241,19 +1275,25 @@ class BookImportService:
 
             return BookImportApplyResponse(
                 success=True,
-                project_id=project.id,
+                project_id=project_id,
                 statistics=statistics,
                 warnings=warnings,
                 skipped_chapters=skipped_report,
             )
         except (HTTPException, ApiError):
-            await db.rollback()
+            if db is not None:
+                await db.rollback()
             raise
         except Exception as exc:
-            await db.rollback()
+            if db is not None:
+                await db.rollback()
             logger.error(f"拆书导入落库失败: {exc}", exc_info=True)
             detail = f"导入失败: {exc}"
             raise ApiError(code=DYNAMIC_DETAIL_CODE, detail=detail, status=500, raw=detail)
+        finally:
+            # 仅在阶段 A 已成功应用后清空预览正文；阶段 A 失败保留预览供重试
+            if task.applied:
+                task.preview = None
 
     async def retry_failed_steps_stream(
         self,
@@ -1261,7 +1301,7 @@ class BookImportService:
         task_id: str,
         user_id: str,
         steps_to_retry: list[str],
-        db: AsyncSession,
+        db: Optional[AsyncSession] = None,
         progress_callback: Any = None,
         ai_service: Optional[AIService] = None,
         allow_overwrite_edited: bool = False,
@@ -1296,9 +1336,47 @@ class BookImportService:
             if progress_callback:
                 await progress_callback(message, progress, status, code=code, params=params)
 
+        use_production_sessions = db is None
+
+        @asynccontextmanager
+        async def _step_scope():
+            if use_production_sessions:
+                async with self._open_step_session(user_id) as step_db:
+                    yield step_db, True
+            else:
+                yield db, False
+
         try:
             from app.api.common import verify_project_access
-            project = await verify_project_access(project_id, user_id, db)
+            if use_production_sessions:
+                async with self._open_step_session(user_id) as verify_db:
+                    project = await verify_project_access(project_id, user_id, verify_db)
+                    retry_character_count_target = max(
+                        getattr(project, "character_count", None) or 0, 5
+                    )
+                    retry_merge_existing_world = any(
+                        getattr(project, field, None)
+                        for field in (
+                            "world_time_period",
+                            "world_location",
+                            "world_atmosphere",
+                            "world_rules",
+                        )
+                    )
+            else:
+                project = await verify_project_access(project_id, user_id, db)
+                retry_character_count_target = max(
+                    getattr(project, "character_count", None) or 0, 5
+                )
+                retry_merge_existing_world = any(
+                    getattr(project, field, None)
+                    for field in (
+                        "world_time_period",
+                        "world_location",
+                        "world_atmosphere",
+                        "world_rules",
+                    )
+                )
 
             retry_results: dict[str, Any] = {}
             still_failed: list[_StepFailure] = []
@@ -1318,46 +1396,48 @@ class BookImportService:
                 if step_name == "world_building":
                     await _notify("🔄 正在重试世界观生成...", step_start_pct, code="import.progress.retryWorld")
                     try:
-                        chapters_for_retry = [
-                            BookImportChapter(
-                                title=c.title,
-                                content=c.content or "",
-                                summary=c.summary,
-                                chapter_number=c.chapter_number,
-                                outline_title=None,
+                        async with _step_scope() as (step_db, isolated):
+                            step_project = (
+                                await self._load_step_project(step_db, project.id)
+                                if isolated
+                                else project
                             )
-                            for c in (
-                                await db.execute(
-                                    select(Chapter)
-                                    .where(Chapter.project_id == project.id)
-                                    .order_by(Chapter.chapter_number)
+                            chapters_for_retry = [
+                                BookImportChapter(
+                                    title=c.title,
+                                    content=c.content or "",
+                                    summary=c.summary,
+                                    chapter_number=c.chapter_number,
+                                    outline_title=None,
                                 )
-                            ).scalars().all()
-                        ]
-                        result = await self._generate_world_building_from_project(
-                            db=db,
-                            user_id=user_id,
-                            project=project,
-                            ai_service=ai_service,
-                            progress_callback=progress_callback,
-                            progress_range=(step_start_pct, step_end_pct),
-                            raise_on_error=True,
-                            chapters=chapters_for_retry,
-                            content_language=task.content_language,
-                            extraction_mode=True,
-                            merge_existing=any(
-                                getattr(project, field, None)
-                                for field in (
-                                    "world_time_period",
-                                    "world_location",
-                                    "world_atmosphere",
-                                    "world_rules",
-                                )
-                            ),
-                        )
+                                for c in (
+                                    await step_db.execute(
+                                        select(Chapter)
+                                        .where(Chapter.project_id == project.id)
+                                        .order_by(Chapter.chapter_number)
+                                    )
+                                ).scalars().all()
+                            ]
+                            result = await self._generate_world_building_from_project(
+                                db=step_db,
+                                user_id=user_id,
+                                project=step_project,
+                                ai_service=ai_service,
+                                progress_callback=progress_callback,
+                                progress_range=(step_start_pct, step_end_pct),
+                                raise_on_error=True,
+                                chapters=chapters_for_retry,
+                                content_language=task.content_language,
+                                extraction_mode=True,
+                                merge_existing=retry_merge_existing_world,
+                                use_write_lock=isolated,
+                                commit_writes=True,
+                            )
                         retry_results["generated_world_building"] = result
                         await _notify("✅ 世界观重试成功", step_end_pct, code="import.progress.retryWorldDone")
                     except Exception as exc:
+                        if not use_production_sessions and db is not None:
+                            await db.rollback()
                         logger.warning(f"世界观重试失败 (第{retry_count}次): {exc}")
                         still_failed.append(_StepFailure(
                             step_name="world_building",
@@ -1376,25 +1456,33 @@ class BookImportService:
                 elif step_name == "career_system":
                     # Phase 1b 已退役职业体系步骤：旧任务或旧前端可能仍传入该步骤名，
                     # 显式无害跳过且不加入 still_failed，使其随后从 task.failed_steps 中自动清除。
-                    logger.info(f"拆书导入重试：跳过已退役步骤 {step_name}")
+                    logger.info(f"拆书重试：跳过已退役步骤 {step_name}")
                     continue
 
                 elif step_name == "characters":
-                    character_count_target = max(project.character_count or 0, 5)
+                    character_count_target = retry_character_count_target
                     await _notify("🔄 正在重试角色与组织生成...", step_start_pct, code="import.progress.retryCharacters")
                     try:
-                        result = await self._generate_characters_and_organizations_from_project(
-                            db=db,
-                            user_id=user_id,
-                            project=project,
-                            count=character_count_target,
-                            ai_service=ai_service,
-                            progress_callback=progress_callback,
-                            progress_range=(step_start_pct, step_end_pct),
-                            content_language=task.content_language,
-                            skipped_chapters=retry_skipped,
-                            profile_stats=retry_profile_stats,
-                        )
+                        async with _step_scope() as (step_db, isolated):
+                            step_project = (
+                                await self._load_step_project(step_db, project.id)
+                                if isolated
+                                else project
+                            )
+                            result = await self._generate_characters_and_organizations_from_project(
+                                db=step_db,
+                                user_id=user_id,
+                                project=step_project,
+                                count=character_count_target,
+                                ai_service=ai_service,
+                                progress_callback=progress_callback,
+                                progress_range=(step_start_pct, step_end_pct),
+                                content_language=task.content_language,
+                                skipped_chapters=retry_skipped,
+                                profile_stats=retry_profile_stats,
+                                use_write_lock=isolated,
+                                commit_writes=True,
+                            )
                         retried_scopes.add("characters")
                         retry_results["generated_entities"] = result
                         await _notify(
@@ -1403,6 +1491,8 @@ class BookImportService:
                             params={"entities": result},
                         )
                     except Exception as exc:
+                        if not use_production_sessions and db is not None:
+                            await db.rollback()
                         logger.warning(f"角色/组织重试失败 (第{retry_count}次): {exc}")
                         still_failed.append(_StepFailure(
                             step_name="characters",
@@ -1421,11 +1511,13 @@ class BookImportService:
                 elif step_name == "relationship_extraction":
                     await _notify("🔄 正在重试原文关系抽取...", step_start_pct, code="import.progress.retryRelationships")
                     try:
-                        result = await self._extract_relationships_from_chapters(
-                            db=db,
-                            user_id=user_id,
-                            project=project,
-                            chapters=[
+                        async with _step_scope() as (step_db, isolated):
+                            step_project = (
+                                await self._load_step_project(step_db, project.id)
+                                if isolated
+                                else project
+                            )
+                            chapters_for_retry = [
                                 BookImportChapter(
                                     title=c.title,
                                     content=c.content or "",
@@ -1434,21 +1526,31 @@ class BookImportService:
                                     outline_title=None,
                                 )
                                 for c in (
-                                    await db.execute(
+                                    await step_db.execute(
                                         select(Chapter)
                                         .where(Chapter.project_id == project.id)
                                         .order_by(Chapter.chapter_number)
                                     )
                                 ).scalars().all()
-                            ],
-                            ai_service=ai_service,
-                            content_language=task.content_language,
-                        )
+                            ]
+                            result = await self._extract_relationships_from_chapters(
+                                db=step_db,
+                                user_id=user_id,
+                                project=step_project,
+                                chapters=chapters_for_retry,
+                                ai_service=ai_service,
+                                content_language=task.content_language,
+                                isolate_batch_sessions=(db is None and ai_service is None),
+                                use_write_lock=use_production_sessions,
+                                commit_writes=True,
+                            )
                         retried_scopes.add("relationships")
                         retry_skipped.extend(result.get("skipped_chapters") or [])
                         retry_results["relationship_extraction"] = result
                         await _notify("✅ 原文关系抽取重试成功", step_end_pct, code="import.progress.retryRelationshipsDone")
                     except Exception as exc:
+                        if not use_production_sessions and db is not None:
+                            await db.rollback()
                         logger.warning(f"原文关系抽取重试失败 (第{retry_count}次): {exc}")
                         still_failed.append(_StepFailure(
                             step_name="relationship_extraction",
@@ -1468,102 +1570,116 @@ class BookImportService:
                 elif step_name == "style_profile":
                     await _notify("🔄 正在重试文笔画像抽取...", step_start_pct, code="import.progress.retryStyleProfile")
                     try:
-                        chapters_for_retry = [
-                            BookImportChapter(
-                                title=c.title,
-                                content=c.content or "",
-                                summary=c.summary,
-                                chapter_number=c.chapter_number,
-                                outline_title=None,
+                        async with _step_scope() as (style_db, isolated):
+                            style_project = (
+                                await self._load_step_project(style_db, project.id)
+                                if isolated
+                                else project
                             )
-                            for c in (
-                                await db.execute(
-                                    select(Chapter)
-                                    .where(Chapter.project_id == project.id)
-                                    .order_by(Chapter.chapter_number)
+                            chapters_for_retry = [
+                                BookImportChapter(
+                                    title=c.title,
+                                    content=c.content or "",
+                                    summary=c.summary,
+                                    chapter_number=c.chapter_number,
+                                    outline_title=None,
                                 )
-                            ).scalars().all()
-                        ]
-                        style_profile = await self._extract_style_profile(
-                            db=db,
-                            user_id=user_id,
-                            project=project,
-                            chapters=chapters_for_retry,
-                            ai_service=ai_service,
-                            content_language=task.content_language,
-                            extract_mode=task.extract_mode,
-                        )
-                        if style_profile.get("skipped"):
-                            # 样本不足：不写画像，视为已处理（避免永远挂在失败列表）
-                            retry_results["style_profile"] = 0
-                            await _notify(
-                                "🖊️ 原文样本不足，已跳过文笔画像抽取", step_end_pct, "warning",
-                                code="import.progress.styleProfileSkipped",
-                            )
-                        else:
-                            # 重试也按主流程同一判定：新建项目必替换；overwrite 仅在
-                            # 原本无默认或已指向画像行时替换，用户手选的风格保留。
-                            current_default_id = (
-                                await db.execute(
-                                    select(ProjectDefaultStyle.style_id).where(
-                                        ProjectDefaultStyle.project_id == project.id
+                                for c in (
+                                    await style_db.execute(
+                                        select(Chapter)
+                                        .where(Chapter.project_id == project.id)
+                                        .order_by(Chapter.chapter_number)
                                     )
-                                )
-                            ).scalar_one_or_none()
-                            existing_profile_id = (
-                                await db.execute(
-                                    select(WritingStyle.id).where(
-                                        WritingStyle.user_id == user_id,
-                                        WritingStyle.preset_id == profile_preset_id(project.id),
-                                    )
-                                )
-                            ).scalar_one_or_none()
-                            replace_default = (
-                                task.create_new_project
-                                or task.default_style_was_missing
-                                or current_default_id == existing_profile_id
-                            )
-                            style_id = await self._upsert_project_profile_style(
-                                db=db,
-                                project=project,
+                                ).scalars().all()
+                            ]
+                            style_profile = await self._extract_style_profile(
+                                db=style_db,
                                 user_id=user_id,
-                                prompt_content=style_profile["prompt_content"],
-                                description=style_profile["description"],
-                                replace_default=replace_default,
-                                allow_overwrite_edited=allow_overwrite_edited,
-                                profile_data=style_profile.get("profile_data"),
-                                profile_version=style_profile.get("profile_version"),
+                                project=style_project,
+                                chapters=chapters_for_retry,
+                                ai_service=ai_service,
+                                content_language=task.content_language,
+                                extract_mode=task.extract_mode,
                             )
-                            if style_id is not None:
-                                anchor_ranges = (
-                                    style_profile.get("anchor_ranges")
-                                    or build_tail_anchor_ranges(chapters_for_retry)
-                                    or style_profile.get("ranges")
-                                    or []
-                                )
-                                profile_dialogue_ratio = (
-                                    (style_profile.get("profile_data") or {}).get("metrics") or {}
-                                ).get("dialogue_ratio")
-                                await create_project_style_anchors(
-                                    db,
-                                    project_id=project.id,
-                                    ranges=anchor_ranges,
-                                    chapter_contents={
-                                        chapter.chapter_number: chapter.content or ""
-                                        for chapter in chapters_for_retry
-                                    },
-                                    profile_dialogue_ratio=profile_dialogue_ratio,
-                                )
-                            retry_results["style_profile"] = 1 if style_id is not None else 0
-                            if style_id is None:
-                                # 用户已手改画像：保留用户编辑，视为已处理（不再重复失败）
+                            if style_profile.get("skipped"):
+                                # 样本不足：不写画像，视为已处理（避免永远挂在失败列表）
+                                retry_results["style_profile"] = 0
                                 await _notify(
-                                    "✋ 检测到用户已编辑画像，本次未覆盖", step_end_pct, "warning",
-                                    code="import.progress.styleProfileEditedKept",
+                                    "🖊️ 原文样本不足，已跳过文笔画像抽取", step_end_pct, "warning",
+                                    code="import.progress.styleProfileSkipped",
                                 )
                             else:
-                                await _notify("✅ 文笔画像重试成功", step_end_pct, code="import.progress.retryStyleProfileDone")
+                                async with self._step_write_guard(user_id, use_lock=isolated):
+                                    try:
+                                        # 重试也按主流程同一判定：新建项目必替换；overwrite 仅在
+                                        # 原本无默认或已指向画像行时替换，用户手选的风格保留。
+                                        current_default_id = (
+                                            await style_db.execute(
+                                                select(ProjectDefaultStyle.style_id).where(
+                                                    ProjectDefaultStyle.project_id == style_project.id
+                                                )
+                                            )
+                                        ).scalar_one_or_none()
+                                        existing_profile_id = (
+                                            await style_db.execute(
+                                                select(WritingStyle.id).where(
+                                                    WritingStyle.user_id == user_id,
+                                                    WritingStyle.preset_id == profile_preset_id(style_project.id),
+                                                )
+                                            )
+                                        ).scalar_one_or_none()
+                                        replace_default = (
+                                            task.create_new_project
+                                            or task.default_style_was_missing
+                                            or current_default_id == existing_profile_id
+                                        )
+                                        style_id = await self._upsert_project_profile_style(
+                                            db=style_db,
+                                            project=style_project,
+                                            user_id=user_id,
+                                            prompt_content=style_profile["prompt_content"],
+                                            description=style_profile["description"],
+                                            replace_default=replace_default,
+                                            allow_overwrite_edited=allow_overwrite_edited,
+                                            profile_data=style_profile.get("profile_data"),
+                                            profile_version=style_profile.get("profile_version"),
+                                        )
+                                        if style_id is not None:
+                                            anchor_ranges = (
+                                                style_profile.get("anchor_ranges")
+                                                or build_tail_anchor_ranges(chapters_for_retry)
+                                                or style_profile.get("ranges")
+                                                or []
+                                            )
+                                            profile_dialogue_ratio = (
+                                                (style_profile.get("profile_data") or {}).get("metrics") or {}
+                                            ).get("dialogue_ratio")
+                                            await create_project_style_anchors(
+                                                style_db,
+                                                project_id=style_project.id,
+                                                ranges=anchor_ranges,
+                                                chapter_contents={
+                                                    chapter.chapter_number: chapter.content or ""
+                                                    for chapter in chapters_for_retry
+                                                },
+                                                profile_dialogue_ratio=profile_dialogue_ratio,
+                                            )
+                                        await style_db.commit()
+                                    except Exception:
+                                        await style_db.rollback()
+                                        raise
+                                retry_results["style_profile"] = 1 if style_id is not None else 0
+                                if style_id is None:
+                                    # 用户已手改画像：保留用户编辑，视为已处理（不再重复失败）
+                                    await _notify(
+                                        "✋ 检测到用户已编辑画像，本次未覆盖", step_end_pct, "warning",
+                                        code="import.progress.styleProfileEditedKept",
+                                    )
+                                else:
+                                    await _notify("✅ 文笔画像重试成功", step_end_pct, code="import.progress.retryStyleProfileDone")
                     except Exception as exc:
+                        if not use_production_sessions and db is not None:
+                            await db.rollback()
                         logger.warning(
                             f"文笔画像重试失败 (第{retry_count}次，异常类型 {type(exc).__name__})"
                         )
@@ -1581,11 +1697,12 @@ class BookImportService:
                             params={"error": str(exc)[:80]},
                         )
 
-            # 提交数据库
+            # 提交数据库（生产模式各步骤已通过独立短事务提交）
             await _notify("正在保存到数据库...", 93, code="import.progress.savingDb")
-            await db.commit()
+            if not use_production_sessions and db is not None:
+                await db.commit()
             if retry_results:
-                _schedule_profile_sync(user_id, project.id)
+                _schedule_profile_sync(user_id, project_id)
             await _notify("数据保存完成", 96, code="import.progress.savedDb")
 
             # 按 scope 合并内容审核跳过记录与档案体检统计
@@ -1639,10 +1756,12 @@ class BookImportService:
                 ],
             }
         except (HTTPException, ApiError):
-            await db.rollback()
+            if db is not None:
+                await db.rollback()
             raise
         except Exception as exc:
-            await db.rollback()
+            if db is not None:
+                await db.rollback()
             logger.error(f"拆书重试失败: {exc}", exc_info=True)
             detail = f"重试失败: {exc}"
             raise ApiError(code=DYNAMIC_DETAIL_CODE, detail=detail, status=500, raw=detail)
@@ -1835,7 +1954,7 @@ class BookImportService:
         project_id: str,
         outlines: list[BookImportOutline],
         import_mode: str,
-    ) -> dict[str, str]:
+    ) -> dict[int | str, str]:
         if not outlines:
             return {}
 
@@ -1844,7 +1963,7 @@ class BookImportService:
             res = await db.execute(select(func.max(Outline.order_index)).where(Outline.project_id == project_id))
             existing_max_order = res.scalar_one() or 0
 
-        title_to_id: dict[str, str] = {}
+        outline_map: dict[int | str, str] = {}
         for idx, item in enumerate(outlines, start=1):
             outline_content = item.content
             if not outline_content and item.structure and isinstance(item.structure, dict):
@@ -1860,9 +1979,11 @@ class BookImportService:
             )
             db.add(outline)
             await db.flush()
-            title_to_id[item.title] = outline.id
+            outline_map[idx] = outline.id
+            outline_map.setdefault(item.order_index, outline.id)
+            outline_map[item.title] = outline.id
 
-        return title_to_id
+        return outline_map
 
     async def _import_chapters(
         self,
@@ -1870,7 +1991,7 @@ class BookImportService:
         db: AsyncSession,
         project_id: str,
         chapters: list[BookImportChapter],
-        outline_id_map: dict[str, str],
+        outline_id_map: dict[Any, str],
         import_mode: str,
     ) -> tuple[int, int]:
         if not chapters:
@@ -1886,6 +2007,9 @@ class BookImportService:
         for item in sorted(chapters, key=lambda x: x.chapter_number):
             chapter_number = chapter_number_offset + item.chapter_number
             word_count = len(item.content or "")
+            outline_id = outline_id_map.get(item.chapter_number)
+            if outline_id is None:
+                outline_id = outline_id_map.get(item.outline_title or "")
 
             chapter = Chapter(
                 project_id=project_id,
@@ -1895,7 +2019,7 @@ class BookImportService:
                 chapter_number=chapter_number,
                 word_count=word_count,
                 status="draft",
-                outline_id=outline_id_map.get(item.outline_title or ""),
+                outline_id=outline_id,
                 sub_index=1,
             )
             db.add(chapter)
@@ -2150,6 +2274,7 @@ class BookImportService:
             suggestion=suggestion,
             chapters=chapters,
             task=task,
+            warnings=warnings,
         )
 
         return BookImportPreviewResponse(
@@ -2300,6 +2425,7 @@ class BookImportService:
         suggestion: ProjectSuggestion,
         chapters: list[BookImportChapter],
         task: Optional[_BookImportTask] = None,
+        warnings: Optional[list[BookImportWarning]] = None,
     ) -> list[BookImportOutline]:
         """
         基于导入章节反向生成对应大纲，严格对齐现有 OUTLINE_CREATE 结构。
@@ -2335,8 +2461,11 @@ class BookImportService:
                 batch_size = 5
                 total_batches = (len(chapters) + batch_size - 1) // batch_size
                 all_structures: list[dict[str, Any]] = []
+                degraded_batches = 0
 
                 for batch_idx, start in enumerate(range(0, len(chapters), batch_size), start=1):
+                    if task:
+                        self._check_cancelled(task)
                     batch = chapters[start: start + batch_size]
                     if not batch:
                         continue
@@ -2370,13 +2499,38 @@ class BookImportService:
                         content_language=generation_language,
                     )
 
-                    ai_data = await ai_service.call_with_json_retry(
-                        prompt=prompt,
-                        max_retries=3,
-                        expected_type="array",
-                    )
-                    normalized_batch = self._normalize_reverse_outline_batch(ai_data, batch)
+                    try:
+                        ai_data = await ai_service.call_with_json_retry(
+                            prompt=prompt,
+                            max_retries=3,
+                            expected_type="array",
+                        )
+                        normalized_batch = self._normalize_reverse_outline_batch(ai_data, batch)
+                    except Exception as exc:
+                        logger.warning(
+                            f"反向大纲批次 {batch_idx}/{total_batches} 生成失败，回退该批规则大纲: {exc}"
+                        )
+                        normalized_batch = [
+                            self._build_fallback_outline_structure(chapter)
+                            for chapter in batch
+                        ]
+                        degraded_batches += 1
                     all_structures.extend(normalized_batch)
+
+                if task:
+                    task.degraded_outline_batches = degraded_batches
+                if degraded_batches > 0 and warnings is not None:
+                    warnings.append(
+                        BookImportWarning(
+                            code="import.warning.reverseOutlineBatchFallback",
+                            message=(
+                                f"AI 反向大纲有 {degraded_batches}/{total_batches} 个批次失败，"
+                                "已对失败批次自动回退规则大纲"
+                            ),
+                            level="warning",
+                            params={"degraded": degraded_batches, "total": total_batches},
+                        )
+                    )
 
                 if len(all_structures) != len(chapters):
                     logger.warning(
@@ -2782,29 +2936,39 @@ class BookImportService:
         user_settings = settings_result.scalar_one_or_none()
 
         if not user_settings:
-            default_provider = app_settings.default_ai_provider
-            if default_provider == "anthropic":
-                default_key = app_settings.anthropic_api_key or ""
-                default_base_url = app_settings.anthropic_base_url or ""
-            elif default_provider == "gemini":
-                default_key = app_settings.gemini_api_key or ""
-                default_base_url = app_settings.gemini_base_url or ""
-            else:
-                default_key = app_settings.openai_api_key or ""
-                default_base_url = app_settings.openai_base_url or ""
+            # 仅首次缺 Settings 行的插入进入写锁：锁内绕过身份映射重读确认，插入并立即 commit
+            async with db_write_lock(user_id):
+                settings_result = await db.execute(
+                    select(Settings)
+                    .where(Settings.user_id == user_id)
+                    .execution_options(populate_existing=True)
+                )
+                user_settings = settings_result.scalar_one_or_none()
+                if not user_settings:
+                    default_provider = app_settings.default_ai_provider
+                    if default_provider == "anthropic":
+                        default_key = app_settings.anthropic_api_key or ""
+                        default_base_url = app_settings.anthropic_base_url or ""
+                    elif default_provider == "gemini":
+                        default_key = app_settings.gemini_api_key or ""
+                        default_base_url = app_settings.gemini_base_url or ""
+                    else:
+                        default_key = app_settings.openai_api_key or ""
+                        default_base_url = app_settings.openai_base_url or ""
 
-            user_settings = Settings(
-                user_id=user_id,
-                api_provider=default_provider,
-                api_key=default_key,
-                api_base_url=default_base_url,
-                # 需求 #55 步骤 2：不替用户填默认模型；未填即 NULL，
-                # AI 调用会报 validation.ai_model_not_configured。
-                temperature=app_settings.default_temperature,
-                max_tokens=app_settings.default_max_tokens,
-            )
-            db.add(user_settings)
-            await db.flush()
+                    user_settings = Settings(
+                        user_id=user_id,
+                        api_provider=default_provider,
+                        api_key=default_key,
+                        api_base_url=default_base_url,
+                        # 需求 #55 步骤 2：不替用户填默认模型；未填即 NULL，
+                        # AI 调用会报 validation.ai_model_not_configured。
+                        temperature=app_settings.default_temperature,
+                        max_tokens=app_settings.default_max_tokens,
+                    )
+                    db.add(user_settings)
+                    await db.flush()
+                    await db.commit()
 
         if not user_settings.api_key:
             raise ApiError(code="validation.ai_config_missing", detail="未配置AI Key，无法执行拆书反向生成")
@@ -2820,52 +2984,6 @@ class BookImportService:
             db_session=db,
             system_prompt=user_settings.system_prompt,
         )
-
-    async def _run_post_import_wizard_generation(
-        self,
-        *,
-        db: AsyncSession,
-        user_id: str,
-        project: Project,
-        character_count: int,
-        chapters: Optional[list] = None,
-        model_name: Optional[str] = None,
-        content_language: Optional[str] = None,
-        skipped_chapters: Optional[list[dict[str, Any]]] = None,
-        merge_existing_world: bool = False,
-    ) -> tuple[int, int]:
-        """
-        走“向导前2步”的核心链路：
-        1) 基于项目信息生成世界观
-        2) 角色/组织
-        不生成大纲。
-        """
-        generated_world = await self._generate_world_building_from_project(
-            db=db,
-            user_id=user_id,
-            project=project,
-            chapters=chapters,
-            model_name=model_name,
-            content_language=content_language,
-            extraction_mode=True,
-            merge_existing=merge_existing_world,
-        )
-
-        generated_entities = await self._generate_characters_and_organizations_from_project(
-            db=db,
-            user_id=user_id,
-            project=project,
-            count=character_count,
-            content_language=content_language,
-            skipped_chapters=skipped_chapters,
-        )
-
-        # 拆书导入场景不需要继续到大纲，直接标记流程完成，避免项目列表再次跳向导生成大纲
-        project.wizard_step = 3
-        project.wizard_status = "completed"
-        project.status = "writing"
-
-        return generated_world, generated_entities
 
     async def _repair_world_building_json(
         self,
@@ -2908,6 +3026,8 @@ class BookImportService:
         content_language: Optional[str] = None,
         extraction_mode: bool = False,
         merge_existing: bool = False,
+        use_write_lock: bool = False,
+        commit_writes: bool = False,
     ) -> int:
         """根据反向生成的项目基础信息，优先生成并写入世界观。
 
@@ -3004,54 +3124,77 @@ class BookImportService:
             await _notify("🌍 正在解析世界观数据...", 0.8, code="import.progress.worldParsing")
             values = _clean_extracted_world_values(world_data)
 
-            updated = 0
-            if extraction_mode:
-                # append/重试：已有值优先，只补空字段；只把 AI 真正写入的字段登记快照。
-                ai_written: dict[str, str] = {}
-                snapshot = _load_world_snapshot(project.ai_world_profile_snapshot)
-                for field, value in values.items():
-                    if not value:
-                        continue
-                    current = (getattr(project, field, None) or "").strip()
-                    if merge_existing and current:
-                        continue
-                    setattr(project, field, value)
-                    ai_written[field] = value
-                    updated = 1
-                if ai_written:
-                    snapshot.update(ai_written)
-                    project.ai_world_profile_snapshot = json.dumps(snapshot, ensure_ascii=False)
-                    # issue #242 P1：事实按 (field, text) 合并（同事实追加证据）
-                    merged_facts = merge_world_facts(
-                        load_world_facts(project.world_facts),
-                        build_world_facts(world_data, ai_written),
-                    )
-                    project.world_facts = json.dumps(merged_facts, ensure_ascii=False)
-                    # issue #251：导入 facts 已归一化为原子 claim，可按 merge 后的 facts
-                    # 重新渲染 AI 写过的字段；用户手改（当前值 != 快照值）保持不动。
-                    if merge_existing:
-                        for field, text in render_world_facts(merged_facts).items():
-                            current = (getattr(project, field, None) or "").strip()
-                            if current and current != (snapshot.get(field) or ""):
-                                continue
-                            setattr(project, field, text)
-                            snapshot[field] = text
-                        project.ai_world_profile_snapshot = json.dumps(snapshot, ensure_ascii=False)
-                # 新建/覆盖导入：一条有效设定都没抽到属于失败，交给上层记失败步骤并重试；
-                # append/重试允许 0 条（已有设定无需补写）。
-                if updated == 0 and not merge_existing:
-                    raise ValueError("世界观抽取未产生任何有效字段（全部为原文未提及或空值）")
+            def _apply_world_values(target_project: Any) -> int:
+                updated_local = 0
+                if extraction_mode:
+                    # append/重试：已有值优先，只补空字段；只把 AI 真正写入的字段登记快照。
+                    ai_written: dict[str, str] = {}
+                    snapshot = _load_world_snapshot(target_project.ai_world_profile_snapshot)
+                    for field, value in values.items():
+                        if not value:
+                            continue
+                        current = (getattr(target_project, field, None) or "").strip()
+                        if merge_existing and current:
+                            continue
+                        setattr(target_project, field, value)
+                        ai_written[field] = value
+                        updated_local = 1
+                    if ai_written:
+                        snapshot.update(ai_written)
+                        target_project.ai_world_profile_snapshot = json.dumps(snapshot, ensure_ascii=False)
+                        # issue #242 P1：事实按 (field, text) 合并（同事实追加证据）
+                        merged_facts = merge_world_facts(
+                            load_world_facts(target_project.world_facts),
+                            build_world_facts(world_data, ai_written),
+                        )
+                        target_project.world_facts = json.dumps(merged_facts, ensure_ascii=False)
+                        # issue #251：导入 facts 已归一化为原子 claim，可按 merge 后的 facts
+                        # 重新渲染 AI 写过的字段；用户手改（当前值 != 快照值）保持不动。
+                        if merge_existing:
+                            for field, text in render_world_facts(merged_facts).items():
+                                current = (getattr(target_project, field, None) or "").strip()
+                                if current and current != (snapshot.get(field) or ""):
+                                    continue
+                                setattr(target_project, field, text)
+                                snapshot[field] = text
+                            target_project.ai_world_profile_snapshot = json.dumps(snapshot, ensure_ascii=False)
+                    # 新建/覆盖导入：一条有效设定都没抽到属于失败，交给上层记失败步骤并重试；
+                    # append/重试允许 0 条（已有设定无需补写）。
+                    if updated_local == 0 and not merge_existing:
+                        raise ValueError("世界观抽取未产生任何有效字段（全部为原文未提及或空值）")
+                else:
+                    for field, value in values.items():
+                        if value:
+                            setattr(target_project, field, value)
+                            updated_local = 1
+                    # issue #175：把刚生成的世界设定登记为「AI 写入」，后续同步才允许演进。
+                    # 注：创作式（非拆书抽取）路径不产 world_facts——它没有原文证据；
+                    # issue #242 的 facts 范围只覆盖拆书抽取路径，这里不是遗漏。
+                    world_snapshot = _profile_snapshot_json(**values)
+                    if world_snapshot:
+                        target_project.ai_world_profile_snapshot = world_snapshot
+                return updated_local
+
+            if db is None:
+                updated = _apply_world_values(project)
             else:
-                for field, value in values.items():
-                    if value:
-                        setattr(project, field, value)
-                        updated = 1
-                # issue #175：把刚生成的世界设定登记为「AI 写入」，后续同步才允许演进。
-                # 注：创作式（非拆书抽取）路径不产 world_facts——它没有原文证据；
-                # issue #242 的 facts 范围只覆盖拆书抽取路径，这里不是遗漏。
-                world_snapshot = _profile_snapshot_json(**values)
-                if world_snapshot:
-                    project.ai_world_profile_snapshot = world_snapshot
+                async with self._step_write_guard(user_id, use_lock=use_write_lock):
+                    try:
+                        target_project = project
+                        if use_write_lock:
+                            result = await db.execute(
+                                select(Project)
+                                .where(Project.id == project.id)
+                                .execution_options(populate_existing=True)
+                            )
+                            target_project = result.scalar_one()
+                        updated = _apply_world_values(target_project)
+                        if use_write_lock or commit_writes:
+                            await db.commit()
+                    except Exception:
+                        if use_write_lock or commit_writes:
+                            await db.rollback()
+                        raise
 
             await _notify("🌍 世界观写入完成", 1.0, code="import.progress.worldWritten")
             return updated
@@ -3074,6 +3217,8 @@ class BookImportService:
         content_language: Optional[str] = None,
         skipped_chapters: Optional[list[dict[str, Any]]] = None,
         profile_stats: Optional[dict[str, Any]] = None,
+        use_write_lock: bool = False,
+        commit_writes: bool = False,
     ) -> int:
         """根据世界观生成角色/组织，并补全组织成员关系。
 
@@ -3624,275 +3769,284 @@ class BookImportService:
             stats["profiles_still_thin"] = sorted(thin_after)[:20]
             stats["profiles_still_thin_count"] = len(thin_after)
 
-        created = 0
-        created_items: list[tuple[Character, dict[str, Any]]] = []
+        async with self._step_write_guard(user_id, use_lock=use_write_lock):
+            try:
+                created = 0
+                created_items: list[tuple[Character, dict[str, Any]]] = []
 
-        # 第一阶段：创建 Character / Organization 实体
-        for item in generated_entities:
-            if not isinstance(item, dict):
-                continue
+                # 第一阶段：创建 Character / Organization 实体
+                for item in generated_entities:
+                    if not isinstance(item, dict):
+                        continue
 
-            raw_name = (item.get("name") or "").strip()
-            if not raw_name or raw_name in existing_names:
-                continue
-            # 无信息量的代词/泛称（"他"/"男人"/"路人"等）不带任何姓名信息，
-            # 跳过创建（不加入 existing_names），避免污染角色列表
-            if raw_name in _GENERIC_PERSON_NAMES:
-                logger.debug("跳过泛称创建角色: %r", raw_name)
-                continue
-            # 明确第一人称文本中，别名核心名（"我"/"我（男主角）"等）不是真实角色名，
-            # 跳过创建（不加入 existing_names），避免污染角色列表
-            if is_first_person and _is_first_person_alias_name(raw_name):
-                logger.debug("跳过第一人称别名核心名创建角色: %r", raw_name)
-                continue
+                    raw_name = (item.get("name") or "").strip()
+                    if not raw_name or raw_name in existing_names:
+                        continue
+                    # 无信息量的代词/泛称（"他"/"男人"/"路人"等）不带任何姓名信息，
+                    # 跳过创建（不加入 existing_names），避免污染角色列表
+                    if raw_name in _GENERIC_PERSON_NAMES:
+                        logger.debug("跳过泛称创建角色: %r", raw_name)
+                        continue
+                    # 明确第一人称文本中，别名核心名（"我"/"我（男主角）"等）不是真实角色名，
+                    # 跳过创建（不加入 existing_names），避免污染角色列表
+                    if is_first_person and _is_first_person_alias_name(raw_name):
+                        logger.debug("跳过第一人称别名核心名创建角色: %r", raw_name)
+                        continue
 
-            is_organization = bool(item.get("is_organization", False))
-            # 名称来源约束：原文中出现 → imported；编造名 → AI 补充标记
-            source = "imported" if _name_appears_in_source(raw_name, source_text) else SOURCE_AI_AUGMENTED
-            character = Character(
-                project_id=project.id,
-                name=raw_name[:100],
-                age=(str(item.get("age")) if item.get("age") is not None else None) if not is_organization else None,
-                gender=item.get("gender") if not is_organization else None,
-                is_organization=is_organization,
-                role_type=(item.get("role_type") or "supporting")[:50],
-                personality=None if is_organization else item.get("personality"),
-                background=item.get("background"),
-                appearance=item.get("appearance"),
-                preferences=None if is_organization else item.get("preferences"),
-                # issue #173：current_state 已在提示词里要求生成，旧实现只生成不落库
-                current_state=item.get("current_state"),
-                organization_type=item.get("organization_type") if is_organization else None,
-                organization_purpose=item.get("organization_purpose") if is_organization else None,
-                organization_members=(
-                    json.dumps(item.get("organization_members"), ensure_ascii=False)
-                    if item.get("organization_members") is not None else None
-                ),
-                traits=json.dumps(item.get("traits", []), ensure_ascii=False) if item.get("traits") else None,
-                aliases=(
-                    json.dumps(item.get("aliases"), ensure_ascii=False)
-                    if item.get("aliases") else None
-                ),
-                # issue #174：登记「档案由 AI 生成」，后续同步才允许覆盖演进
-                ai_profile_snapshot=_profile_snapshot_json(
-                    personality=None if is_organization else item.get("personality"),
-                    background=item.get("background"),
-                    appearance=item.get("appearance"),
-                    preferences=None if is_organization else item.get("preferences"),
-                    current_state=item.get("current_state"),
-                ),
-                # issue #190：档案事实落库做溯源（渲染文本由这些事实拼出）
-                profile_facts=(
-                    json.dumps(item.get("profile_facts"), ensure_ascii=False)
-                    if item.get("profile_facts") else None
-                ),
-                profile_facts_updated_at=(
-                    datetime.utcnow() if item.get("profile_facts") else None
-                ),
-                source=source,
-            )
-            db.add(character)
-            await db.flush()
-
-            if is_organization:
-                organization = Organization(
-                    character_id=character.id,
-                    project_id=project.id,
-                    power_level=max(0, min(_to_int(item.get("power_level", 50), 50), 100)),
-                    member_count=0,
-                    location=item.get("location"),
-                    motto=item.get("motto"),
-                    color=item.get("color"),
-                )
-                db.add(organization)
-                await db.flush()
-                organization_name_to_obj[character.name] = organization
-
-            created_items.append((character, item))
-            character_name_to_obj[character.name] = character
-            existing_names.add(raw_name)
-            created += 1
-
-        # 第三阶段：创建角色关系（relationships_array / relationships）
-        for character, item in created_items:
-            if character.is_organization:
-                continue
-
-            relationships_data = item.get("relationships_array")
-            if not isinstance(relationships_data, list):
-                legacy_relationships = item.get("relationships")
-                relationships_data = legacy_relationships if isinstance(legacy_relationships, list) else []
-
-            for rel in relationships_data:
-                if not isinstance(rel, dict):
-                    continue
-
-                target_name = (rel.get("target_character_name") or "").strip()
-                if not target_name:
-                    continue
-
-                target_char = character_name_to_obj.get(target_name)
-                if not target_char or target_char.is_organization:
-                    continue
-                if target_char.id == character.id:
-                    continue
-
-                pair = (character.id, target_char.id)
-                if pair in relationship_pairs:
-                    continue
-
-                raw_types = rel.get("relationship_types")
-                if not isinstance(raw_types, list):
-                    raw_types = [rel.get("relationship_type")]
-                type_names = []
-                for raw in raw_types:
-                    name = normalize_relationship_type_name(raw)
-                    if name and not is_probably_proper_noun_type(name):
-                        type_names.append(name)
-                type_names = normalize_relationship_type_set(type_names)
-                relationship_name = "、".join(type_names) or "未知关系"
-                relationship_name = relationship_name[:100]
-                intimacy_level = max(-100, min(_to_int(rel.get("intimacy_level", 50), 50), 100))
-                status = (rel.get("status") or "active")[:20]
-                description = rel.get("description")
-                if description is not None:
-                    description = str(description)
-
-                rel_obj = CharacterRelationship(
-                    project_id=project.id,
-                    character_from_id=character.id,
-                    character_to_id=target_char.id,
-                    relationship_type_id=relationship_type_map.get(relationship_name),
-                    relationship_name=relationship_name,
-                    intimacy_level=intimacy_level,
-                    status=status,
-                    description=description,
-                    source="ai",
-                )
-                db.add(rel_obj)
-                await db.flush()
-                type_ids = await resolve_relationship_type_ids(
-                    db,
-                    project.id,
-                    type_names,
-                    source="import",
-                    max_auto_types=MAX_PROJECT_TYPES_PER_IMPORT,
-                )
-                await sync_relationship_links(db, rel_obj, type_ids)
-                relationship_pairs.add(pair)
-
-        # 第四阶段：创建组织成员关系（优先使用角色上的 organization_memberships）
-        # issue #172：两处解析失败原本是静默 continue，导致 organization_member_count 恒为 0
-        # 且无从排查；现在每条都计入 requested/resolved/unresolved 并把名字写进本地日志。
-        membership_stats = {"requested": 0, "resolved": 0, "unresolved": 0}
-        unresolved_membership_names: list[str] = []
-
-        def _note_membership(outcome: Optional[str] = None) -> None:
-            """记一条成员关系：outcome=None 只计 requested，随后再补 resolved/unresolved。"""
-            key = "requested" if outcome is None else outcome
-            membership_stats[key] += 1
-
-        for character, item in created_items:
-            if character.is_organization:
-                continue
-
-            org_memberships = item.get("organization_memberships")
-            if not isinstance(org_memberships, list):
-                continue
-
-            for membership in org_memberships:
-                if not isinstance(membership, dict):
-                    continue
-
-                _note_membership()
-                org_name = (membership.get("organization_name") or "").strip()
-                org = organization_name_to_obj.get(org_name) if org_name else None
-                if not org:
-                    logger.warning(
-                        "拆书导入：成员关系无法解析组织名 %r（角色 %r），已跳过",
-                        org_name,
-                        character.name,
+                    is_organization = bool(item.get("is_organization", False))
+                    # 名称来源约束：原文中出现 → imported；编造名 → AI 补充标记
+                    source = "imported" if _name_appears_in_source(raw_name, source_text) else SOURCE_AI_AUGMENTED
+                    character = Character(
+                        project_id=project.id,
+                        name=raw_name[:100],
+                        age=(str(item.get("age")) if item.get("age") is not None else None) if not is_organization else None,
+                        gender=item.get("gender") if not is_organization else None,
+                        is_organization=is_organization,
+                        role_type=(item.get("role_type") or "supporting")[:50],
+                        personality=None if is_organization else item.get("personality"),
+                        background=item.get("background"),
+                        appearance=item.get("appearance"),
+                        preferences=None if is_organization else item.get("preferences"),
+                        # issue #173：current_state 已在提示词里要求生成，旧实现只生成不落库
+                        current_state=item.get("current_state"),
+                        organization_type=item.get("organization_type") if is_organization else None,
+                        organization_purpose=item.get("organization_purpose") if is_organization else None,
+                        organization_members=(
+                            json.dumps(item.get("organization_members"), ensure_ascii=False)
+                            if item.get("organization_members") is not None else None
+                        ),
+                        traits=json.dumps(item.get("traits", []), ensure_ascii=False) if item.get("traits") else None,
+                        aliases=(
+                            json.dumps(item.get("aliases"), ensure_ascii=False)
+                            if item.get("aliases") else None
+                        ),
+                        # issue #174：登记「档案由 AI 生成」，后续同步才允许覆盖演进
+                        ai_profile_snapshot=_profile_snapshot_json(
+                            personality=None if is_organization else item.get("personality"),
+                            background=item.get("background"),
+                            appearance=item.get("appearance"),
+                            preferences=None if is_organization else item.get("preferences"),
+                            current_state=item.get("current_state"),
+                        ),
+                        # issue #190：档案事实落库做溯源（渲染文本由这些事实拼出）
+                        profile_facts=(
+                            json.dumps(item.get("profile_facts"), ensure_ascii=False)
+                            if item.get("profile_facts") else None
+                        ),
+                        profile_facts_updated_at=(
+                            datetime.utcnow() if item.get("profile_facts") else None
+                        ),
+                        source=source,
                     )
-                    unresolved_membership_names.append(org_name or "<空组织名>")
-                    _note_membership("unresolved")
-                    continue
+                    db.add(character)
+                    await db.flush()
 
-                pair = (org.id, character.id)
-                if pair in member_pairs:
-                    _note_membership("resolved")
-                    continue
+                    if is_organization:
+                        organization = Organization(
+                            character_id=character.id,
+                            project_id=project.id,
+                            power_level=max(0, min(_to_int(item.get("power_level", 50), 50), 100)),
+                            member_count=0,
+                            location=item.get("location"),
+                            motto=item.get("motto"),
+                            color=item.get("color"),
+                        )
+                        db.add(organization)
+                        await db.flush()
+                        organization_name_to_obj[character.name] = organization
 
-                db.add(
-                    OrganizationMember(
-                        organization_id=org.id,
-                        character_id=character.id,
-                        position=(membership.get("position") or "成员")[:100],
-                        rank=max(0, min(_to_int(membership.get("rank", 0), 0), 10)),
-                        loyalty=max(0, min(_to_int(membership.get("loyalty", 50), 50), 100)),
-                        joined_at=membership.get("joined_at"),
-                        status=(membership.get("status") or "active")[:20],
-                        source="ai",
-                    )
-                )
-                member_pairs.add(pair)
-                org.member_count = (org.member_count or 0) + 1
-                _note_membership("resolved")
+                    created_items.append((character, item))
+                    character_name_to_obj[character.name] = character
+                    existing_names.add(raw_name)
+                    created += 1
 
-        # 第五阶段：回填组织对象里的 organization_members（按名称补充成员）
-        for character, item in created_items:
-            if not character.is_organization:
-                continue
+                # 第三阶段：创建角色关系（relationships_array / relationships）
+                for character, item in created_items:
+                    if character.is_organization:
+                        continue
 
-            org = organization_name_to_obj.get(character.name)
-            if not org:
-                continue
+                    relationships_data = item.get("relationships_array")
+                    if not isinstance(relationships_data, list):
+                        legacy_relationships = item.get("relationships")
+                        relationships_data = legacy_relationships if isinstance(legacy_relationships, list) else []
 
-            member_names_raw = item.get("organization_members")
-            member_names: list[str] = []
-            if isinstance(member_names_raw, list):
-                member_names = [str(name).strip() for name in member_names_raw if str(name).strip()]
-            elif isinstance(member_names_raw, str) and member_names_raw.strip():
-                member_names = [member_names_raw.strip()]
+                    for rel in relationships_data:
+                        if not isinstance(rel, dict):
+                            continue
 
-            for member_name in member_names:
-                _note_membership()
-                member_char = character_name_to_obj.get(member_name)
-                if not member_char or member_char.is_organization:
-                    logger.warning(
-                        "拆书导入：组织 %r 的成员名 %r 无法解析到角色，已跳过",
-                        character.name,
-                        member_name,
-                    )
-                    unresolved_membership_names.append(member_name)
-                    _note_membership("unresolved")
-                    continue
+                        target_name = (rel.get("target_character_name") or "").strip()
+                        if not target_name:
+                            continue
 
-                pair = (org.id, member_char.id)
-                if pair in member_pairs:
-                    _note_membership("resolved")
-                    continue
+                        target_char = character_name_to_obj.get(target_name)
+                        if not target_char or target_char.is_organization:
+                            continue
+                        if target_char.id == character.id:
+                            continue
 
-                db.add(
-                    OrganizationMember(
-                        organization_id=org.id,
-                        character_id=member_char.id,
-                        position="成员",
-                        rank=0,
-                        loyalty=50,
-                        status="active",
-                        source="ai",
-                    )
-                )
-                member_pairs.add(pair)
-                # issue #172：本阶段新建成员也要同步 member_count，否则组织成员数仍为 0
-                org.member_count = (org.member_count or 0) + 1
-                _note_membership("resolved")
+                        pair = (character.id, target_char.id)
+                        if pair in relationship_pairs:
+                            continue
 
-        stats["memberships_requested"] = membership_stats["requested"]
-        stats["memberships_resolved"] = membership_stats["resolved"]
-        stats["memberships_unresolved"] = membership_stats["unresolved"]
-        if unresolved_membership_names:
-            stats["unresolved_membership_names"] = unresolved_membership_names[:20]
+                        raw_types = rel.get("relationship_types")
+                        if not isinstance(raw_types, list):
+                            raw_types = [rel.get("relationship_type")]
+                        type_names = []
+                        for raw in raw_types:
+                            name = normalize_relationship_type_name(raw)
+                            if name and not is_probably_proper_noun_type(name):
+                                type_names.append(name)
+                        type_names = normalize_relationship_type_set(type_names)
+                        relationship_name = "、".join(type_names) or "未知关系"
+                        relationship_name = relationship_name[:100]
+                        intimacy_level = max(-100, min(_to_int(rel.get("intimacy_level", 50), 50), 100))
+                        status = (rel.get("status") or "active")[:20]
+                        description = rel.get("description")
+                        if description is not None:
+                            description = str(description)
+
+                        rel_obj = CharacterRelationship(
+                            project_id=project.id,
+                            character_from_id=character.id,
+                            character_to_id=target_char.id,
+                            relationship_type_id=relationship_type_map.get(relationship_name),
+                            relationship_name=relationship_name,
+                            intimacy_level=intimacy_level,
+                            status=status,
+                            description=description,
+                            source="ai",
+                        )
+                        db.add(rel_obj)
+                        await db.flush()
+                        type_ids = await resolve_relationship_type_ids(
+                            db,
+                            project.id,
+                            type_names,
+                            source="import",
+                            max_auto_types=MAX_PROJECT_TYPES_PER_IMPORT,
+                        )
+                        await sync_relationship_links(db, rel_obj, type_ids)
+                        relationship_pairs.add(pair)
+
+                # 第四阶段：创建组织成员关系（优先使用角色上的 organization_memberships）
+                # issue #172：两处解析失败原本是静默 continue，导致 organization_member_count 恒为 0
+                # 且无从排查；现在每条都计入 requested/resolved/unresolved 并把名字写进本地日志。
+                membership_stats = {"requested": 0, "resolved": 0, "unresolved": 0}
+                unresolved_membership_names: list[str] = []
+
+                def _note_membership(outcome: Optional[str] = None) -> None:
+                    """记一条成员关系：outcome=None 只计 requested，随后再补 resolved/unresolved。"""
+                    key = "requested" if outcome is None else outcome
+                    membership_stats[key] += 1
+
+                for character, item in created_items:
+                    if character.is_organization:
+                        continue
+
+                    org_memberships = item.get("organization_memberships")
+                    if not isinstance(org_memberships, list):
+                        continue
+
+                    for membership in org_memberships:
+                        if not isinstance(membership, dict):
+                            continue
+
+                        _note_membership()
+                        org_name = (membership.get("organization_name") or "").strip()
+                        org = organization_name_to_obj.get(org_name) if org_name else None
+                        if not org:
+                            logger.warning(
+                                "拆书导入：成员关系无法解析组织名 %r（角色 %r），已跳过",
+                                org_name,
+                                character.name,
+                            )
+                            unresolved_membership_names.append(org_name or "<空组织名>")
+                            _note_membership("unresolved")
+                            continue
+
+                        pair = (org.id, character.id)
+                        if pair in member_pairs:
+                            _note_membership("resolved")
+                            continue
+
+                        db.add(
+                            OrganizationMember(
+                                organization_id=org.id,
+                                character_id=character.id,
+                                position=(membership.get("position") or "成员")[:100],
+                                rank=max(0, min(_to_int(membership.get("rank", 0), 0), 10)),
+                                loyalty=max(0, min(_to_int(membership.get("loyalty", 50), 50), 100)),
+                                joined_at=membership.get("joined_at"),
+                                status=(membership.get("status") or "active")[:20],
+                                source="ai",
+                            )
+                        )
+                        member_pairs.add(pair)
+                        org.member_count = (org.member_count or 0) + 1
+                        _note_membership("resolved")
+
+                # 第五阶段：回填组织对象里的 organization_members（按名称补充成员）
+                for character, item in created_items:
+                    if not character.is_organization:
+                        continue
+
+                    org = organization_name_to_obj.get(character.name)
+                    if not org:
+                        continue
+
+                    member_names_raw = item.get("organization_members")
+                    member_names: list[str] = []
+                    if isinstance(member_names_raw, list):
+                        member_names = [str(name).strip() for name in member_names_raw if str(name).strip()]
+                    elif isinstance(member_names_raw, str) and member_names_raw.strip():
+                        member_names = [member_names_raw.strip()]
+
+                    for member_name in member_names:
+                        _note_membership()
+                        member_char = character_name_to_obj.get(member_name)
+                        if not member_char or member_char.is_organization:
+                            logger.warning(
+                                "拆书导入：组织 %r 的成员名 %r 无法解析到角色，已跳过",
+                                character.name,
+                                member_name,
+                            )
+                            unresolved_membership_names.append(member_name)
+                            _note_membership("unresolved")
+                            continue
+
+                        pair = (org.id, member_char.id)
+                        if pair in member_pairs:
+                            _note_membership("resolved")
+                            continue
+
+                        db.add(
+                            OrganizationMember(
+                                organization_id=org.id,
+                                character_id=member_char.id,
+                                position="成员",
+                                rank=0,
+                                loyalty=50,
+                                status="active",
+                                source="ai",
+                            )
+                        )
+                        member_pairs.add(pair)
+                        # issue #172：本阶段新建成员也要同步 member_count，否则组织成员数仍为 0
+                        org.member_count = (org.member_count or 0) + 1
+                        _note_membership("resolved")
+
+                stats["memberships_requested"] = membership_stats["requested"]
+                stats["memberships_resolved"] = membership_stats["resolved"]
+                stats["memberships_unresolved"] = membership_stats["unresolved"]
+                if unresolved_membership_names:
+                    stats["unresolved_membership_names"] = unresolved_membership_names[:20]
+
+                if use_write_lock or commit_writes:
+                    await db.commit()
+            except Exception:
+                if use_write_lock or commit_writes:
+                    await db.rollback()
+                raise
 
         return created
 
@@ -3978,11 +4132,15 @@ class BookImportService:
         chapters: list[Any],
         ai_service: Optional[AIService] = None,
         content_language: Optional[str] = None,
+        isolate_batch_sessions: bool = False,
+        use_write_lock: bool = False,
+        commit_writes: bool = False,
     ) -> dict[str, Any]:
         """从导入章节原文抽取人物关系，补录项目级类型、自动补角色并落库。
 
         issue #168：上游内容审核拦截（ai.content_filtered）时按章二分降级，
         被拦单章跳过并记入返回值的 skipped_chapters；其他异常照旧上抛。
+        先锁外 Map（纯 LLM 抽取），再锁内 Reduce（按原始批次顺序串行写库并 commit）。
         """
         if not chapters:
             return {
@@ -3992,7 +4150,8 @@ class BookImportService:
                 "skipped_chapters": [],
             }
 
-        ai_service = ai_service or await self._build_user_ai_service(db=db, user_id=user_id)
+        if not isolate_batch_sessions and ai_service is None:
+            ai_service = await self._build_user_ai_service(db=db, user_id=user_id)
         template = await PromptService.get_template("RELATIONSHIP_EXTRACTION", user_id, db)
         # 解析最终生成语言：任务级 per-gen override > 用户偏好 > UI 语言 > zh（todo 17）
         generation_language = await resolve_user_generation_language(db, user_id, content_language)
@@ -4053,141 +4212,172 @@ class BookImportService:
                 _mention_chapter_cache[name] = cached
             return cached
 
+        # ---- Map 段（锁外）：逐批 LLM 抽取，零 DB 写 ----
+        all_batch_items: list[Any] = []
         for start in range(0, len(chapters), batch_size):
             batch = chapters[start:start + batch_size]
-            items = await self._extract_relationship_batch(
-                batch=batch,
-                template=template,
-                project=project,
-                ai_service=ai_service,
-                generation_language=generation_language,
-                skipped=skipped,
-                known_characters=known_characters_text,
-            )
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                char_a = (item.get("character_a") or "").strip()
-                char_b = (item.get("character_b") or "").strip()
-                if not char_a or not char_b:
-                    continue
-
-                # 第一人称别名映射：仅在明确第一人称且找到主角时启用（alias_map 非空）。
-                # 映射发生在自动补角色之前，保证"我"不会被创建成新角色；
-                # 映射后两端相同的（如"我"-"我"）由下方 char_a == char_b 兜底跳过。
-                # 括号变体（"我（男主角）"）经核心名判定映射到主角；映射未启用时保持原名。
-                char_a = alias_map.get(char_a) or (
-                    protagonist_name if protagonist_name and _is_first_person_alias_name(char_a) else char_a
-                )
-                char_b = alias_map.get(char_b) or (
-                    protagonist_name if protagonist_name and _is_first_person_alias_name(char_b) else char_b
-                )
-                if char_a == char_b:
-                    continue
-
-                type_names_raw = item.get("relationship_types")
-                if not isinstance(type_names_raw, list):
-                    type_names_raw = [item.get("relationship_type")]
-                type_names: list[str] = []
-                for raw in type_names_raw:
-                    name = normalize_relationship_type_name(raw)
-                    if name and not is_probably_proper_noun_type(name):
-                        type_names.append(name)
-                type_names = normalize_relationship_type_set(type_names)
-                if not type_names:
-                    continue
-
-                # 自动补角色：只在确实不存在时创建，且受上限保护。
-                # 未映射的别名 token 及括号变体（如第一人称但未找到主角）也不得创建为角色。
-                # 别名命中的名字（alias_to_char 中有映射）视为已有角色，不触发创建。
-                for name in (char_a, char_b):
-                    if (
-                        name not in char_by_name
-                        and name not in alias_to_char
-                        and not _is_first_person_alias_name(name)
-                        and not _is_generic_epithet(name)
-                        and _chapter_mentions(name) >= _MIN_CHAPTERS_FOR_AUTO_CHARACTER
-                        and created_char_count < MAX_IMPORTED_CHARACTERS_PER_IMPORT
-                    ):
-                        # 档案字段一律留空：关系抽取的输出契约（RELATIONSHIP_EXTRACTION）
-                        # 里根本没有 personality/background/appearance/age/gender，
-                        # 此前这里的 item.get(...) 恒为 None，而把 evidence 塞进 personality
-                        # 只会得到"原文碎片"。建档后由档案同步
-                        # （character_profile_sync_service，依据章节原文、无据留空）回填。
-                        new_char = Character(
-                            project_id=project.id,
-                            name=name[:100],
-                            role_type="supporting",
-                            # 名称来源约束：原文中出现 → imported；编造名 → AI 补充标记
-                            source="imported" if _name_appears_in_source(name, source_text) else SOURCE_AI_AUGMENTED,
-                        )
-                        db.add(new_char)
-                        await db.flush()
-                        char_by_name[name] = new_char
-                        created_char_count += 1
-
-                source_char = _resolve_character_by_name_or_alias(
-                    char_a, char_by_name=char_by_name, alias_to_char=alias_to_char
-                )
-                target_char = _resolve_character_by_name_or_alias(
-                    char_b, char_by_name=char_by_name, alias_to_char=alias_to_char
-                )
-                if not source_char or not target_char or source_char.is_organization or target_char.is_organization:
-                    continue
-
-                type_ids = await resolve_relationship_type_ids(
-                    db,
-                    project.id,
-                    type_names,
-                    source="import",
-                    max_auto_types=MAX_PROJECT_TYPES_PER_IMPORT,
-                )
-                created_type_count += len(type_ids)
-
-                # 合并规则：同一对角色（无视方向）且来源在白名单内（含 import）即合并，
-                # 并集类型链接；但已有的 manual 关系不可被覆盖——只并类型、不追加描述。
-                pair = frozenset({source_char.id, target_char.id})
-                matched: Optional[CharacterRelationship] = None
-                for rel in rel_by_pair.get(pair, []):
-                    if rel.source in ("ai", "analysis", "manual", "import"):
-                        matched = rel
-                        break
-
-                if matched:
-                    # relationship_type_id 可能为 None（该关系尚未解析出类型），
-                    # 不能直接塞进 int() 链路（issue #180）。
-                    merged_type_ids = [tid for tid in {matched.relationship_type_id, *type_ids} if tid is not None]
-                    await sync_relationship_links(db, matched, merged_type_ids)
-                    if matched.source != "manual":
-                        matched.description = _merge_chapter_relationship_note(
-                            matched.description,
-                            item.get("chapter_number", "?"),
-                            item.get("description") or "",
-                        )
-                    merged = True
-                    extracted_count += 1
-                else:
-                    merged = False
-
-                if not merged:
-                    rel = CharacterRelationship(
-                        project_id=project.id,
-                        character_from_id=source_char.id,
-                        character_to_id=target_char.id,
-                        relationship_name="、".join(type_names),
-                        intimacy_level=max(-100, min(int(item.get("intimacy_level", 50) or 50), 100)),
-                        status=item.get("status") or "active",
-                        description=item.get("description") or item.get("evidence") or "",
-                        source="import",
+            batch_skipped: list[dict[str, Any]] = []
+            if isolate_batch_sessions:
+                async with self._open_step_session(user_id) as batch_db:
+                    batch_ai = ai_service or await self._build_user_ai_service(
+                        db=batch_db, user_id=user_id
                     )
-                    db.add(rel)
-                    await db.flush()
-                    await sync_relationship_links(db, rel, type_ids)
-                    relationships.append(rel)
-                    rel_by_pair.setdefault(pair, []).append(rel)
-                    extracted_count += 1
+                    items = await self._extract_relationship_batch(
+                        batch=batch,
+                        template=template,
+                        project=project,
+                        ai_service=batch_ai,
+                        generation_language=generation_language,
+                        skipped=batch_skipped,
+                        known_characters=known_characters_text,
+                    )
+            else:
+                items = await self._extract_relationship_batch(
+                    batch=batch,
+                    template=template,
+                    project=project,
+                    ai_service=ai_service,
+                    generation_language=generation_language,
+                    skipped=batch_skipped,
+                    known_characters=known_characters_text,
+                )
+            all_batch_items.extend(items if isinstance(items, list) else [])
+            skipped.extend(batch_skipped)
 
-        await db.flush()
+        # ---- Reduce 段（锁内）：按原始批次顺序串行写库并提交 ----
+        async with self._step_write_guard(user_id, use_lock=use_write_lock):
+            try:
+                for item in all_batch_items:
+                    if not isinstance(item, dict):
+                        continue
+                    char_a = (item.get("character_a") or "").strip()
+                    char_b = (item.get("character_b") or "").strip()
+                    if not char_a or not char_b:
+                        continue
+
+                    # 第一人称别名映射：仅在明确第一人称且找到主角时启用（alias_map 非空）。
+                    # 映射发生在自动补角色之前，保证"我"不会被创建成新角色；
+                    # 映射后两端相同的（如"我"-"我"）由下方 char_a == char_b 兜底跳过。
+                    # 括号变体（"我（男主角）"）经核心名判定映射到主角；映射未启用时保持原名。
+                    char_a = alias_map.get(char_a) or (
+                        protagonist_name if protagonist_name and _is_first_person_alias_name(char_a) else char_a
+                    )
+                    char_b = alias_map.get(char_b) or (
+                        protagonist_name if protagonist_name and _is_first_person_alias_name(char_b) else char_b
+                    )
+                    if char_a == char_b:
+                        continue
+
+                    type_names_raw = item.get("relationship_types")
+                    if not isinstance(type_names_raw, list):
+                        type_names_raw = [item.get("relationship_type")]
+                    type_names: list[str] = []
+                    for raw in type_names_raw:
+                        name = normalize_relationship_type_name(raw)
+                        if name and not is_probably_proper_noun_type(name):
+                            type_names.append(name)
+                    type_names = normalize_relationship_type_set(type_names)
+                    if not type_names:
+                        continue
+
+                    # 自动补角色：只在确实不存在时创建，且受上限保护。
+                    # 未映射的别名 token 及括号变体（如第一人称但未找到主角）也不得创建为角色。
+                    # 别名命中的名字（alias_to_char 中有映射）视为已有角色，不触发创建。
+                    for name in (char_a, char_b):
+                        if (
+                            name not in char_by_name
+                            and name not in alias_to_char
+                            and not _is_first_person_alias_name(name)
+                            and not _is_generic_epithet(name)
+                            and _chapter_mentions(name) >= _MIN_CHAPTERS_FOR_AUTO_CHARACTER
+                            and created_char_count < MAX_IMPORTED_CHARACTERS_PER_IMPORT
+                        ):
+                            # 档案字段一律留空：关系抽取的输出契约（RELATIONSHIP_EXTRACTION）
+                            # 里根本没有 personality/background/appearance/age/gender，
+                            # 此前这里的 item.get(...) 恒为 None，而把 evidence 塞进 personality
+                            # 只会得到"原文碎片"。建档后由档案同步
+                            # （character_profile_sync_service，依据章节原文、无据留空）回填。
+                            new_char = Character(
+                                project_id=project.id,
+                                name=name[:100],
+                                role_type="supporting",
+                                # 名称来源约束：原文中出现 → imported；编造名 → AI 补充标记
+                                source="imported" if _name_appears_in_source(name, source_text) else SOURCE_AI_AUGMENTED,
+                            )
+                            db.add(new_char)
+                            await db.flush()
+                            char_by_name[name] = new_char
+                            created_char_count += 1
+
+                    source_char = _resolve_character_by_name_or_alias(
+                        char_a, char_by_name=char_by_name, alias_to_char=alias_to_char
+                    )
+                    target_char = _resolve_character_by_name_or_alias(
+                        char_b, char_by_name=char_by_name, alias_to_char=alias_to_char
+                    )
+                    if not source_char or not target_char or source_char.is_organization or target_char.is_organization:
+                        continue
+
+                    type_ids = await resolve_relationship_type_ids(
+                        db,
+                        project.id,
+                        type_names,
+                        source="import",
+                        max_auto_types=MAX_PROJECT_TYPES_PER_IMPORT,
+                    )
+                    created_type_count += len(type_ids)
+
+                    # 合并规则：同一对角色（无视方向）且来源在白名单内（含 import）即合并，
+                    # 并集类型链接；但已有的 manual 关系不可被覆盖——只并类型、不追加描述。
+                    pair = frozenset({source_char.id, target_char.id})
+                    matched: Optional[CharacterRelationship] = None
+                    for rel in rel_by_pair.get(pair, []):
+                        if rel.source in ("ai", "analysis", "manual", "import"):
+                            matched = rel
+                            break
+
+                    if matched:
+                        # relationship_type_id 可能为 None（该关系尚未解析出类型），
+                        # 不能直接塞进 int() 链路（issue #180）。
+                        merged_type_ids = [tid for tid in {matched.relationship_type_id, *type_ids} if tid is not None]
+                        await sync_relationship_links(db, matched, merged_type_ids)
+                        if matched.source != "manual":
+                            matched.description = _merge_chapter_relationship_note(
+                                matched.description,
+                                item.get("chapter_number", "?"),
+                                item.get("description") or "",
+                            )
+                        merged = True
+                        extracted_count += 1
+                    else:
+                        merged = False
+
+                    if not merged:
+                        rel = CharacterRelationship(
+                            project_id=project.id,
+                            character_from_id=source_char.id,
+                            character_to_id=target_char.id,
+                            relationship_name="、".join(type_names),
+                            intimacy_level=max(-100, min(int(item.get("intimacy_level", 50) or 50), 100)),
+                            status=item.get("status") or "active",
+                            description=item.get("description") or item.get("evidence") or "",
+                            source="import",
+                        )
+                        db.add(rel)
+                        await db.flush()
+                        await sync_relationship_links(db, rel, type_ids)
+                        relationships.append(rel)
+                        rel_by_pair.setdefault(pair, []).append(rel)
+                        extracted_count += 1
+
+                await db.flush()
+                if use_write_lock or commit_writes:
+                    await db.commit()
+            except Exception:
+                if use_write_lock or commit_writes:
+                    await db.rollback()
+                raise
+
         return {
             "extracted_relationships": extracted_count,
             "created_types": created_type_count,

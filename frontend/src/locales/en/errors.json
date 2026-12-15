@@ -149,6 +149,7 @@
       "duplicateTitles": "Duplicate chapter title \"{{title}}\" detected {{occurrences}} times",
       "filteredChaptersFull": "Kept {{kept}} chapters (full book) for import per the parsing configuration ({{detected}} chapters originally detected)",
       "filteredChaptersTail": "Kept only the last {{kept}} chapters for import per the parsing configuration ({{detected}} chapters originally detected)",
+      "reverseOutlineBatchFallback": "{{degraded}}/{{total}} reverse outline batches failed and fell back to rule-based outlines",
       "skippedEmptyHeadings": "Automatically skipped {{skipped}} empty chapter headings without body text",
       "worldExtractionFailed": "World extraction produced no fields; retry later"
     }

@@ -4,11 +4,9 @@ from __future__ import annotations
 import asyncio
 from typing import AsyncGenerator, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from app.core.errors import ApiError, exc_status, sse_code_for_exception
-from app.database import get_db
 from app.logger import get_logger
 from app.schemas.common import ContentLanguageLiteral
 from app.schemas.book_import import (
@@ -21,7 +19,6 @@ from app.schemas.book_import import (
     BookImportTaskStatusResponse,
 )
 from app.services.book_import_service import book_import_service
-from app.api.settings import get_user_ai_service_from_db
 from app.utils.sse_response import SSEResponse, create_sse_response
 
 router = APIRouter(prefix="/book-import", tags=["拆书导入"])
@@ -128,7 +125,6 @@ async def apply_book_import(
     task_id: str,
     payload: BookImportApplyRequest,
     request: Request,
-    db: AsyncSession = Depends(get_db),
 ):
     user_id = getattr(request.state, "user_id", None)
     if not user_id:
@@ -138,7 +134,7 @@ async def apply_book_import(
         task_id=task_id,
         user_id=user_id,
         payload=payload,
-        db=db,
+        db=None,
     )
 
 
@@ -156,7 +152,6 @@ async def apply_book_import_stream(
     task_id: str,
     payload: BookImportApplyRequest,
     request: Request,
-    db: AsyncSession = Depends(get_db),
 ):
     """
     SSE 流式接口：执行基础导入后，分步生成世界观/职业/角色并实时推送进度。
@@ -185,14 +180,13 @@ async def apply_book_import_stream(
     async def _run_import() -> None:
         """在后台任务中执行导入并通过队列推送进度"""
         try:
-            ai_service = await get_user_ai_service_from_db(user_id, db)
             result = await book_import_service.apply_import_stream(
                 task_id=task_id,
                 user_id=user_id,
                 payload=payload,
-                db=db,
+                db=None,
                 progress_callback=_progress_callback,
-                ai_service=ai_service,
+                ai_service=None,
             )
 
             # 发送结果
@@ -200,6 +194,7 @@ async def apply_book_import_stream(
                 "success": result.success,
                 "project_id": result.project_id,
                 "statistics": result.statistics,
+                "skipped_chapters": result.skipped_chapters,
             }))
             await progress_queue.put(await SSEResponse.send_progress("导入完成！", 100, "success", code="progress.import_done", raw="导入完成！"))
             await progress_queue.put(await SSEResponse.send_done())
@@ -244,7 +239,6 @@ async def retry_failed_steps_stream(
     task_id: str,
     payload: BookImportRetryRequest,
     request: Request,
-    db: AsyncSession = Depends(get_db),
 ):
     """
     SSE 流式接口：仅重试之前导入过程中失败的AI生成步骤（世界观/职业/角色）。
@@ -270,14 +264,13 @@ async def retry_failed_steps_stream(
 
     async def _run_retry() -> None:
         try:
-            ai_service = await get_user_ai_service_from_db(user_id, db)
             result = await book_import_service.retry_failed_steps_stream(
                 task_id=task_id,
                 user_id=user_id,
                 steps_to_retry=payload.steps,
-                db=db,
+                db=None,
                 progress_callback=_progress_callback,
-                ai_service=ai_service,
+                ai_service=None,
                 allow_overwrite_edited=payload.overwrite_style_profile,
             )
 
