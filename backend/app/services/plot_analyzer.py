@@ -144,6 +144,46 @@ def _dedupe_dicts(
     return ordered
 
 
+VALID_PACING_VALUES: frozenset[str] = frozenset({"slow", "moderate", "fast", "varied"})
+
+VARIED_KEYWORDS = (
+    "起伏", "张弛", "多变", "快慢", "交替", "先慢后快", "先快后慢",
+    "先缓后快", "先快后缓", "先紧后松", "先松后紧", "波澜", "时快时慢",
+)
+FAST_KEYWORDS = ("快", "紧凑", "急促", "明快", "迅捷")
+SLOW_KEYWORDS = ("慢", "舒缓", "拖沓", "缓慢", "偏慢", "沉缓", "缓")
+MODERATE_KEYWORDS = ("中", "适中", "平稳", "均衡", "中等", "流畅")
+
+
+def normalize_pacing(value: Any) -> str:
+    """将模型输出的节奏自由文本归一化为 slow/moderate/fast/varied 枚举。"""
+    if not isinstance(value, str):
+        return "moderate"
+    text = value.strip()
+    if not text:
+        return "moderate"
+
+    lowered = text.lower()
+    if lowered in VALID_PACING_VALUES:
+        return lowered
+    if lowered == "medium":
+        return "moderate"
+
+    has_fast = any(keyword in text for keyword in FAST_KEYWORDS)
+    has_slow = any(keyword in text for keyword in SLOW_KEYWORDS)
+
+    # 波动/多变类优先于单一快慢
+    if any(keyword in text for keyword in VARIED_KEYWORDS) or (has_fast and has_slow):
+        return "varied"
+    if has_fast:
+        return "fast"
+    if has_slow:
+        return "slow"
+    if any(keyword in text for keyword in MODERATE_KEYWORDS):
+        return "moderate"
+    return "moderate"
+
+
 def _merge_chunk_analyses(
     results: List[Dict[str, Any]],
     chunk_lengths: List[int],
@@ -270,7 +310,7 @@ def _merge_chunk_analyses(
         return value or default
 
     merged["plot_stage"] = last_text("plot_stage", "发展")
-    merged["pacing"] = last_text("pacing", "moderate")
+    merged["pacing"] = normalize_pacing(last_text("pacing", "moderate"))
 
     # ---- 列表类：各自显式键去重（scenes 无 content 字段） ----
     def collect_dicts(key: str) -> List[Dict[str, Any]]:
@@ -984,6 +1024,8 @@ class PlotAnalyzer:
             # ---- 规范化 style_warnings（仅为观察通道，不参与硬审）----
             if not isinstance(result.get("style_warnings"), list):
                 result["style_warnings"] = []
+
+            result["pacing"] = normalize_pacing(result.get("pacing"))
 
             # 收尾：去重同步 high/critical 进 suggestions，并做确定性分数上限校准（幂等）
             self._finalize_editorial_audit(result)

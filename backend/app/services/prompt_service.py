@@ -1250,7 +1250,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 
 **7. 场景与节奏**
 - 主要场景
-- 叙事节奏(快/中/慢)
+- 叙事节奏(pacing: slow/moderate/fast/varied)
 - 对话与描写比例
 
 **7b. 硬审排雷（五类系统性缺陷核查）**
@@ -1449,6 +1449,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ✅ suggestions 的正确格式示例："suggestions": ["【节奏问题】...", "【描写不足】..."]
 ✅ suggestions 中禁止返回对象、字典、键值对或嵌套结构，例如禁止 {{"suggestion": "..."}}、{{"content": "..."}}
 ✅ 如果没有改进建议，必须返回空数组 []，不要返回 null，不要省略字段
+✅ 【pacing严格枚举】顶层 pacing 字段必须严格输出 "slow" / "moderate" / "fast" / "varied" 之一，禁止输出中文或评语句子
 
 【editorial_issues 硬审约束】
 ✅ `editorial_issues` 为可选数组，最多列出 8 条确凿问题；无确凿硬伤时返回 `[]`，严禁吹毛求疵凑数
@@ -1484,6 +1485,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ❌ 高分章节给大量建议，或低分章节不给建议
 ❌ suggestions 返回 {{"suggestion": "建议内容"}} 这类对象数组
 ❌ suggestions 返回带编号对象、content对象、explanation对象等任何非字符串元素
+❌ pacing 字段输出中文、长句或非枚举值
 </constraints>"""
 
     # 大纲单批次展开提示词 V2（RTCO框架）
