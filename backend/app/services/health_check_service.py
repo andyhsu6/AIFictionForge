@@ -18,7 +18,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db_write_lock import db_write_lock
@@ -95,7 +95,7 @@ TRIGGER_PRIORITY: dict[str, int] = {
 #: 里程碑间隔（每多写 N 章提醒一次）。
 MILESTONE_STEP = 5
 #: 单章异常超长的提醒阈值 / 红灯阈值（按实时正文字数计算，不信任陈旧 word_count）。
-OVERSIZED_CHAPTER_WARN_CHARS = 15_000
+OVERSIZED_CHAPTER_WARN_CHARS = 12_000
 OVERSIZED_CHAPTER_RED_CHARS = 50_000
 
 VALID_OVERLAY_SCOPES = (
@@ -321,18 +321,48 @@ def _written_chapters(chapters: Sequence[Chapter]) -> list[Chapter]:
     return [chapter for chapter in chapters if (chapter.content or "").strip()]
 
 
-async def _load_outline_for_chapter(
-    db: AsyncSession, chapter: Chapter
-) -> Optional[Outline]:
-    if chapter.outline_id:
-        result = await db.execute(select(Outline).where(Outline.id == chapter.outline_id))
-    else:
-        result = await db.execute(
-            select(Outline)
-            .where(Outline.project_id == chapter.project_id)
-            .where(Outline.order_index == chapter.chapter_number)
+async def _load_outlines_for_chapters(
+    db: AsyncSession, project_id: str, chapters: Sequence[Chapter]
+) -> dict[str, Outline]:
+    """批量加载窗口章节对应大纲（1-1 模式）：`outline_id` 优先，缺省按 `order_index` 匹配。
+
+    单次查询消除逐章 N+1；`order_by(Outline.id)` 保证重复 `order_index` 时结果确定。
+    """
+    outline_ids = {ch.outline_id for ch in chapters if ch.outline_id}
+    chapter_numbers = {int(ch.chapter_number) for ch in chapters if not ch.outline_id}
+    conditions = []
+    if outline_ids:
+        conditions.append(Outline.id.in_(outline_ids))
+    if chapter_numbers:
+        conditions.append(Outline.order_index.in_(chapter_numbers))
+    if not conditions:
+        return {}
+    rows = list(
+        (
+            await db.execute(
+                select(Outline)
+                .where(Outline.project_id == project_id, or_(*conditions))
+                .order_by(Outline.id)
+            )
         )
-    return result.scalar_one_or_none()
+        .scalars()
+        .all()
+    )
+    by_id = {row.id: row for row in rows}
+    by_order: dict[int, Outline] = {}
+    for row in rows:
+        if row.order_index is not None:
+            by_order.setdefault(int(row.order_index), row)
+    mapped: dict[str, Outline] = {}
+    for ch in chapters:
+        outline = (
+            by_id.get(ch.outline_id)
+            if ch.outline_id
+            else by_order.get(int(ch.chapter_number))
+        )
+        if outline is not None:
+            mapped[str(ch.id)] = outline
+    return mapped
 
 
 async def _load_config(
@@ -603,14 +633,55 @@ def _character_focus_names(
 
 
 async def _character_item(
-    db: AsyncSession, project: Project, chapter: Chapter
+    db: AsyncSession,
+    project: Project,
+    chapters: Sequence[Chapter],
+    written: Sequence[Chapter],
+    characters: Sequence[Character],
 ) -> Optional[HealthCheckItem]:
+    """角色聚焦体检：仅扫描「前 5 章待写（升序）+ 最近 5 章已写（降序）」。
+
+    待写章优先于近写章（最早待写章最紧迫）；历史早期已写章缺焦不再告警，
+    因为结构化大纲通常只覆盖近期章节。
+    """
+    if not chapters:
+        return None
     outline_mode = project.outline_mode or "one-to-many"
-    outline = await _load_outline_for_chapter(db, chapter)
-    names = _character_focus_names(chapter, outline, outline_mode)
-    chapter_id = str(chapter.id)
-    chapter_number = int(chapter.chapter_number)
-    if not names:
+    written_ids = {str(ch.id) for ch in written}
+    unwritten_window = sorted(
+        [ch for ch in chapters if str(ch.id) not in written_ids],
+        key=lambda c: (int(c.chapter_number), str(c.id)),
+    )[:5]
+    recent_written_window = sorted(
+        written,
+        key=lambda c: (int(c.chapter_number), str(c.id)),
+        reverse=True,
+    )[:5]
+    window = unwritten_window + recent_written_window
+    outlines_by_chapter: dict[str, Outline] = {}
+    if outline_mode == "one-to-one":
+        outlines_by_chapter = await _load_outlines_for_chapters(db, project.id, window)
+    known = {item.name.strip() for item in characters if (item.name or "").strip()}
+
+    missing_focus_chapters: list[Chapter] = []
+    unmatched_chapters: list[tuple[Chapter, list[str]]] = []
+    match_counts: dict[str, tuple[int, int]] = {}
+    for chapter in window:
+        names = _character_focus_names(
+            chapter, outlines_by_chapter.get(str(chapter.id)), outline_mode
+        )
+        if not names:
+            missing_focus_chapters.append(chapter)
+            continue
+        missing = list(dict.fromkeys(name for name in names if name not in known))
+        if len(missing) == len(names):
+            unmatched_chapters.append((chapter, missing))
+        else:
+            match_counts[str(chapter.id)] = (len(names) - len(missing), len(names))
+
+    if missing_focus_chapters:
+        primary = missing_focus_chapters[0]
+        chapter_id = str(primary.id)
         if outline_mode == "one-to-one":
             action_code = "actions.open_outline"
             action_path = "outline"
@@ -622,41 +693,47 @@ async def _character_item(
             "yellow",
             evidence=HealthCheckEvidence(
                 chapter_id=chapter_id,
-                chapter_number=chapter_number,
+                chapter_number=int(primary.chapter_number),
             ),
             action_code=action_code,
             action_path=action_path,
-            chapter_number=chapter_number,
+            chapter_number=int(primary.chapter_number),
         )
-    known = {item.name.strip() for item in await _load_characters(db, project.id)}
-    missing = list(
-        dict.fromkeys(name for name in names if name not in known)
-    )
-    if len(missing) == len(names):
+
+    if unmatched_chapters:
+        primary = unmatched_chapters[0][0]
+        aggregated = list(
+            dict.fromkeys(
+                name for _, missing_names in unmatched_chapters for name in missing_names
+            )
+        )
         return _item(
             "characters.not_in_library",
             "yellow",
             evidence=HealthCheckEvidence(
-                chapter_id=chapter_id,
-                chapter_number=chapter_number,
-                names=missing[:5],
-                more_names=max(0, len(missing) - 5),
+                chapter_id=str(primary.id),
+                chapter_number=int(primary.chapter_number),
+                names=aggregated[:5],
+                more_names=max(0, len(aggregated) - 5),
             ),
             action_code="actions.open_characters",
             action_path="characters",
-            chapter_number=chapter_number,
-            names="、".join(missing[:5]),
+            chapter_number=int(primary.chapter_number),
+            names="、".join(aggregated[:5]),
         )
+
+    rep = recent_written_window[0] if recent_written_window else unwritten_window[0]
+    matched, total = match_counts.get(str(rep.id), (0, 0))
     return _item(
         "characters.ok",
         "green",
         evidence=HealthCheckEvidence(
-            chapter_id=chapter_id,
-            chapter_number=chapter_number,
+            chapter_id=str(rep.id),
+            chapter_number=int(rep.chapter_number),
         ),
-        chapter_number=chapter_number,
-        matched=len(names) - len(missing),
-        total=len(names),
+        chapter_number=int(rep.chapter_number),
+        matched=matched,
+        total=total,
     )
 
 
@@ -1026,16 +1103,19 @@ async def build_quick_report(
         if cid is not None and str(cid) in written_id_set
     }
     config = await _load_config(db, project.id)
+    characters = await _load_characters(db, project.id)
     notes: list[str] = []
     items: list[HealthCheckItem] = []
 
     # 1. 词库体检：无正文时只做“规则是否启用”判定，不做命中统计。
     items.extend(await _lexicon_items(db, user_id, project, written, config))
 
-    # 2. 出场人物核对（仅最新一章；零章节冷启动跳过）。
+    # 2. 出场人物核对（近窗：前 5 章待写 + 最近 5 章已写；零章节冷启动跳过）。
     target_chapter = written[-1] if written else (chapters[-1] if chapters else None)
-    if target_chapter is not None:
-        character_item = await _character_item(db, project, target_chapter)
+    if chapters:
+        character_item = await _character_item(
+            db, project, chapters, written, characters
+        )
         if character_item is not None:
             items.append(character_item)
 
@@ -1105,7 +1185,6 @@ async def build_quick_report(
     stale_profile = _style_profile_stale_item(written, style)
     if stale_profile is not None:
         items.append(stale_profile)
-    characters = await _load_characters(db, project.id)
     if not characters:
         items.append(
             _item(
