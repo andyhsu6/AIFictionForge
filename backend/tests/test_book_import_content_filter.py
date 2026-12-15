@@ -545,3 +545,18 @@ async def test_apply_stream_omits_skipped_payload_when_clean(monkeypatch):
     assert result.statistics["skipped_chapters"] == []
     assert task.skipped_chapters == []
     assert not [c for c in calls if c["status"] == "step_failures"]
+
+
+def test_strip_chapter_prefix_delegates_shared_detector():
+    """导入预览去章前缀委托共享纯函数：支持井号/序号前缀，不误剥普通数字标题。"""
+    svc = BookImportService()
+    cases = [
+        ("#第30章拉链", "拉链"),
+        ("## 第30章：拉链", "拉链"),
+        ("#第30章", "第30章"),
+        ("11.面包", "面包"),
+        ("11、面包", "面包"),
+        ("1984年夏", "1984年夏"),
+    ]
+    for raw, expected in cases:
+        assert svc._strip_chapter_prefix(raw) == expected, raw

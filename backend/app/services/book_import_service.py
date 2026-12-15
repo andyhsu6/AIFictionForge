@@ -91,6 +91,7 @@ from app.services.style_anchors import (
 from app.services.style_consistency import compute_chapter_metric_distribution
 from app.services.language_resolver import resolve_user_generation_language
 from app.services.txt_parser_service import txt_parser_service
+from app.services.chapter_heading_detector import strip_chapter_heading_prefix
 from app.services.relationship_service import (
     is_probably_proper_noun_type,
     normalize_relationship_type_name,
@@ -1958,19 +1959,11 @@ class BookImportService:
         """
         return extract_mode == "full" or selected_total > 50
 
-    def _strip_chapter_prefix(self, title: str) -> str:
-        """移除章节标题前缀“第X章/节/回/卷”，保留真实标题。"""
-        normalized = (title or "").strip()
-        if not normalized:
-            return normalized
-
-        stripped = re.sub(
-            r"^第\s*[0-9零一二三四五六七八九十百千万两〇]+\s*[章节回卷]\s*[-—:：、.．）)】\]]*\s*",
-            "",
-            normalized,
-        ).strip()
-
-        return stripped or normalized
+    def _strip_chapter_prefix(self, title: str, *, allow_bare_number: bool = False) -> str:
+        """移除章节标题前缀，委托共享纯函数；默认不剥裸序号以避免误伤普通数字标题。"""
+        return strip_chapter_heading_prefix(
+            title, allow_bare_number=allow_bare_number
+        )
 
     async def _build_preview(
         self,

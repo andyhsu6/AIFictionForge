@@ -1183,7 +1183,11 @@ def _full_evidence() -> HealthCheckEvidence:
 
 
 def _severity_for(code: str) -> str:
-    if code.startswith("prompt.") or code in ("setup.style_is_preset", "style.profile_stale"):
+    if code.startswith("prompt.") or code in (
+        "setup.style_is_preset",
+        "style.profile_stale",
+        "characters.missing_traits",
+    ):
         return "info"
     if code == "characters.ok":
         return "green"
@@ -2417,3 +2421,167 @@ async def test_style_profile_stale_ignores_malformed_profile_json(harness):
             )
             payload = await _quick(client)
             assert _find(payload, "style.profile_stale") is None, raw
+
+
+# ---------------------------------------------------------------------------
+# 9. 快速体检零 Token 章头 / 导入噪声 / 角色缺特征标签（PR 2）
+# ---------------------------------------------------------------------------
+
+
+async def test_quick_embedded_heading_emits_yellow_and_split_link(harness):
+    await _seed_project(harness.session_factory)
+    content = (
+        "甲" * 300
+        + "\n\n#第30章拉链\n\n"
+        + "乙" * 250
+        + "\n\n11.面包\n\n"
+        + "丙" * 50
+    )
+    ids = await _replace_chapters(harness.session_factory, [(1, content, None)])
+    ch_id = ids[0]
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "chapters.embedded_heading")
+    assert item is not None
+    assert item["severity"] == "yellow"
+    assert item["title"] is None
+    assert item["detail"] is None
+    assert item["action_code"] == "actions.open_split_chapter"
+    assert item["action_path"] == f"chapters?chapterId={ch_id}&open=split"
+    assert item["evidence"]["chapters"][0]["hit_count"] == 2
+
+    # 章首第 0 行残留不触发 embedded_heading。
+    await _replace_chapters(
+        harness.session_factory, [(1, "#第1章开端\n\n" + "甲" * 300, None)]
+    )
+    async with harness.client() as client:
+        payload = await _quick(client)
+    assert _find(payload, "chapters.embedded_heading") is None
+
+
+async def test_quick_import_noise_detects_forum_header_and_duplicate_paragraph(harness):
+    await _seed_project(harness.session_factory)
+    forum_content = (
+        "发表于：2026-01-01\n\n占位正文。\n\n作者：匿名\n发表于：2026-01-02"
+    )
+    ids = await _replace_chapters(harness.session_factory, [(1, forum_content, None)])
+    ch_id = ids[0]
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "chapters.import_noise")
+    assert item is not None
+    assert item["severity"] == "yellow"
+    assert item["action_code"] == "actions.open_chapter_editor"
+    assert item["action_path"] == f"chapters?chapterId={ch_id}"
+    assert item["evidence"]["chapters"][0]["hit_count"] >= 1
+    assert item["evidence"]["chapters"][0]["samples"]
+
+    dup = "甲" * 45
+    ids2 = await _replace_chapters(
+        harness.session_factory, [(1, dup + "\n\n" + dup, None)]
+    )
+    ch_id2 = ids2[0]
+    async with harness.client() as client:
+        payload2 = await _quick(client)
+
+    item2 = _find(payload2, "chapters.import_noise")
+    assert item2 is not None
+    assert item2["severity"] == "yellow"
+    assert item2["action_path"] == f"chapters?chapterId={ch_id2}"
+    assert item2["evidence"]["chapters"][0]["hit_count"] == 1
+    assert item2["evidence"]["chapters"][0]["samples"][0] == dup[:20] + "…"
+
+
+async def test_quick_missing_traits_info_handles_json_empty_and_keeps_green(harness):
+    await _seed_all_clear_project(harness.session_factory)
+    await _bind_style(
+        harness.session_factory,
+        user_id=USER_ID,
+        style_type="custom",
+        preset_id=None,
+        profile_json=None,
+    )
+    async with harness.session_factory() as db:
+        chapter = (
+            await db.execute(select(Chapter).where(Chapter.project_id == PROJECT_ID))
+        ).scalar_one()
+        chapter.content = "占位正文。占位配角丙出现了。"
+        db.add(
+            Character(
+                project_id=PROJECT_ID,
+                name="占位主角乙",
+                role_type="protagonist",
+                traits="[]",
+            )
+        )
+        db.add(
+            Character(
+                project_id=PROJECT_ID,
+                name="占位主角己",
+                role_type="protagonist",
+                traits=None,
+            )
+        )
+        db.add(
+            Character(
+                project_id=PROJECT_ID,
+                name="占位配角丙",
+                role_type="supporting",
+                traits="null",
+            )
+        )
+        db.add(
+            Character(
+                project_id=PROJECT_ID,
+                name="占位配角丁",
+                role_type="supporting",
+                traits="null",
+            )
+        )
+        db.add(
+            Character(
+                project_id=PROJECT_ID,
+                name="占位组织戊",
+                role_type="antagonist",
+                is_organization=True,
+                traits="[]",
+            )
+        )
+        db.add(
+            Character(
+                project_id=PROJECT_ID,
+                name="占位配角庚",
+                role_type="supporting",
+                traits='["果断"]',
+            )
+        )
+        db.add(
+            PlotAnalysis(
+                project_id=PROJECT_ID,
+                chapter_id=chapter.id,
+                character_states=json.dumps(
+                    [{"character_name": "占位配角丁"}], ensure_ascii=False
+                ),
+            )
+        )
+        await db.commit()
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "characters.missing_traits")
+    assert item is not None
+    assert item["severity"] == "info"
+    assert payload["overall_status"] == "green"
+    assert item["action_code"] == "actions.open_characters"
+    assert item["action_path"] == "characters"
+    names = item["evidence"]["names"]
+    for expected in ("占位主角乙", "占位主角己", "占位配角丙", "占位配角丁"):
+        assert expected in names
+    assert "占位组织戊" not in names
+    assert "占位配角庚" not in names
+    assert "占位角色甲" not in names

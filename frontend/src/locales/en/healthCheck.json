@@ -6,6 +6,7 @@
     "exempt_term_named": "Allow \"{{term}}\"",
     "exempt_terms": "Allow for this book",
     "help_me_fix": "Let AI draft a fix",
+    "open_chapter_editor": "Clean up chapter",
     "open_chapters": "Add the cast",
     "open_chapters_analysis": "Run plot analysis",
     "open_characters": "Open characters",
@@ -13,6 +14,7 @@
     "open_outline": "Write an outline",
     "open_oversized_chapters": "View chapters",
     "open_prompt_inspector": "Open the inspector",
+    "open_split_chapter": "Split chapter",
     "open_world_setting": "Open world setting",
     "open_writing_rules": "Open writing rules",
     "open_writing_styles": "Pick a style"
@@ -93,6 +95,14 @@
       }
     },
     "chapters": {
+      "embedded_heading": {
+        "hint": "Several chapters may have been merged on import; open Split chapter to separate them in one click",
+        "title": "{{total}} chapters contain embedded chapter headings ({{hits}} found)"
+      },
+      "import_noise": {
+        "hint": "Clean up stray header lines and duplicated paragraphs so analysis and drafting stay accurate",
+        "title": "{{total}} chapters have leftover forum lines or repeated paragraphs ({{hits}} found)"
+      },
       "oversized": {
         "hint": "Exceeds {{threshold}} chars per chapter, often from missed chapter splits on import; consider splitting before analysis or drafting",
         "title": "{{total}} chapters are unusually long (up to {{max_chars}} chars)"
@@ -102,6 +112,10 @@
       "focus_missing": {
         "hint": "Adding the cast keeps the model from dropping or swapping characters",
         "title": "Chapter {{chapter_number}} does not list its cast yet"
+      },
+      "missing_traits": {
+        "hint": "Add a few short personality tags so each character keeps a consistent voice and behaviour",
+        "title": "{{total}} key or appearing characters are missing personality tags"
       },
       "not_in_library": {
         "hint": "Not found: {{names}}",
