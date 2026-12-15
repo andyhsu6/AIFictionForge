@@ -11,6 +11,7 @@
 2. 角色/组织生成（分批）：``validate_characters_batch``
 3. 原文关系抽取：``validate_relationships``
 """
+import re
 from typing import Any
 
 # 角色 role_type 枚举（对应 CHARACTERS_BATCH_GENERATION 模板）
@@ -252,6 +253,60 @@ def _chapter_content_map(chapters: Any) -> dict[int, str]:
     return mapping
 
 
+_BRACKET_NOT_MENTIONED_RE = re.compile(
+    r"[（(][^（）()]*" + re.escape(WORLD_EXTRACTION_NOT_MENTIONED) + r"[^（）()]*[）)]"
+)
+_TRAILING_NOT_MENTIONED_RE = re.compile(
+    r"(?:[，,；;。.\s]*)[^，,；;。.\n]*"
+    + re.escape(WORLD_EXTRACTION_NOT_MENTIONED)
+    + r"[。！!；;，,、.\s]*$"
+)
+_EDGE_PUNCTUATION_RE = re.compile(
+    r"^[\s，,。.；;：:、！!？?—\-…]+|[\s，,。.；;：:、！!？?—\-…]+$"
+)
+_NON_EFFECTIVE_CHAR_RE = re.compile(
+    r"[\s，,。.；;：:、！!？?—\-…()（）\[\]【】「」『』\"'“”‘’]+"
+)
+
+
+def normalize_world_building_extraction(data: Any) -> Any:
+    """确定性归一化模型对「原文未提及」的括号说明或句尾尾注。
+
+    只剥离两类安全位置：括号内子句、句尾子句；句中夹带保持原样交由
+    后续校验拒绝（防止夹带标记绕过 evidence 与长度检查）。
+    """
+    if not isinstance(data, dict):
+        return data
+
+    for field in WORLD_BUILDING_FIELDS:
+        text = data.get(field)
+        if not isinstance(text, str) or not text.strip():
+            continue
+        if (
+            WORLD_EXTRACTION_NOT_MENTIONED not in text
+            or text.strip() == WORLD_EXTRACTION_NOT_MENTIONED
+        ):
+            continue
+
+        cleaned = _BRACKET_NOT_MENTIONED_RE.sub("", text)
+        while True:
+            next_cleaned = _TRAILING_NOT_MENTIONED_RE.sub("", cleaned)
+            if next_cleaned == cleaned:
+                break
+            cleaned = next_cleaned
+
+        if WORLD_EXTRACTION_NOT_MENTIONED in cleaned:
+            continue
+
+        cleaned = _EDGE_PUNCTUATION_RE.sub("", cleaned).strip()
+        if len(_NON_EFFECTIVE_CHAR_RE.sub("", cleaned)) < 4:
+            data[field] = WORLD_EXTRACTION_NOT_MENTIONED
+        else:
+            data[field] = cleaned
+
+    return data
+
+
 def validate_world_building_extraction(data: Any, chapters: Any) -> None:
     """拆书导入的世界设定抽取校验：四字段非空 + 逐字引文可回查 + 无类型空话。
 
@@ -261,6 +316,8 @@ def validate_world_building_extraction(data: Any, chapters: Any) -> None:
     """
     if not isinstance(data, dict):
         raise ValueError("字段 world_data 必须是对象（JSON object），实际为 " + type(data).__name__)
+
+    normalize_world_building_extraction(data)
 
     contents = _chapter_content_map(chapters)
     evidence = data.get("evidence")

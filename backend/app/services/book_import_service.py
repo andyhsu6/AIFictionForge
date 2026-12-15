@@ -626,6 +626,8 @@ class _BookImportTask:
     default_style_was_missing: bool = True
     # issue #168：因上游内容审核被跳过的章节（任务态响应透出，刷新后不丢）
     skipped_chapters: list[dict[str, Any]] = field(default_factory=list)
+    # 解析阶段自动折叠的无正文空章头数量
+    skipped_empty_headings: int = 0
 
 
 class BookImportService:
@@ -1300,6 +1302,9 @@ class BookImportService:
 
             retry_results: dict[str, Any] = {}
             still_failed: list[_StepFailure] = []
+            retry_skipped: list[dict[str, Any]] = []
+            retry_profile_stats: dict[str, Any] = {}
+            retried_scopes: set[str] = set()
             total_steps = len(steps_to_retry)
 
             for step_idx, step_name in enumerate(steps_to_retry):
@@ -1323,7 +1328,9 @@ class BookImportService:
                             )
                             for c in (
                                 await db.execute(
-                                    select(Chapter).where(Chapter.project_id == project.id)
+                                    select(Chapter)
+                                    .where(Chapter.project_id == project.id)
+                                    .order_by(Chapter.chapter_number)
                                 )
                             ).scalars().all()
                         ]
@@ -1385,7 +1392,10 @@ class BookImportService:
                             progress_callback=progress_callback,
                             progress_range=(step_start_pct, step_end_pct),
                             content_language=task.content_language,
+                            skipped_chapters=retry_skipped,
+                            profile_stats=retry_profile_stats,
                         )
+                        retried_scopes.add("characters")
                         retry_results["generated_entities"] = result
                         await _notify(
                             f"✅ 角色/组织重试成功（{result}个）", step_end_pct,
@@ -1425,13 +1435,17 @@ class BookImportService:
                                 )
                                 for c in (
                                     await db.execute(
-                                        select(Chapter).where(Chapter.project_id == project.id)
+                                        select(Chapter)
+                                        .where(Chapter.project_id == project.id)
+                                        .order_by(Chapter.chapter_number)
                                     )
                                 ).scalars().all()
                             ],
                             ai_service=ai_service,
                             content_language=task.content_language,
                         )
+                        retried_scopes.add("relationships")
+                        retry_skipped.extend(result.get("skipped_chapters") or [])
                         retry_results["relationship_extraction"] = result
                         await _notify("✅ 原文关系抽取重试成功", step_end_pct, code="import.progress.retryRelationshipsDone")
                     except Exception as exc:
@@ -1464,7 +1478,9 @@ class BookImportService:
                             )
                             for c in (
                                 await db.execute(
-                                    select(Chapter).where(Chapter.project_id == project.id)
+                                    select(Chapter)
+                                    .where(Chapter.project_id == project.id)
+                                    .order_by(Chapter.chapter_number)
                                 )
                             ).scalars().all()
                         ]
@@ -1568,22 +1584,44 @@ class BookImportService:
             # 提交数据库
             await _notify("正在保存到数据库...", 93, code="import.progress.savingDb")
             await db.commit()
+            if retry_results:
+                _schedule_profile_sync(user_id, project.id)
             await _notify("数据保存完成", 96, code="import.progress.savedDb")
 
-            # 更新任务的失败步骤记录
-            task.failed_steps = still_failed
+            # 按 scope 合并内容审核跳过记录与档案体检统计
+            preserved_skipped = [
+                entry
+                for entry in task.skipped_chapters
+                if isinstance(entry, dict) and entry.get("scope") not in retried_scopes
+            ]
+            task.skipped_chapters = _finalize_skipped_chapters(preserved_skipped + retry_skipped)
+            if retry_profile_stats:
+                retry_results["profile_stats"] = retry_profile_stats
 
-            if still_failed:
+            # 更新任务的失败步骤记录：保留未选中的失败项
+            retried_step_set = set(steps_to_retry)
+            remaining_failed = [
+                f for f in task.failed_steps if f.step_name not in retried_step_set
+            ] + still_failed
+            task.failed_steps = remaining_failed
+
+            if remaining_failed:
                 failed_info = [
                     {
                         "step_name": f.step_name, "step_label": f.step_label, "error": f.error_message,
                         "retry_count": f.retry_count, "error_code": f.error_code, "error_params": f.error_params,
                     }
-                    for f in still_failed
+                    for f in remaining_failed
                 ]
                 if progress_callback:
                     await progress_callback(
-                        json.dumps({"failed_steps": failed_info}, ensure_ascii=False),
+                        json.dumps(
+                            {
+                                "failed_steps": failed_info,
+                                "skipped_chapters": task.skipped_chapters,
+                            },
+                            ensure_ascii=False,
+                        ),
                         98,
                         "step_failures",
                     )
@@ -1597,7 +1635,7 @@ class BookImportService:
                         "step_name": f.step_name, "step_label": f.step_label, "error": f.error_message,
                         "retry_count": f.retry_count, "error_code": f.error_code, "error_params": f.error_params,
                     }
-                    for f in still_failed
+                    for f in remaining_failed
                 ],
             }
         except (HTTPException, ApiError):
@@ -1629,7 +1667,8 @@ class BookImportService:
             )
             self._check_cancelled(task)
 
-            chapters_data = txt_parser_service.split_chapters(cleaned)
+            chapters_data, split_meta = txt_parser_service.split_chapters_with_meta(cleaned)
+            task.skipped_empty_headings = int(split_meta.get("skipped_empty_headings") or 0)
             if not chapters_data:
                 raise ApiError(code="import.task.noChaptersDetected")
 
@@ -1646,6 +1685,7 @@ class BookImportService:
                 filename=task.filename,
                 task_id=task.task_id,
                 chapters_data=chapters_data,
+                skipped_empty_headings=task.skipped_empty_headings,
             )
 
             self._check_cancelled(task)
@@ -1972,6 +2012,7 @@ class BookImportService:
         filename: str,
         task_id: str,
         chapters_data: list[dict],
+        skipped_empty_headings: int = 0,
     ) -> BookImportPreviewResponse:
         suggestion = ProjectSuggestion(
             title=Path(filename).stem[:200] or "拆书导入项目",
@@ -2076,6 +2117,16 @@ class BookImportService:
                     message=f"已按解析配置仅保留末{selected_total}章 {selected_total} 章用于导入（原始识别 {len(chapters_data)} 章）",
                     level="info",
                     params={"kept": selected_total, "detected": len(chapters_data)},
+                )
+            )
+
+        if skipped_empty_headings > 0:
+            warnings.append(
+                BookImportWarning(
+                    code="import.warning.skippedEmptyHeadings",
+                    message=f"已自动忽略 {skipped_empty_headings} 个无正文的空章头",
+                    level="info",
+                    params={"skipped": skipped_empty_headings},
                 )
             )
 
@@ -2816,6 +2867,32 @@ class BookImportService:
 
         return generated_world, generated_entities
 
+    async def _repair_world_building_json(
+        self,
+        *,
+        ai_service: AIService,
+        candidate: dict[str, Any],
+        error_message: str,
+        chapters: list[Any],
+    ) -> dict[str, Any]:
+        """基于候选 JSON 与校验报错做轻量局部修复（不重发全书正文）。"""
+        repair_prompt = (
+            "以下小说世界观抽取 JSON 未通过校验，请只修正报错指出的问题并返回完整 JSON 对象，"
+            "不要输出 markdown 或解释文字，不得编造原文未出现的信息。\n"
+            f"校验错误：{error_message}\n"
+            f"候选 JSON：\n{json.dumps(candidate, ensure_ascii=False)}"
+        )
+        repaired = await ai_service.call_with_json_retry(
+            prompt=repair_prompt,
+            max_retries=1,
+            temperature=0.1,
+            expected_type="object",
+            validator=lambda data: validate_world_building_extraction(data, chapters or []),
+            validator_max_retries=0,
+            reasoning_effort="low",
+        )
+        return repaired if isinstance(repaired, dict) else {}
+
     async def _generate_world_building_from_project(
         self,
         *,
@@ -2888,17 +2965,39 @@ class BookImportService:
             await _notify("🌍 AI正在生成世界观...", 0.3, code="import.progress.worldAiGenerating")
             call_kwargs: dict[str, Any] = {}
             validator = validate_world_building
+            max_retries = 3
+            last_candidate: dict[str, Any] = {}
             if extraction_mode:
-                validator = lambda data: validate_world_building_extraction(data, chapters or [])
-                # 抽取要稳定复述原文：低温度，并给足输出预算（四字段 + 证据）。
-                call_kwargs = {"temperature": 0.2, "max_tokens": 8000}
-            world_data = await ai_service.call_with_json_retry(
-                prompt=prompt,
-                max_retries=3,
-                expected_type="object",
-                validator=validator,
-                **call_kwargs,
-            )
+                def _validate_extraction(data: Any) -> None:
+                    last_candidate["data"] = data
+                    validate_world_building_extraction(data, chapters or [])
+
+                validator = _validate_extraction
+                # 抽取要稳定复述原文：低温度 + 低思考预算，由轻量 JSON 修复兜底。
+                call_kwargs = {
+                    "temperature": 0.2,
+                    "reasoning_effort": "low",
+                    "validator_max_retries": 0,
+                }
+                max_retries = 2
+            try:
+                world_data = await ai_service.call_with_json_retry(
+                    prompt=prompt,
+                    max_retries=max_retries,
+                    expected_type="object",
+                    validator=validator,
+                    **call_kwargs,
+                )
+            except ValueError as exc:
+                if extraction_mode and isinstance(last_candidate.get("data"), dict):
+                    world_data = await self._repair_world_building_json(
+                        ai_service=ai_service,
+                        candidate=last_candidate["data"],
+                        error_message=str(exc),
+                        chapters=chapters or [],
+                    )
+                else:
+                    raise
             if not isinstance(world_data, dict):
                 return 0
 

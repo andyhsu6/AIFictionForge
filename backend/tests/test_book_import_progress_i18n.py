@@ -166,6 +166,7 @@ def test_apply_stream_notify_with_code_forwards_structured_channel(monkeypatch):
 def test_retry_stream_notify_with_code_forwards_structured_channel(monkeypatch):
     """retry 流 _notify 同样透传 code/params。"""
     import app.api.common as api_common
+    import app.services.book_import_service as bis
 
     svc = BookImportService()
     task = _completed_task("t-i18n-retry")
@@ -183,6 +184,7 @@ def test_retry_stream_notify_with_code_forwards_structured_channel(monkeypatch):
 
     monkeypatch.setattr(api_common, "verify_project_access", fake_verify)
     monkeypatch.setattr(svc, "_generate_world_building_from_project", fake_generate_world)
+    monkeypatch.setattr(bis, "_schedule_profile_sync", lambda *a, **kw: None)
     # db.execute 被 await 后返回同步结果，其 .scalars().all() 为同步链（MagicMock）
     exec_result = MagicMock()
     exec_result.scalars.return_value.all.return_value = []
@@ -498,3 +500,40 @@ def test_import_codes_never_use_i18next_reserved_count_param():
         for subgroup in ("progress", "task", "warning"):
             for value in locale["import"][subgroup].values():
                 assert "{{count}}" not in value
+
+
+def test_build_preview_emits_skipped_empty_headings_warning(monkeypatch):
+    svc = BookImportService()
+    task = _completed_task("t-preview-skipped")
+    svc._tasks[task.task_id] = task
+
+    chapters_data = [
+        {"title": "第1章 开端", "content": "正" * 400},
+        {"title": "第2章 续章", "content": "文" * 400},
+    ]
+
+    async def fake_reverse_suggestion(**kwargs):
+        return kwargs["suggestion"]
+
+    async def fake_reverse_outlines(**kwargs):
+        return []
+
+    monkeypatch.setattr(svc, "_generate_reverse_project_suggestion", fake_reverse_suggestion)
+    monkeypatch.setattr(svc, "_generate_reverse_outlines", fake_reverse_outlines)
+
+    preview = asyncio.run(svc._build_preview(
+        task=task, filename="book.txt", task_id=task.task_id,
+        chapters_data=chapters_data, skipped_empty_headings=2,
+    ))
+
+    warnings = [
+        w for w in preview.warnings
+        if w.code == "import.warning.skippedEmptyHeadings"
+    ]
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning.level == "info"
+    assert warning.params == {"skipped": 2}
+    zh = json.loads((REPO_ROOT / "frontend" / "src" / "locales" / "zh" / "errors.json").read_text(encoding="utf-8"))
+    expected = zh["import"]["warning"]["skippedEmptyHeadings"].replace("{{skipped}}", "2")
+    assert warning.message == expected

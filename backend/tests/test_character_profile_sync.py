@@ -1362,3 +1362,22 @@ def test_render_profiles_omits_org_personality_and_preferences():
     assert "脏组织偏好" not in rendered
     assert "立于城北" in rendered
     assert "喜饮清茶" in rendered
+
+
+async def test_profile_sync_watchdog_passes_low_reasoning_effort():
+    captured: dict = {}
+
+    class _StubAI:
+        async def call_with_json_retry(self, *, prompt, **kwargs):
+            captured.update(kwargs)
+            return {"ok": True}
+
+    result = await CharacterProfileSyncService._call_with_watchdog(
+        prompt="占位提示词",
+        system_prompt="占位系统提示",
+        ai_service=_StubAI(),
+        pieces=[],
+    )
+
+    assert result == {"ok": True}
+    assert captured["reasoning_effort"] == "low"

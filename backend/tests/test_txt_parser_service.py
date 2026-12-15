@@ -248,3 +248,54 @@ def test_split_chapters_strips_edge_forum_noise_per_chapter():
         assert "发表于：" not in chapter["content"]
     assert chapters[0]["content"].startswith("第一章正文内容。")
     assert chapters[1]["content"].startswith("第二章正文内容。")
+
+
+def test_split_chapters_folds_crawler_wrapper_heading_before_real_chapter():
+    text = "示例书名\n\n第 1 章 - 【小说】示例书名\n\n第1章 晨光\n\n清晨六点半，闹钟还没响，主角已经醒了。"
+    chapters, meta = txt_parser_service.split_chapters_with_meta(text)
+
+    assert [c["title"] for c in chapters] == ["第1章 晨光"]
+    assert chapters[0]["chapter_number"] == 1
+    assert meta["skipped_empty_headings"] == 1
+
+
+def test_split_chapters_folds_volume_header_and_toc_block():
+    text = (
+        "第一章 晨光\n第二章 夜幕\n第三章 归途\n\n"
+        "第一卷 启程\n\n"
+        "第1章 晨光\n\n这是第一章真正的正文内容，人物在晨光中醒来。\n\n"
+        "第2章 夜幕\n\n这是第二章真正的正文内容，城市沉入夜色之中。"
+    )
+    chapters, meta = txt_parser_service.split_chapters_with_meta(text)
+
+    assert len(chapters) == 2
+    assert [c["chapter_number"] for c in chapters] == [1, 2]
+    assert meta["skipped_empty_headings"] == 4
+
+
+def test_split_chapters_folds_duplicate_heading_with_divider_only():
+    text = "第1章 晨光\n\n---\n===\n\n第1章 晨光\n\n真正的正文从这里开始。"
+    chapters, meta = txt_parser_service.split_chapters_with_meta(text)
+
+    assert len(chapters) == 1
+    assert chapters[0]["chapter_number"] == 1
+    assert "真正的正文" in chapters[0]["content"]
+    assert meta["skipped_empty_headings"] == 1
+
+
+def test_split_chapters_preserves_short_substantive_chapter():
+    text = "第1章 楔子\n\n雨夜里，他推开了那扇铁门。\n\n第2章 正篇\n\n次日清晨阳光洒进窗台。"
+    chapters, meta = txt_parser_service.split_chapters_with_meta(text)
+
+    assert len(chapters) == 2
+    assert chapters[0]["content"].strip()
+    assert meta["skipped_empty_headings"] == 0
+
+
+def test_split_chapters_weak_headings_folds_empty_non_trailing():
+    text = "卷首\n\n引言\n\n这是真正的第一段正文内容。\n\n尾声\n\n这是第二段正文内容。"
+    chapters, meta = txt_parser_service.split_chapters_with_meta(text)
+
+    assert [c["title"] for c in chapters] == ["引言", "尾声"]
+    assert [c["chapter_number"] for c in chapters] == [1, 2]
+    assert meta["skipped_empty_headings"] == 1

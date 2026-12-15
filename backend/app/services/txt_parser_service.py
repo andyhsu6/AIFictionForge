@@ -11,6 +11,17 @@ from app.services.chapter_heading_detector import (
 
 logger = get_logger(__name__)
 
+_DECORATIVE_LINE_RE = re.compile(r"^[-=*_~—·#＋+／/\\|•●◆★☆\s]+$")
+
+
+def _has_substantive_body(body: str) -> bool:
+    """判断章节正文是否包含非空且非纯装饰分隔符的实质内容。"""
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped and not _DECORATIVE_LINE_RE.match(stripped):
+            return True
+    return False
+
 
 class TxtParserService:
     """TXT 解析服务（规则优先）"""
@@ -48,8 +59,13 @@ class TxtParserService:
         Returns:
             [{title, content, chapter_number}]
         """
+        chapters, _ = self.split_chapters_with_meta(text)
+        return chapters
+
+    def split_chapters_with_meta(self, text: str) -> tuple[list[dict], dict[str, int]]:
+        """章节切分并返回折叠无正文空章头的统计元数据。"""
         if not text.strip():
-            return []
+            return [], {"skipped_empty_headings": 0}
 
         blocks = detect_heading_blocks(
             text,
@@ -57,9 +73,9 @@ class TxtParserService:
             include_separator_only=False,
         )
         if blocks:
-            chapters = self._split_by_heading_blocks(text, blocks)
+            chapters, skipped_empty = self._split_by_heading_blocks(text, blocks)
             if chapters:
-                return chapters
+                return chapters, {"skipped_empty_headings": skipped_empty}
 
         # 回退既有弱标题启发式（无强章头时的兜底）
         lines = text.splitlines()
@@ -69,18 +85,21 @@ class TxtParserService:
             if line.strip() and self._is_weak_heading(lines, idx)
         ]
         if weak_indexes:
-            chapters = self._assemble_from_line_indexes(lines, weak_indexes)
+            chapters, skipped_empty = self._assemble_from_line_indexes(lines, weak_indexes)
             if chapters:
-                return chapters
+                return chapters, {"skipped_empty_headings": skipped_empty}
 
         fallback = self._fallback_split(text)
         for chapter in fallback:
             chapter["content"] = strip_edge_forum_noise(chapter["content"])
-        return [c for c in fallback if c["title"] or c["content"]]
+        return [c for c in fallback if c["title"] or c["content"]], {
+            "skipped_empty_headings": 0,
+        }
 
-    def _split_by_heading_blocks(self, text: str, blocks: list) -> list[dict]:
+    def _split_by_heading_blocks(self, text: str, blocks: list) -> tuple[list[dict], int]:
         chapters: list[dict] = []
         chapter_no = 1
+        skipped_empty = 0
 
         first_block = blocks[0]
         if first_block.block_start > 0:
@@ -105,6 +124,10 @@ class TxtParserService:
             body = strip_edge_forum_noise(
                 text[block.body_start : next_start]
             ).strip()
+            is_trailing = (index + 1 == len(blocks))
+            if not is_trailing and not _has_substantive_body(body):
+                skipped_empty += 1
+                continue
             chapters.append(
                 {
                     "title": title,
@@ -115,12 +138,17 @@ class TxtParserService:
             chapter_no += 1
 
         filtered = [c for c in chapters if c["title"] or c["content"]]
-        return filtered or self._fallback_split(text)
+        if not filtered:
+            return self._fallback_split(text), 0
+        return filtered, skipped_empty
 
-    def _assemble_from_line_indexes(self, lines: list[str], indexes: list[int]) -> list[dict]:
+    def _assemble_from_line_indexes(
+        self, lines: list[str], indexes: list[int]
+    ) -> tuple[list[dict], int]:
         heading_indexes = sorted(set(indexes))
         chapters: list[dict] = []
         chapter_no = 1
+        skipped_empty = 0
 
         first_heading = heading_indexes[0]
         if first_heading > 0:
@@ -143,13 +171,10 @@ class TxtParserService:
             body = strip_edge_forum_noise(
                 "\n".join(lines[start_idx + 1 : end_idx])
             ).strip()
-            if not body and i + 1 < len(heading_indexes):
-                next_line = (
-                    lines[start_idx + 1].strip()
-                    if start_idx + 1 < len(lines)
-                    else ""
-                )
-                body = next_line
+            is_trailing = (i + 1 == len(heading_indexes))
+            if not is_trailing and not _has_substantive_body(body):
+                skipped_empty += 1
+                continue
 
             chapters.append(
                 {
@@ -161,7 +186,7 @@ class TxtParserService:
             chapter_no += 1
 
         filtered = [c for c in chapters if c["title"] or c["content"]]
-        return filtered
+        return filtered, skipped_empty
 
     def _is_weak_heading(self, lines: list[str], idx: int) -> bool:
         """

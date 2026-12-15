@@ -183,6 +183,7 @@ ERROR_REGISTRY: Dict[str, Tuple[str, int]] = {
     # 同时承担模板中的末章数与保留章数，zh 与拆分前原文案字节一致。
     "import.warning.filteredChaptersFull": ("已按解析配置仅保留整本 {{kept}} 章用于导入（原始识别 {{detected}} 章）", 200),
     "import.warning.filteredChaptersTail": ("已按解析配置仅保留末{{kept}}章 {{kept}} 章用于导入（原始识别 {{detected}} 章）", 200),
+    "import.warning.skippedEmptyHeadings": ("已自动忽略 {{skipped}} 个无正文的空章头", 200),
     "import.warning.worldExtractionFailed": ("世界观抽取未写入任何字段，可稍后重试", 200),
     "internal.agent_execution_failed": ("灵创责编执行失败：{{error}}", 200),
     "internal.ai_chapter_plan_failed": ("AI分析失败，未能生成章节规划", 200),
