@@ -27,6 +27,7 @@ from app.logger import get_logger
 from app.models.chapter import Chapter
 from app.models.character import Character
 from app.models.lexicon import ProjectLexiconConfig
+from app.models.memory import PlotAnalysis
 from app.models.outline import Outline
 from app.models.project import Project
 from app.models.project_default_style import ProjectDefaultStyle
@@ -901,6 +902,96 @@ def _oversized_chapter_item(written: Sequence[Chapter]) -> Optional[HealthCheckI
     )
 
 
+def _analysis_coverage_item(
+    written: Sequence[Chapter], analyzed_ids: set[str]
+) -> Optional[HealthCheckItem]:
+    """已写章节的剧情分析覆盖滞后判定（零 LLM）。"""
+    written_count = len(written)
+    if written_count < 5:
+        return None
+    unanalyzed = [ch for ch in written if str(ch.id) not in analyzed_ids]
+    recent_five = sorted(
+        written,
+        key=lambda ch: (int(ch.chapter_number), str(ch.id)),
+        reverse=True,
+    )[:5]
+    ratio_triggered = len(unanalyzed) >= 3 and len(unanalyzed) / written_count >= 0.25
+    tail_triggered = all(str(ch.id) not in analyzed_ids for ch in recent_five)
+    if not (ratio_triggered or tail_triggered):
+        return None
+    ordered = sorted(
+        unanalyzed,
+        key=lambda ch: (int(ch.chapter_number), str(ch.id)),
+        reverse=True,
+    )
+    ev_chapters = [
+        EvidenceChapterRef(
+            chapter_id=str(ch.id),
+            chapter_number=int(ch.chapter_number),
+            title=ch.title or "",
+            hit_count=0,
+            char_count=len((ch.content or "").strip()),
+            samples=[],
+        )
+        for ch in ordered[:5]
+    ]
+    return _item(
+        "analysis.coverage_lagging",
+        "yellow",
+        evidence=HealthCheckEvidence(
+            chapters=ev_chapters,
+            more_chapters=max(0, len(ordered) - 5),
+        ),
+        action_code="actions.open_chapters_analysis",
+        action_path="chapters",
+        analyzed=written_count - len(unanalyzed),
+        written=written_count,
+        missing=len(unanalyzed),
+    )
+
+
+def _style_profile_stale_item(
+    written: Sequence[Chapter], style: Optional[WritingStyle]
+) -> Optional[HealthCheckItem]:
+    """全书画像采样章节明显落后于当前进度时给出 info 提示（零 LLM）。"""
+    if (
+        style is None
+        or not is_profile_preset_id(style.preset_id)
+        or not (style.profile_json or "").strip()
+        or len(written) < 10
+    ):
+        return None
+    parsed = _parse_json_dict(style.profile_json)
+    raw_chapters = parsed.get("evidence_chapters")
+    if not isinstance(raw_chapters, list):
+        return None
+    evidence_chapters = [
+        item
+        for item in raw_chapters
+        if isinstance(item, int) and not isinstance(item, bool) and item > 0
+    ]
+    if not evidence_chapters:
+        return None
+    sampled_max = max(evidence_chapters)
+    max_written = max((int(ch.chapter_number) for ch in written), default=0)
+    if (
+        max_written <= 0
+        or (max_written - sampled_max) < 10
+        or (sampled_max / max_written) > 0.5
+    ):
+        return None
+    return _item(
+        "style.profile_stale",
+        "info",
+        evidence=HealthCheckEvidence(missing_target="stale_style_profile"),
+        action_code="actions.open_writing_styles",
+        action_path="writing-styles",
+        sampled_max_chapter=sampled_max,
+        max_written_chapter=max_written,
+        written_chapters=len(written),
+    )
+
+
 def _is_generic_preset_style(style: Optional[WritingStyle]) -> bool:
     """``_style_write_gate`` 拒绝 ``preset`` 的文风在读取侧的镜像判定。
 
@@ -921,6 +1012,19 @@ async def build_quick_report(
 ) -> QuickHealthCheckResponse:
     chapters = await _load_chapters(db, project.id)
     written = _written_chapters(chapters)
+    analyzed_rows = (
+        await db.execute(
+            select(PlotAnalysis.chapter_id)
+            .where(PlotAnalysis.project_id == project.id)
+            .distinct()
+        )
+    ).scalars().all()
+    written_id_set = {str(ch.id) for ch in written}
+    analyzed_ids = {
+        str(cid)
+        for cid in analyzed_rows
+        if cid is not None and str(cid) in written_id_set
+    }
     config = await _load_config(db, project.id)
     notes: list[str] = []
     items: list[HealthCheckItem] = []
@@ -949,6 +1053,11 @@ async def build_quick_report(
     oversized = _oversized_chapter_item(written)
     if oversized is not None:
         items.append(oversized)
+
+    # 4c. 剧情分析覆盖滞后。
+    coverage = _analysis_coverage_item(written, analyzed_ids)
+    if coverage is not None:
+        items.append(coverage)
 
     # 5. 设定完整度。
     if _world_is_empty(project):
@@ -993,6 +1102,9 @@ async def build_quick_report(
                 action_path="writing-styles",
             )
         )
+    stale_profile = _style_profile_stale_item(written, style)
+    if stale_profile is not None:
+        items.append(stale_profile)
     characters = await _load_characters(db, project.id)
     if not characters:
         items.append(
@@ -1025,6 +1137,7 @@ async def build_quick_report(
     stats = HealthCheckStats(
         written_chapters=len(written),
         total_chapters=len(chapters),
+        analyzed_chapters=len(analyzed_ids),
         ban_zone_used=len(_raw_ban_zone_body(project.world_rules)),
         ban_zone_limit=BAN_ZONE_LIMIT,
         world_rules_chars=len((project.world_rules or "").strip()),

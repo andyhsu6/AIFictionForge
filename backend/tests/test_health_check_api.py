@@ -34,6 +34,7 @@ from app.database import Base, get_db
 from app.models.chapter import Chapter
 from app.models.character import Character
 from app.models.lexicon import Lexicon, LexiconBanRule, LexiconTerm, ProjectLexiconConfig
+from app.models.memory import PlotAnalysis
 from app.models.outline import Outline
 from app.models.project import Project
 from app.models.project_default_style import ProjectDefaultStyle
@@ -1156,7 +1157,7 @@ def _full_evidence() -> HealthCheckEvidence:
 
 
 def _severity_for(code: str) -> str:
-    if code.startswith("prompt.") or code == "setup.style_is_preset":
+    if code.startswith("prompt.") or code in ("setup.style_is_preset", "style.profile_stale"):
         return "info"
     if code == "characters.ok":
         return "green"
@@ -1907,3 +1908,172 @@ async def test_quick_style_is_preset_info_and_exclusions(harness):
         payload = await _quick(client)
     assert payload["mode"] == "cold_start"
     assert _find(payload, "setup.style_is_preset") is None
+
+
+# ---------------------------------------------------------------------------
+# 9. 剧情分析覆盖率与画像陈旧快速体检（Batch 1）
+# ---------------------------------------------------------------------------
+
+
+async def test_analysis_coverage_lagging_triggers_by_ratio_and_tail_5(harness):
+    from sqlalchemy import delete
+
+    await _seed_project(harness.session_factory)
+    ids8 = await _replace_chapters(
+        harness.session_factory, [(n, "占位正文。", None) for n in range(1, 9)]
+    )
+    async with harness.session_factory() as db:
+        for chapter_id in ids8[:4]:
+            db.add(PlotAnalysis(project_id=PROJECT_ID, chapter_id=str(chapter_id)))
+        await db.commit()
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "analysis.coverage_lagging")
+    assert item is not None
+    assert item["severity"] == "yellow"
+    assert item["params"] == {"analyzed": 4, "written": 8, "missing": 4}
+    assert item["action_code"] == "actions.open_chapters_analysis"
+    assert item["action_path"] == "chapters"
+    assert payload["stats"]["analyzed_chapters"] == 4
+    evidence_chapters = item["evidence"]["chapters"]
+    assert [entry["chapter_number"] for entry in evidence_chapters] == [8, 7, 6, 5]
+
+    # 最近 5 章全未分析：即使比例低于 25% 也要触发。
+    ids20 = await _replace_chapters(
+        harness.session_factory, [(n, "占位正文。", None) for n in range(1, 21)]
+    )
+    async with harness.session_factory() as db:
+        await db.execute(delete(PlotAnalysis))
+        for chapter_id in ids20[:15]:
+            db.add(PlotAnalysis(project_id=PROJECT_ID, chapter_id=str(chapter_id)))
+        await db.commit()
+    async with harness.client() as client:
+        payload = await _quick(client)
+    item = _find(payload, "analysis.coverage_lagging")
+    assert item is not None
+    assert item["params"] == {"analyzed": 15, "written": 20, "missing": 5}
+    assert payload["stats"]["analyzed_chapters"] == 15
+    assert [
+        entry["chapter_number"] for entry in item["evidence"]["chapters"]
+    ] == [20, 19, 18, 17, 16]
+
+    # 已写不足 5 章：不触发。
+    await _replace_chapters(
+        harness.session_factory, [(n, "占位正文。", None) for n in range(1, 5)]
+    )
+    async with harness.session_factory() as db:
+        await db.execute(delete(PlotAnalysis))
+        await db.commit()
+    async with harness.client() as client:
+        payload = await _quick(client)
+    assert _find(payload, "analysis.coverage_lagging") is None
+    assert payload["stats"]["analyzed_chapters"] == 0
+
+
+async def test_analysis_coverage_ignores_deleted_or_empty_chapter_analysis(harness):
+    from sqlalchemy import delete
+
+    await _seed_project(harness.session_factory)
+    ids = await _replace_chapters(
+        harness.session_factory,
+        [(n, "占位正文。", None) for n in range(1, 7)] + [(7, "", None)],
+    )
+    async with harness.session_factory() as db:
+        await db.execute(delete(PlotAnalysis))
+        db.add(PlotAnalysis(project_id=PROJECT_ID, chapter_id=str(ids[6])))
+        db.add(PlotAnalysis(project_id=PROJECT_ID, chapter_id="ghost-chapter"))
+        await db.commit()
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    assert payload["stats"]["analyzed_chapters"] == 0
+    item = _find(payload, "analysis.coverage_lagging")
+    assert item is not None and item["severity"] == "yellow"
+    assert [
+        entry["chapter_number"] for entry in item["evidence"]["chapters"]
+    ] == [6, 5, 4, 3, 2]
+    assert item["evidence"]["more_chapters"] == 1
+
+
+async def _seed_twenty_five_clear_chapters(session_factory) -> None:
+    ids = await _replace_chapters(
+        session_factory, [(n, "占位正文。", None) for n in range(1, 26)]
+    )
+    async with session_factory() as db:
+        for chapter_id in ids:
+            chapter = await db.get(Chapter, str(chapter_id))
+            chapter.expansion_plan = json.dumps(
+                {"character_focus": ["占位角色甲"]},
+                ensure_ascii=False,
+            )
+            db.add(PlotAnalysis(project_id=PROJECT_ID, chapter_id=str(chapter_id)))
+        await db.commit()
+
+
+async def test_style_profile_stale_triggers_and_stays_info(harness):
+    await _seed_all_clear_project(harness.session_factory)
+    await _seed_twenty_five_clear_chapters(harness.session_factory)
+    await _bind_style(
+        harness.session_factory,
+        user_id=USER_ID,
+        style_type="custom",
+        preset_id=f"profile:{PROJECT_ID}",
+        profile_json=json.dumps({"evidence_chapters": [1, 3, 5]}),
+    )
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "style.profile_stale")
+    assert item is not None
+    assert item["severity"] == "info"
+    assert item["evidence"]["missing_target"] == "stale_style_profile"
+    assert item["params"] == {
+        "sampled_max_chapter": 5,
+        "max_written_chapter": 25,
+        "written_chapters": 25,
+    }
+    assert item["action_code"] == "actions.open_writing_styles"
+    assert item["action_path"] == "writing-styles"
+    assert payload["overall_status"] == "green"
+
+    # 采样滞后不足 10 章：不再提示。
+    await _bind_style(
+        harness.session_factory,
+        user_id=USER_ID,
+        style_type="custom",
+        preset_id=f"profile:{PROJECT_ID}",
+        profile_json=json.dumps({"evidence_chapters": [1, 10, 18]}),
+    )
+    async with harness.client() as client:
+        payload = await _quick(client)
+    assert _find(payload, "style.profile_stale") is None
+
+
+async def test_style_profile_stale_ignores_malformed_profile_json(harness):
+    await _seed_project(
+        harness.session_factory,
+        chapters=[(n, "占位正文。") for n in range(1, 13)],
+    )
+    malformed_values = [
+        "not-json",
+        "[1, 2]",
+        "null",
+        json.dumps({"evidence_chapters": 123}),
+        json.dumps({"evidence_chapters": ["1", 0, -3, True, False]}),
+        json.dumps({}),
+    ]
+    async with harness.client() as client:
+        for raw in malformed_values:
+            await _bind_style(
+                harness.session_factory,
+                user_id=USER_ID,
+                style_type="custom",
+                preset_id=f"profile:{PROJECT_ID}",
+                profile_json=raw,
+            )
+            payload = await _quick(client)
+            assert _find(payload, "style.profile_stale") is None, raw

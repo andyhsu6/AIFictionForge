@@ -1930,6 +1930,7 @@ export default interface Resources {
       "exempt_terms": "本书放行",
       "help_me_fix": "让 AI 帮我改",
       "open_chapters": "去补出场人物",
+      "open_chapters_analysis": "去补跑剧情分析",
       "open_characters": "去角色库",
       "open_lexicon_config": "去词库配置",
       "open_outline": "去写大纲",
@@ -1979,6 +1980,7 @@ export default interface Resources {
         "custom_writing_style": "当前：通用默认文风",
         "lexicon_rules": "缺：题材规则",
         "outline": "缺：大纲",
+        "stale_style_profile": "文笔画像采样滞后",
         "world_setting": "缺：世界设定",
         "writing_style": "缺：默认文风"
       },
@@ -1995,6 +1997,12 @@ export default interface Resources {
       }
     },
     "items": {
+      "analysis": {
+        "coverage_lagging": {
+          "hint": "仍有 {{missing}} 章未做剧情分析，伏笔追踪和前文记忆召回会落后于最新正文",
+          "title": "剧情分析进度滞后：已分析 {{analyzed}} / {{written}} 章"
+        }
+      },
       "ban_zone": {
         "near_limit": {
           "hint": "再写长就会被截断",
@@ -2094,6 +2102,12 @@ export default interface Resources {
           "title": "还没有世界观设定"
         }
       },
+      "style": {
+        "profile_stale": {
+          "hint": "当前画像只采样到第 {{sampled_max_chapter}} 章，目前已写到第 {{max_written_chapter}} 章（共 {{written_chapters}} 章），建议重抽以贴合近期写法",
+          "title": "文笔画像采样已落后于近期进度"
+        }
+      },
       "world_fields": {
         "truncated": {
           "hint": "章节生成时每个字段最多注入 {{limit}} 字，超出部分不会进入正文，建议精简这些设定",
@@ -2123,6 +2137,8 @@ export default interface Resources {
       "rerun": "重新体检",
       "running": "正在体检…",
       "stats": {
+        "analyzed": "已分析章数",
+        "analyzedValue": "{{analyzed}} / {{written}} 章",
         "banZone": "写作禁区",
         "banZoneValue": "{{used}} / {{limit}} 字",
         "overlays": "生效写作规范",
@@ -3740,6 +3756,7 @@ export default interface Resources {
         "resume_block_not_modeled": "续写衔接区块未纳入逐块透视，字数统计可能略低于实发",
         "segment_budget_assumed": "分段处理预算按默认值估算，未使用真实窗口",
         "selection_defaulted_to_placeholder": "未选择原文片段，局部续写使用占位选中文本",
+        "style_fallback_to_project_default": "未指定临时风格，已按项目默认文风预览",
         "system_prompt_empty": "本次场景没有系统提示词，全部内容都在用户提示词里"
       },
       "notesTitle": "本次预览的说明（降级与近似口径）",

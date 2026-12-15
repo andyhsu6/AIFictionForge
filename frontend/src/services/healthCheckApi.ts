@@ -48,7 +48,8 @@ export type EvidenceMissingTarget =
   | 'writing_style'
   | 'characters'
   | 'outline'
-  | 'custom_writing_style';
+  | 'custom_writing_style'
+  | 'stale_style_profile';
 
 export type WorldFieldKey = 'world_time_period' | 'world_location' | 'world_atmosphere';
 
@@ -98,6 +99,7 @@ export interface HealthCheckItem {
 export interface HealthCheckStats {
   written_chapters: number;
   total_chapters: number;
+  analyzed_chapters: number;
   ban_zone_used: number;
   ban_zone_limit: number;
   world_rules_chars: number;

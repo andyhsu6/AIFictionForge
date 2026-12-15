@@ -299,6 +299,27 @@ describe('PromptInspectorTab', () => {
     expect(/[\u4e00-\u9fff]/.test(notesAlert?.textContent ?? '')).toBe(false);
   }, 20000);
 
+  it('renders style_fallback_to_project_default note in zh without raw code', async () => {
+    axiosMock.post.mockResolvedValueOnce({
+      data: {
+        ...inspectResponse,
+        notes: ['style_fallback_to_project_default'],
+      },
+    });
+
+    render(
+      <ThemeProvider>
+        <PromptInspectorTab />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText('项目甲')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /开始透视/ }));
+
+    expect(await screen.findByText('未指定临时风格，已按项目默认文风预览')).toBeInTheDocument();
+    expect(screen.queryByText('style_fallback_to_project_default')).not.toBeInTheDocument();
+  }, 20000);
+
   it('hides the notes area when the backend returns no notes', async () => {
     axiosMock.post.mockResolvedValueOnce({ data: { ...inspectResponse, notes: [] } });
 
