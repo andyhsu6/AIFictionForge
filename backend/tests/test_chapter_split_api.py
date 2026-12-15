@@ -588,3 +588,136 @@ async def test_split_chapter_rolls_back_on_commit_failure(env, monkeypatch):
         chapter = await db.get(Chapter, "chapter-rollback")
         assert chapter.content == "原正文"
         assert chapter.title == "原章"
+
+
+@pytest.mark.anyio
+async def test_split_chapter_ignores_and_heals_cross_project_outline_in_one_to_one(env):
+    await _seed_project(env.session_factory, "proj-victim", "one-to-many")
+    await _seed_project(env.session_factory, "proj-attacker", "one-to-one")
+
+    async with env.session_factory() as db:
+        db.add(
+            Outline(
+                id="victim-outline",
+                project_id="proj-victim",
+                title="受害者原大纲",
+                content="",
+                order_index=1,
+            )
+        )
+        db.add(
+            Chapter(
+                id="ch-dirty",
+                project_id="proj-attacker",
+                chapter_number=1,
+                title="脏章",
+                content="原正文",
+                word_count=3,
+                status="completed",
+                outline_id="victim-outline",
+                sub_index=2,
+            )
+        )
+        await db.commit()
+
+    async with env.session_factory() as db:
+        result = await split_chapter(
+            db,
+            OWNER,
+            "ch-dirty",
+            ChapterSplitRequest(
+                parts=[
+                    ChapterSplitPart(title="拆一", content="正文一"),
+                    ChapterSplitPart(title="拆二", content="正文二"),
+                ]
+            ),
+        )
+
+    assert result.shifted_outlines_count == 0
+    assert [ch.outline_id for ch in result.created_chapters] == [None, None]
+
+    async with env.session_factory() as db:
+        victim = await db.get(Outline, "victim-outline")
+        assert victim is not None
+        assert victim.title == "受害者原大纲"
+        assert victim.order_index == 1
+        attacker_outlines = (
+            await db.execute(
+                select(func.count())
+                .select_from(Outline)
+                .where(Outline.project_id == "proj-attacker")
+            )
+        ).scalar_one()
+        assert attacker_outlines == 0
+        chapters = (
+            await db.execute(
+                select(Chapter)
+                .where(Chapter.project_id == "proj-attacker")
+                .order_by(Chapter.chapter_number)
+            )
+        ).scalars().all()
+        assert len(chapters) == 2
+        assert [ch.outline_id for ch in chapters] == [None, None]
+        assert [ch.sub_index for ch in chapters] == [1, 1]
+
+
+@pytest.mark.anyio
+async def test_split_chapter_does_not_propagate_cross_project_outline_in_one_to_many(env):
+    await _seed_project(env.session_factory, "proj-victim", "one-to-many")
+    await _seed_project(env.session_factory, "proj-attacker", "one-to-many")
+
+    async with env.session_factory() as db:
+        db.add(
+            Outline(
+                id="victim-outline",
+                project_id="proj-victim",
+                title="受害者原大纲",
+                content="",
+                order_index=1,
+            )
+        )
+        db.add(
+            Chapter(
+                id="ch-dirty",
+                project_id="proj-attacker",
+                chapter_number=1,
+                title="脏章",
+                content="原正文",
+                word_count=3,
+                status="completed",
+                outline_id="victim-outline",
+                sub_index=2,
+            )
+        )
+        await db.commit()
+
+    async with env.session_factory() as db:
+        result = await split_chapter(
+            db,
+            OWNER,
+            "ch-dirty",
+            ChapterSplitRequest(
+                parts=[
+                    ChapterSplitPart(title="拆一", content="正文一"),
+                    ChapterSplitPart(title="拆二", content="正文二"),
+                ]
+            ),
+        )
+
+    assert [ch.outline_id for ch in result.created_chapters] == [None, None]
+
+    async with env.session_factory() as db:
+        victim = await db.get(Outline, "victim-outline")
+        assert victim is not None
+        assert victim.title == "受害者原大纲"
+        assert victim.order_index == 1
+        chapters = (
+            await db.execute(
+                select(Chapter)
+                .where(Chapter.project_id == "proj-attacker")
+                .order_by(Chapter.chapter_number)
+            )
+        ).scalars().all()
+        assert len(chapters) == 2
+        assert [ch.outline_id for ch in chapters] == [None, None]
+        assert [ch.sub_index for ch in chapters] == [1, 1]

@@ -93,95 +93,104 @@ async def split_chapter(
             else:
                 src_outline = (
                     await _select_fresh(
-                        db, select(Outline).where(Outline.id == src_outline_id)
+                        db,
+                        select(Outline).where(
+                            Outline.id == src_outline_id,
+                            Outline.project_id == src.project_id,
+                        ),
                     )
                 ).scalar_one_or_none()
                 if src_outline is None:
                     logger.warning(
-                        "章节 %s 关联的大纲 %s 不存在，按无大纲章节处理新分章",
+                        "章节 %s 关联的大纲 %s 不属于当前项目或不存在，清除悬空关联并按无大纲章节处理新分章",
                         src.id,
                         src_outline_id,
                     )
-                sibling_count = (
-                    await db.execute(
-                        select(func.count())
-                        .select_from(Chapter)
-                        .where(
-                            Chapter.project_id == src.project_id,
-                            Chapter.outline_id == src_outline_id,
-                            Chapter.id != src.id,
-                        )
-                        .execution_options(populate_existing=True)
-                    )
-                ).scalar_one()
-
-                is_one_to_many = (
-                    (project.outline_mode or "one-to-many") == "one-to-many"
-                    or int(sibling_count) > 0
-                )
-
-                if is_one_to_many:
-                    siblings = (
-                        await _select_fresh(
-                            db,
-                            select(Chapter)
+                    src.outline_id = None
+                    src.sub_index = 1
+                    new_outline_ids = [None] * (len(parts) - 1)
+                    new_sub_indexes = [1] * (len(parts) - 1)
+                else:
+                    sibling_count = (
+                        await db.execute(
+                            select(func.count())
+                            .select_from(Chapter)
                             .where(
                                 Chapter.project_id == src.project_id,
                                 Chapter.outline_id == src_outline_id,
                                 Chapter.id != src.id,
-                                Chapter.sub_index > src_sub_index,
                             )
-                            .order_by(Chapter.sub_index.desc()),
+                            .execution_options(populate_existing=True)
                         )
-                    ).scalars().all()
-                    for sibling in siblings:
-                        sibling.sub_index = int(sibling.sub_index or 1) + delta
-                    new_outline_ids = [src_outline_id] * (len(parts) - 1)
-                    new_sub_indexes = [
-                        src_sub_index + index
-                        for index in range(1, len(parts))
-                    ]
-                else:
-                    base_order = (
-                        int(src_outline.order_index)
-                        if src_outline is not None
-                        and src_outline.order_index is not None
-                        else src_number
+                    ).scalar_one()
+
+                    is_one_to_many = (
+                        (project.outline_mode or "one-to-many") == "one-to-many"
+                        or int(sibling_count) > 0
                     )
-                    if src_outline is not None:
-                        later_outlines = (
+
+                    if is_one_to_many:
+                        siblings = (
                             await _select_fresh(
                                 db,
-                                select(Outline)
+                                select(Chapter)
                                 .where(
-                                    Outline.project_id == src.project_id,
-                                    Outline.order_index > base_order,
+                                    Chapter.project_id == src.project_id,
+                                    Chapter.outline_id == src_outline_id,
+                                    Chapter.id != src.id,
+                                    Chapter.sub_index > src_sub_index,
                                 )
-                                .order_by(Outline.order_index.desc()),
+                                .order_by(Chapter.sub_index.desc()),
                             )
                         ).scalars().all()
-                        for outline in later_outlines:
-                            outline.order_index = int(outline.order_index) + delta
-                        shifted_outlines_count = len(later_outlines)
-                        src_outline.title = parts[0].title
-
-                    for index in range(1, len(parts)):
-                        part = parts[index]
-                        outline = Outline(
-                            project_id=src.project_id,
-                            title=part.title,
-                            content="",
-                            order_index=base_order + index,
-                            volume_id=(
-                                src_outline.volume_id
-                                if src_outline is not None
-                                else src.volume_id
-                            ),
+                        for sibling in siblings:
+                            sibling.sub_index = int(sibling.sub_index or 1) + delta
+                        new_outline_ids = [src_outline_id] * (len(parts) - 1)
+                        new_sub_indexes = [
+                            src_sub_index + index
+                            for index in range(1, len(parts))
+                        ]
+                    else:
+                        base_order = (
+                            int(src_outline.order_index)
+                            if src_outline is not None
+                            and src_outline.order_index is not None
+                            else src_number
                         )
-                        db.add(outline)
-                        await db.flush()
-                        new_outline_ids.append(outline.id)
-                        new_sub_indexes.append(1)
+                        if src_outline is not None:
+                            later_outlines = (
+                                await _select_fresh(
+                                    db,
+                                    select(Outline)
+                                    .where(
+                                        Outline.project_id == src.project_id,
+                                        Outline.order_index > base_order,
+                                    )
+                                    .order_by(Outline.order_index.desc()),
+                                )
+                            ).scalars().all()
+                            for outline in later_outlines:
+                                outline.order_index = int(outline.order_index) + delta
+                            shifted_outlines_count = len(later_outlines)
+                            src_outline.title = parts[0].title
+
+                        for index in range(1, len(parts)):
+                            part = parts[index]
+                            outline = Outline(
+                                project_id=src.project_id,
+                                title=part.title,
+                                content="",
+                                order_index=base_order + index,
+                                volume_id=(
+                                    src_outline.volume_id
+                                    if src_outline is not None
+                                    else src.volume_id
+                                ),
+                            )
+                            db.add(outline)
+                            await db.flush()
+                            new_outline_ids.append(outline.id)
+                            new_sub_indexes.append(1)
 
             # 步骤 C：更新原章并插入新分章。
             src.title = parts[0].title

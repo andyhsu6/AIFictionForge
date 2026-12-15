@@ -582,16 +582,16 @@ class ProjectAgentToolRegistry:
                     Outline.project_id == self.project.id,
                 )
             )
-            outline = result.scalar_one_or_none()
-            if outline:
-                return outline
+            return result.scalar_one_or_none()
         result = await self.db.execute(
-            select(Outline).where(
+            select(Outline)
+            .where(
                 Outline.project_id == self.project.id,
                 Outline.order_index == chapter.chapter_number,
             )
+            .order_by(Outline.id)
         )
-        return result.scalar_one_or_none()
+        return result.scalars().first()
 
     @staticmethod
     def _outline_structure(outline: Outline) -> dict[str, Any]:

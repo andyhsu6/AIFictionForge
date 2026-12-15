@@ -275,7 +275,7 @@ class ImportExportService:
             outline_ids = [ch.outline_id for ch in chapters if ch.outline_id]
             if outline_ids:
                 outline_result = await db.execute(
-                    select(Outline).where(Outline.id.in_(outline_ids))
+                    select(Outline).where(Outline.project_id == project_id, Outline.id.in_(outline_ids))
                 )
                 outlines = outline_result.scalars().all()
                 outline_mapping = {ol.id: ol.title for ol in outlines}

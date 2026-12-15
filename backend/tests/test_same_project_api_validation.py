@@ -44,7 +44,13 @@ FRONTEND_LOCALES = REPO_BACKEND.parent / "frontend/src/locales"
 CHAR_NOT_IN_PROJECT = "validation.character_not_in_project"
 REL_TYPE_NOT_IN_PROJECT = "validation.relationship_type_not_in_project"
 ORG_NOT_IN_PROJECT = "validation.organization_not_in_project"
-NEW_CODES = (CHAR_NOT_IN_PROJECT, REL_TYPE_NOT_IN_PROJECT, ORG_NOT_IN_PROJECT)
+OUTLINE_NOT_IN_PROJECT = "validation.outline_not_in_project"
+NEW_CODES = (
+    CHAR_NOT_IN_PROJECT,
+    REL_TYPE_NOT_IN_PROJECT,
+    ORG_NOT_IN_PROJECT,
+    OUTLINE_NOT_IN_PROJECT,
+)
 
 
 @pytest.fixture

@@ -141,9 +141,13 @@ async def find_outline(db: AsyncSession, project_id: str, arguments: dict[str, A
         if order_index is not None and row.order_index != order_index:
             raise ValueError("outline_id 与 order_index 指向不同大纲")
         return row
-    row = (await db.execute(select(Outline).where(
-        Outline.project_id == project_id, Outline.order_index == order_index
-    ))).scalar_one_or_none()
+    row = (
+        await db.execute(
+            select(Outline)
+            .where(Outline.project_id == project_id, Outline.order_index == order_index)
+            .order_by(Outline.id)
+        )
+    ).scalars().first()
     if row is None:
         raise ValueError("当前项目中未找到指定大纲")
     return row

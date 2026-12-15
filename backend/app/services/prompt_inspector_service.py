@@ -206,14 +206,22 @@ async def _load_outline_for_chapter(
     db: AsyncSession, chapter: Chapter
 ) -> Optional[Outline]:
     if chapter.outline_id:
-        result = await db.execute(select(Outline).where(Outline.id == chapter.outline_id))
-    else:
         result = await db.execute(
-            select(Outline)
-            .where(Outline.project_id == chapter.project_id)
-            .where(Outline.order_index == chapter.chapter_number)
+            select(Outline).where(
+                Outline.id == chapter.outline_id,
+                Outline.project_id == chapter.project_id,
+            )
         )
-    return result.scalar_one_or_none()
+        return result.scalar_one_or_none()
+    result = await db.execute(
+        select(Outline)
+        .where(
+            Outline.project_id == chapter.project_id,
+            Outline.order_index == chapter.chapter_number,
+        )
+        .order_by(Outline.id)
+    )
+    return result.scalars().first()
 
 
 async def _load_characters(db: AsyncSession, project_id: str) -> list[Character]:

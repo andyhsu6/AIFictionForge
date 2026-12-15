@@ -369,6 +369,7 @@
     "outline_import_mode": "Import mode must be append or merge",
     "outline_mode_single_create_blocked": "This project is in {{outline_mode}} mode; one-to-one creation is not supported. Please use the expand feature instead.",
     "outline_mode_unsupported": "Unsupported mode: {{mode}}",
+    "outline_not_in_project": "The outline does not belong to this project",
     "outline_plan_list_empty": "The chapter plan list cannot be empty",
     "password_too_short": "Password must be at least 6 characters",
     "plugin_config_json_invalid": "Invalid config JSON format: {{error}}",
