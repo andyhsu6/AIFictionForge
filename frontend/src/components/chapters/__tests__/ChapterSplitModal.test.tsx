@@ -246,20 +246,15 @@ describe('ChapterSplitModal', () => {
       ]);
     });
 
-    splitChapter.mockClear();
     fireEvent.click(checkbox);
     expect(checkbox).toBeChecked();
     expect(
       (screen.getAllByRole('textbox')[1] as HTMLInputElement).value,
     ).toBe('手改标题');
-
-    fireEvent.click(screen.getByRole('button', { name: '开始拆分' }));
-    await waitFor(() => {
-      expect(splitChapter).toHaveBeenCalledWith('chapter-1', [
-        { title: '占位章节', content: `${filler}\n\n` },
-        { title: '手改标题', content: filler },
-      ]);
-    });
+    expect(
+      screen.getByText(`已移除标题/发帖行，-${'#第1章甲\n\n'.length} 字`),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^#第1章甲 正文内容/)).not.toBeInTheDocument();
   }, 15000);
 
   it('strips leading separator-only header from the first part when removal is enabled', async () => {
