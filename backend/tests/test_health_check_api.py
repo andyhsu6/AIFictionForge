@@ -1557,6 +1557,320 @@ async def test_quick_character_not_in_library_carries_names(harness):
     assert item["params"]["names"]
 
 
+async def _seed_character_window(
+    session_factory,
+    *,
+    written_numbers: list[int],
+    unwritten_numbers: Optional[list[int]] = None,
+    focus: Optional[dict[int, list[str]]] = None,
+    character_names: tuple[str, ...] = ("占位角色甲",),
+) -> None:
+    """写入指定已写/未写章并按章号注入 1-N 角色聚焦与角色库。"""
+    await _seed_project(
+        session_factory,
+        chapters=[(number, "占位正文。") for number in written_numbers]
+        + [(number, "") for number in (unwritten_numbers or [])],
+    )
+    async with session_factory() as db:
+        rows = (
+            await db.execute(select(Chapter).where(Chapter.project_id == PROJECT_ID))
+        ).scalars().all()
+        for row in rows:
+            names = (focus or {}).get(int(row.chapter_number))
+            if names is not None:
+                row.expansion_plan = json.dumps(
+                    {"character_focus": names}, ensure_ascii=False
+                )
+        for name in character_names:
+            db.add(Character(project_id=PROJECT_ID, name=name))
+        await db.commit()
+
+
+async def test_character_window_ignores_early_written_missing_focus(harness):
+    await _seed_character_window(
+        harness.session_factory,
+        written_numbers=list(range(1, 11)),
+        focus={number: ["占位角色甲"] for number in range(2, 11)},
+    )
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    assert _find(payload, "characters.focus_missing") is None
+    item = _find(payload, "characters.ok")
+    assert item is not None and item["severity"] == "green"
+    assert item["params"]["chapter_number"] == 10
+    assert item["params"]["matched"] == 1
+    assert item["params"]["total"] == 1
+
+
+async def test_character_window_catches_recent_written_missing_focus(harness):
+    await _seed_character_window(
+        harness.session_factory,
+        written_numbers=list(range(1, 11)),
+        focus={number: ["占位角色甲"] for number in range(1, 11) if number != 8},
+    )
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "characters.focus_missing")
+    assert item is not None and item["severity"] == "yellow"
+    assert item["params"]["chapter_number"] == 8
+    assert item["evidence"]["chapter_number"] == 8
+    assert "open=plan" in item["action_path"]
+
+
+async def test_character_window_prioritizes_unwritten_and_ignores_early_written(harness):
+    await _seed_character_window(
+        harness.session_factory,
+        written_numbers=list(range(1, 11)),
+        unwritten_numbers=[11],
+        focus={
+            number: ["占位角色甲"]
+            for number in range(1, 11)
+            if number not in (1, 9)
+        },
+    )
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "characters.focus_missing")
+    assert item is not None and item["severity"] == "yellow"
+    assert item["params"]["chapter_number"] == 11
+    assert item["evidence"]["chapter_number"] == 11
+
+
+async def test_character_window_all_unmatched_vs_partial_matched(harness):
+    await _seed_character_window(
+        harness.session_factory,
+        written_numbers=list(range(1, 11)),
+        unwritten_numbers=[11],
+        focus={
+            **{number: ["占位角色甲"] for number in range(1, 10)},
+            10: ["新角色乙", "新角色丙"],
+            11: ["新角色甲", "新角色乙"],
+        },
+    )
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "characters.not_in_library")
+    assert item is not None and item["severity"] == "yellow"
+    assert item["params"]["chapter_number"] == 11
+    assert item["evidence"]["chapter_number"] == 11
+    assert item["evidence"]["names"] == ["新角色甲", "新角色乙", "新角色丙"]
+    assert item["evidence"]["more_names"] == 0
+    assert item["params"]["names"] == "新角色甲、新角色乙、新角色丙"
+
+    async with harness.session_factory() as db:
+        rows = (
+            await db.execute(
+                select(Chapter).where(
+                    Chapter.project_id == PROJECT_ID,
+                    Chapter.chapter_number.in_([10, 11]),
+                )
+            )
+        ).scalars().all()
+        for row in rows:
+            row.expansion_plan = json.dumps(
+                {
+                    "character_focus": (
+                        ["占位角色甲", "新角色丙"]
+                        if int(row.chapter_number) == 10
+                        else ["占位角色甲", "新角色乙"]
+                    )
+                },
+                ensure_ascii=False,
+            )
+        await db.commit()
+
+    async with harness.client() as client:
+        payload_ok = await _quick(client)
+
+    assert _find(payload_ok, "characters.not_in_library") is None
+    assert _find(payload_ok, "characters.focus_missing") is None
+    ok_item = _find(payload_ok, "characters.ok")
+    assert ok_item is not None and ok_item["severity"] == "green"
+    assert ok_item["params"]["chapter_number"] == 10
+    assert ok_item["params"]["matched"] == 1
+    assert ok_item["params"]["total"] == 2
+
+
+async def test_character_window_one_to_one_batch_outline_lookup(harness):
+    await _seed_project(
+        harness.session_factory,
+        chapters=[(number, "占位正文。") for number in range(1, 7)]
+        + [(7, "")],
+    )
+    async with harness.session_factory() as db:
+        project = await db.get(Project, PROJECT_ID)
+        project.outline_mode = "one-to-one"
+        db.add(Character(project_id=PROJECT_ID, name="占位角色甲"))
+        # 重复 order_index=2：契约只要求不抛 MultipleResultsFound，
+        # 具体命中行由 uuid 字典序决定，故两行结构保持一致。
+        db.add(
+            Outline(
+                project_id=PROJECT_ID,
+                title="占位大纲2甲",
+                order_index=2,
+                structure=json.dumps({"characters": ["占位角色甲"]}, ensure_ascii=False),
+            )
+        )
+        db.add(
+            Outline(
+                project_id=PROJECT_ID,
+                title="占位大纲2乙",
+                order_index=2,
+                structure=json.dumps({"characters": ["占位角色甲"]}, ensure_ascii=False),
+            )
+        )
+        for number in (3, 4, 5):
+            db.add(
+                Outline(
+                    project_id=PROJECT_ID,
+                    title=f"占位大纲{number}",
+                    order_index=number,
+                    structure=json.dumps(
+                        {"characters": ["占位角色甲"]}, ensure_ascii=False
+                    ),
+                )
+            )
+        # order_index=6 的全未命中行与通过 outline_id 绑定的命中行同时存在。
+        db.add(
+            Outline(
+                project_id=PROJECT_ID,
+                title="占位大纲6",
+                order_index=6,
+                structure=json.dumps({"characters": ["占位角色乙"]}, ensure_ascii=False),
+            )
+        )
+        bound = Outline(
+            project_id=PROJECT_ID,
+            title="占位绑定大纲",
+            order_index=60,
+            structure=json.dumps({"characters": ["占位角色甲"]}, ensure_ascii=False),
+        )
+        db.add(bound)
+        await db.flush()
+        chapter_six = (
+            await db.execute(
+                select(Chapter).where(
+                    Chapter.project_id == PROJECT_ID, Chapter.chapter_number == 6
+                )
+            )
+        ).scalar_one()
+        chapter_six.outline_id = bound.id
+        db.add(
+            Outline(
+                project_id=PROJECT_ID,
+                title="占位大纲7",
+                order_index=7,
+                structure=json.dumps({"characters": ["占位角色甲"]}, ensure_ascii=False),
+            )
+        )
+        await db.commit()
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    assert _find(payload, "characters.not_in_library") is None
+    assert _find(payload, "characters.focus_missing") is None
+    item = _find(payload, "characters.ok")
+    assert item is not None and item["severity"] == "green"
+    assert item["params"]["chapter_number"] == 6
+    assert item["params"]["matched"] == 1
+    assert item["params"]["total"] == 1
+
+
+async def test_character_window_ignores_foreign_outline_id(harness):
+    """跨项目 `outline_id` 不得命中他项目大纲结构（窗口查询必须带 project_id 过滤）。"""
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    async with harness.session_factory() as db:
+        project = await db.get(Project, PROJECT_ID)
+        project.outline_mode = "one-to-one"
+        db.add(
+            Project(
+                id="proj-placeholder-foreign",
+                user_id=USER_ID,
+                title="占位他项目",
+            )
+        )
+        db.add(Character(project_id=PROJECT_ID, name="占位角色甲"))
+        foreign = Outline(
+            project_id="proj-placeholder-foreign",
+            title="占位他项目大纲",
+            order_index=1,
+            structure=json.dumps({"characters": ["占位角色甲"]}, ensure_ascii=False),
+        )
+        db.add(foreign)
+        await db.flush()
+        chapter = (
+            await db.execute(select(Chapter).where(Chapter.project_id == PROJECT_ID))
+        ).scalar_one()
+        chapter.outline_id = foreign.id
+        await db.commit()
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    assert _find(payload, "characters.not_in_library") is None
+    item = _find(payload, "characters.focus_missing")
+    assert item is not None and item["params"]["chapter_number"] == 1
+
+
+async def test_character_window_ok_falls_back_to_earliest_unwritten(harness):
+    """冷启动无正文时，`characters.ok` 代表章回退到最早待写章且 matched/total 精确。"""
+    await _seed_character_window(
+        harness.session_factory,
+        written_numbers=[],
+        unwritten_numbers=[1, 2],
+        focus={1: ["占位角色甲", "占位角色乙"], 2: ["占位角色甲"]},
+    )
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    assert _find(payload, "characters.focus_missing") is None
+    assert _find(payload, "characters.not_in_library") is None
+    item = _find(payload, "characters.ok")
+    assert item is not None and item["severity"] == "green"
+    assert item["params"]["chapter_number"] == 1
+    assert item["params"]["matched"] == 1
+    assert item["params"]["total"] == 2
+
+
+async def test_character_window_not_in_library_caps_names_and_reports_more(harness):
+    """跨章聚合缺失名：主章优先、去重、前 5 个 + `more_names`。"""
+    await _seed_character_window(
+        harness.session_factory,
+        written_numbers=[1],
+        unwritten_numbers=[2],
+        focus={
+            2: ["占位新角甲", "占位新角乙", "占位新角丙", "占位新角丁"],
+            1: ["占位新角戊", "占位新角己", "占位新角庚", "占位新角辛"],
+        },
+    )
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "characters.not_in_library")
+    assert item is not None and item["severity"] == "yellow"
+    assert item["params"]["chapter_number"] == 2
+    assert item["evidence"]["names"] == [
+        "占位新角甲",
+        "占位新角乙",
+        "占位新角丙",
+        "占位新角丁",
+        "占位新角戊",
+    ]
+    assert item["evidence"]["more_names"] == 3
+    assert item["params"]["names"] == "占位新角甲、占位新角乙、占位新角丙、占位新角丁、占位新角戊"
+
+
 async def test_quick_prompt_anomalies_become_info_with_pairs_and_inspector(
     harness, monkeypatch
 ):
@@ -1743,9 +2057,9 @@ async def test_quick_oversized_thresholds_and_bounds(harness):
     await _seed_project(harness.session_factory)
 
     cases = [
-        (15_000, None),
-        (15_001, ("yellow", 15_000)),
-        (50_000, ("yellow", 15_000)),
+        (12_000, None),
+        (12_001, ("yellow", 12_000)),
+        (50_000, ("yellow", 12_000)),
         (50_001, ("red", 50_000)),
     ]
     async with harness.client() as client:
