@@ -405,7 +405,6 @@
     "verification_code_scene": "不支持的验证码场景",
     "volume_assign_empty": "请至少选择一个大纲、章节或序号区间",
     "volume_assign_invalid_range": "序号区间不合法，请确认起始值不大于结束值",
-    "volume_profile_cannot_be_default": "分卷画像只作用于其章节区间，不能设为项目默认风格",
     "volume_project_mismatch": "分卷或条目不属于当前项目",
     "volume_reorder_mismatch": "排序列表必须包含项目全部分卷，请刷新后重试",
     "wizard_fields_missing": "{{fields}} 是必需的参数"

@@ -56,30 +56,6 @@ export function groupByVolume<T extends { volume_id?: string | null }>(
   return groups;
 }
 
-export interface StyleVolumeRange {
-  start_chapter: number;
-  end_chapter: number;
-}
-
-/**
- * 把项目分卷的章节区间映射为文笔画像「分卷区间」。
- * 无章节的空卷被过滤；按 `order_index` 排序后逐卷取 `start..end`。
- */
-export function buildStyleVolumeRangesFromVolumes(volumes: Volume[]): StyleVolumeRange[] {
-  return [...volumes]
-    .sort((a, b) => a.order_index - b.order_index || a.volume_number - b.volume_number)
-    .filter(
-      (volume) =>
-        typeof volume.start_chapter_number === 'number' &&
-        typeof volume.end_chapter_number === 'number' &&
-        volume.end_chapter_number >= volume.start_chapter_number,
-    )
-    .map((volume) => ({
-      start_chapter: volume.start_chapter_number as number,
-      end_chapter: volume.end_chapter_number as number,
-    }));
-}
-
 /** 折叠分组标题：第 N 卷《卷名》 */
 export function volumeGroupLabel(
   translate: (key: string, options?: Record<string, unknown>) => string,

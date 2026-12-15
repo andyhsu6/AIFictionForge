@@ -51,9 +51,6 @@ import type {
   WritingStyleUpdate,
   StyleProfileReextractRequest,
   StyleProfileReextractResult,
-  VolumeProfileGenerateRequest,
-  VolumeProfileGenerateResult,
-  VolumeProfileListResponse,
   PresetStyle,
   WritingStyleListResponse,
   APIKeyPreset,
@@ -1019,24 +1016,6 @@ export const writingStyleApi = {
       payload,
     ),
 
-  // 分卷画像（计划 §13-3）：列出 / 生成（dry_run=true 只预览）/ 删除
-  getVolumes: (projectId: string) =>
-    api.get<unknown, VolumeProfileListResponse>(
-      `/writing-styles/project/${projectId}/profile/volumes`,
-    ),
-
-  createVolumes: (projectId: string, payload: VolumeProfileGenerateRequest) =>
-    api.post<unknown, VolumeProfileGenerateResult>(
-      `/writing-styles/project/${projectId}/profile/volumes`,
-      payload,
-    ),
-
-  // force=true 才能删除已被手动编辑（profile_edited）的卷画像，否则后端返回 409
-  deleteVolume: (projectId: string, index: number, force = false) =>
-    api.delete<unknown, void>(
-      `/writing-styles/project/${projectId}/profile/volumes/${index}`,
-      force ? { params: { force: true } } : undefined,
-    ),
 };
 
 export const polishApi = {
