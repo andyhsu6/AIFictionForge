@@ -1,9 +1,12 @@
 """issue #242 P0：拆书导入世界设定抽取校验与模板（无网络、无 AI）。"""
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 
+import app.services.book_import_service as bis
 from app.services.book_import_service import (
+    BookImportService,
     _clean_extracted_world_values,
     _render_existing_world,
 )
@@ -132,3 +135,202 @@ def test_embedded_not_mentioned_does_not_bypass_evidence():
     payload["evidence"].pop("rules")
     with pytest.raises(ValueError, match="不得在段落中夹带"):
         validate_world_building_extraction(payload, _chapters())
+
+
+def test_normalize_strips_trailing_not_mentioned_clause_and_passes():
+    payload = _valid_payload()
+    payload["time_period"] = (
+        "占位城所在的当代都市现代社会，城市公共交通与写字楼通勤体系高度发达，具体年份原文未提及。"
+    )
+    payload["location"] = WORLD_EXTRACTION_NOT_MENTIONED
+    payload["atmosphere"] = WORLD_EXTRACTION_NOT_MENTIONED
+    payload["rules"] = WORLD_EXTRACTION_NOT_MENTIONED
+    payload["evidence"] = {
+        "time_period": [
+            {"chapter": 1, "quote": "清晨闹钟还没响，地铁站挤满上班族"}
+        ]
+    }
+    chapters = [
+        SimpleNamespace(
+            chapter_number=1,
+            content="清晨闹钟还没响，地铁站挤满上班族，占位城开启新一天。",
+        )
+    ]
+
+    validate_world_building_extraction(payload, chapters)
+
+    assert "原文未提及" not in payload["time_period"]
+    assert "当代都市" in payload["time_period"]
+
+
+def test_normalize_only_not_mentioned_variant_collapses_to_marker():
+    payload = {
+        "time_period": "具体年代原文未提及。",
+        "location": WORLD_EXTRACTION_NOT_MENTIONED,
+        "atmosphere": WORLD_EXTRACTION_NOT_MENTIONED,
+        "rules": WORLD_EXTRACTION_NOT_MENTIONED,
+        "evidence": {},
+    }
+
+    validate_world_building_extraction(payload, _chapters())
+
+    assert payload["time_period"] == WORLD_EXTRACTION_NOT_MENTIONED
+
+
+def test_normalize_still_rejects_missing_evidence_after_strip():
+    payload = _valid_payload()
+    payload["time_period"] = (
+        "占位城所在的当代都市现代社会，城市公共交通与写字楼通勤体系高度发达，具体年份原文未提及。"
+    )
+    payload["evidence"] = {}
+
+    with pytest.raises(ValueError, match="缺少 evidence"):
+        validate_world_building_extraction(payload, _chapters())
+
+
+def test_world_building_extraction_uses_low_reasoning_and_no_hardcoded_max_tokens(monkeypatch):
+    async def fake_get_template(name, user_id=None, db=None):
+        return PromptService.WORLD_BUILDING_EXTRACTION
+
+    async def fake_generation_language(db, user_id, content_language=None):
+        return "zh"
+
+    monkeypatch.setattr(PromptService, "get_template", staticmethod(fake_get_template))
+    monkeypatch.setattr(bis, "resolve_user_generation_language", fake_generation_language)
+
+    calls: list[dict] = []
+    payload = _valid_payload()
+
+    class _FakeAI:
+        default_model = "stub-model"
+
+        async def resolve_full_book_budget_chars(self, model_name=None):
+            return 200000
+
+        async def call_with_json_retry(self, **kwargs):
+            calls.append(kwargs)
+            validator = kwargs.get("validator")
+            if validator:
+                validator(payload)
+            return payload
+
+    project = SimpleNamespace(
+        title="占位书名",
+        genre="占位类型",
+        theme="占位主题",
+        description="占位简介",
+        world_time_period="",
+        world_location="",
+        world_atmosphere="",
+        world_rules="",
+        ai_world_profile_snapshot=None,
+        world_facts=None,
+    )
+
+    chapters = [
+        SimpleNamespace(
+            chapter_number=1,
+            title="第1章 占位",
+            content=CHAPTER_TEXT,
+            summary=None,
+        )
+    ]
+
+    async def run():
+        return await BookImportService()._generate_world_building_from_project(
+            db=None,
+            user_id="user-1",
+            project=project,
+            ai_service=_FakeAI(),
+            chapters=chapters,
+            extraction_mode=True,
+        )
+
+    updated = asyncio.run(run())
+
+    assert updated == 1
+    assert len(calls) == 1
+    kwargs = calls[0]
+    assert kwargs.get("reasoning_effort") == "low"
+    assert "max_tokens" not in kwargs
+    assert kwargs.get("validator_max_retries") == 0
+
+
+def test_world_building_validation_failure_uses_lightweight_json_repair_instead_of_resending_fulltext(monkeypatch):
+    async def fake_get_template(name, user_id=None, db=None):
+        return PromptService.WORLD_BUILDING_EXTRACTION
+
+    async def fake_generation_language(db, user_id, content_language=None):
+        return "zh"
+
+    monkeypatch.setattr(PromptService, "get_template", staticmethod(fake_get_template))
+    monkeypatch.setattr(bis, "resolve_user_generation_language", fake_generation_language)
+
+    long_content = CHAPTER_TEXT + ("占" * 50000)
+    chapters = [
+        SimpleNamespace(
+            chapter_number=1,
+            title="第1章 占位",
+            content=long_content,
+            summary=None,
+        )
+    ]
+    bad_candidate = {
+        "time_period": "过短",
+        "location": WORLD_EXTRACTION_NOT_MENTIONED,
+        "atmosphere": WORLD_EXTRACTION_NOT_MENTIONED,
+        "rules": WORLD_EXTRACTION_NOT_MENTIONED,
+        "evidence": {},
+    }
+    fixed_payload = _valid_payload()
+    calls: list[dict] = []
+
+    class _FakeAI:
+        default_model = "stub-model"
+
+        async def resolve_full_book_budget_chars(self, model_name=None):
+            return 200000
+
+        async def call_with_json_retry(self, **kwargs):
+            calls.append(kwargs)
+            validator = kwargs.get("validator")
+            if len(calls) == 1:
+                try:
+                    validator(bad_candidate)
+                except ValueError as exc:
+                    raise ValueError(f"校验失败: {exc}") from exc
+                raise AssertionError("首个候选应当校验失败")
+            if validator:
+                validator(fixed_payload)
+            return fixed_payload
+
+    project = SimpleNamespace(
+        title="占位书名",
+        genre="占位类型",
+        theme="占位主题",
+        description="占位简介",
+        world_time_period="",
+        world_location="",
+        world_atmosphere="",
+        world_rules="",
+        ai_world_profile_snapshot=None,
+        world_facts=None,
+    )
+
+    async def run():
+        return await BookImportService()._generate_world_building_from_project(
+            db=None,
+            user_id="user-1",
+            project=project,
+            ai_service=_FakeAI(),
+            chapters=chapters,
+            extraction_mode=True,
+        )
+
+    updated = asyncio.run(run())
+
+    assert updated == 1
+    assert len(calls) == 2
+    assert len(calls[0]["prompt"]) > 40000
+    assert len(calls[1]["prompt"]) < 5000
+    assert calls[1].get("reasoning_effort") == "low"

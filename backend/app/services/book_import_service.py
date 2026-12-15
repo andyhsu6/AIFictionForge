@@ -2831,6 +2831,32 @@ class BookImportService:
 
         return generated_world, generated_entities
 
+    async def _repair_world_building_json(
+        self,
+        *,
+        ai_service: AIService,
+        candidate: dict[str, Any],
+        error_message: str,
+        chapters: list[Any],
+    ) -> dict[str, Any]:
+        """基于候选 JSON 与校验报错做轻量局部修复（不重发全书正文）。"""
+        repair_prompt = (
+            "以下小说世界观抽取 JSON 未通过校验，请只修正报错指出的问题并返回完整 JSON 对象，"
+            "不要输出 markdown 或解释文字，不得编造原文未出现的信息。\n"
+            f"校验错误：{error_message}\n"
+            f"候选 JSON：\n{json.dumps(candidate, ensure_ascii=False)}"
+        )
+        repaired = await ai_service.call_with_json_retry(
+            prompt=repair_prompt,
+            max_retries=1,
+            temperature=0.1,
+            expected_type="object",
+            validator=lambda data: validate_world_building_extraction(data, chapters or []),
+            validator_max_retries=0,
+            reasoning_effort="low",
+        )
+        return repaired if isinstance(repaired, dict) else {}
+
     async def _generate_world_building_from_project(
         self,
         *,
@@ -2903,17 +2929,39 @@ class BookImportService:
             await _notify("🌍 AI正在生成世界观...", 0.3, code="import.progress.worldAiGenerating")
             call_kwargs: dict[str, Any] = {}
             validator = validate_world_building
+            max_retries = 3
+            last_candidate: dict[str, Any] = {}
             if extraction_mode:
-                validator = lambda data: validate_world_building_extraction(data, chapters or [])
-                # 抽取要稳定复述原文：低温度，并给足输出预算（四字段 + 证据）。
-                call_kwargs = {"temperature": 0.2, "max_tokens": 8000}
-            world_data = await ai_service.call_with_json_retry(
-                prompt=prompt,
-                max_retries=3,
-                expected_type="object",
-                validator=validator,
-                **call_kwargs,
-            )
+                def _validate_extraction(data: Any) -> None:
+                    last_candidate["data"] = data
+                    validate_world_building_extraction(data, chapters or [])
+
+                validator = _validate_extraction
+                # 抽取要稳定复述原文：低温度 + 低思考预算，由轻量 JSON 修复兜底。
+                call_kwargs = {
+                    "temperature": 0.2,
+                    "reasoning_effort": "low",
+                    "validator_max_retries": 0,
+                }
+                max_retries = 2
+            try:
+                world_data = await ai_service.call_with_json_retry(
+                    prompt=prompt,
+                    max_retries=max_retries,
+                    expected_type="object",
+                    validator=validator,
+                    **call_kwargs,
+                )
+            except ValueError as exc:
+                if extraction_mode and isinstance(last_candidate.get("data"), dict):
+                    world_data = await self._repair_world_building_json(
+                        ai_service=ai_service,
+                        candidate=last_candidate["data"],
+                        error_message=str(exc),
+                        chapters=chapters or [],
+                    )
+                else:
+                    raise
             if not isinstance(world_data, dict):
                 return 0
 
