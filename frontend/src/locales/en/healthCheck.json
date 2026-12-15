@@ -7,6 +7,7 @@
     "exempt_terms": "Allow for this book",
     "help_me_fix": "Let AI draft a fix",
     "open_chapters": "Add the cast",
+    "open_chapters_analysis": "Run plot analysis",
     "open_characters": "Open characters",
     "open_lexicon_config": "Open lexicon config",
     "open_outline": "Write an outline",
@@ -56,6 +57,7 @@
       "custom_writing_style": "Current: built-in preset style",
       "lexicon_rules": "Missing: genre rules",
       "outline": "Missing: outline",
+      "stale_style_profile": "Stale style profile",
       "world_setting": "Missing: world setting",
       "writing_style": "Missing: default style"
     },
@@ -72,6 +74,12 @@
     }
   },
   "items": {
+    "analysis": {
+      "coverage_lagging": {
+        "hint": "{{missing}} written chapters are still unanalysed, so foreshadow tracking and story memory lag behind your latest draft",
+        "title": "Plot analysis is lagging: {{analyzed}} / {{written}} chapters analysed"
+      }
+    },
     "ban_zone": {
       "near_limit": {
         "hint": "Anything longer will be cut off",
@@ -171,6 +179,12 @@
         "title": "No world setting yet"
       }
     },
+    "style": {
+      "profile_stale": {
+        "hint": "Your style profile only sampled up to chapter {{sampled_max_chapter}}, while you have drafted through chapter {{max_written_chapter}} ({{written_chapters}} written); consider re-extracting it to match your recent voice",
+        "title": "Writing-style profile lags behind recent chapters"
+      }
+    },
     "world_fields": {
       "truncated": {
         "hint": "Only the first {{limit}} chars of each field reach chapter prompts; trim these settings so the tail stays visible",
@@ -200,6 +214,8 @@
     "rerun": "Run again",
     "running": "Checking…",
     "stats": {
+      "analyzed": "Chapters analysed",
+      "analyzedValue": "{{analyzed}} / {{written}}",
       "banZone": "Writing bounds",
       "banZoneValue": "{{used}} / {{limit}} chars",
       "overlays": "Active writing rules",

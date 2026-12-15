@@ -274,8 +274,15 @@ async def _inspect_chapter_generation(
     outline = await _load_outline_for_chapter(db, chapter)
 
     style_content = await _resolve_project_style_content(
-        db, project, chapter.chapter_number, req.style_id, user_id
+        db,
+        project,
+        chapter.chapter_number,
+        req.style_id,
+        user_id,
+        use_project_default=True,
     )
+    if req.style_id is None and (style_content or "").strip():
+        notes.append("style_fallback_to_project_default")
     styled = await append_project_style_anchors(
         db,
         project=project,

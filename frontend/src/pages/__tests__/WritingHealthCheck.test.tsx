@@ -25,6 +25,7 @@ import WritingHealthCheck from '../WritingHealthCheck';
 const stats = {
   written_chapters: 1,
   total_chapters: 1,
+  analyzed_chapters: 1,
   ban_zone_used: 0,
   ban_zone_limit: 100,
   world_rules_chars: 0,
@@ -238,6 +239,133 @@ describe('WritingHealthCheck', () => {
 
     fireEvent.click(screen.getByText('技术详情 (1)'));
     expect(await screen.findByText('有内容被重复塞进了提示词')).toBeInTheDocument();
+  });
+
+  it('renders the analyzed chapters statistic card', async () => {
+    render(
+      <MemoryRouter initialEntries={['/project/p1/health-check']}>
+        <App>
+          <ThemeProvider>
+            <Routes>
+              <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+            </Routes>
+          </ThemeProvider>
+        </App>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('已分析章数')).toBeInTheDocument();
+    expect(screen.getByText('1 / 1 章')).toBeInTheDocument();
+  });
+
+  it('renders coverage lagging and stale profile items in the main list', async () => {
+    healthCheckApiMock.quick.mockResolvedValueOnce({
+      overall_status: 'yellow',
+      mode: 'normal',
+      items: [
+        {
+          code: 'analysis.coverage_lagging',
+          severity: 'yellow',
+          params: { analyzed: 4, written: 8, missing: 4 },
+          source: 'quick',
+          evidence: {
+            ...evidence,
+            chapters: [
+              { chapter_id: 'c8', chapter_number: 8, title: '占位章节8', hit_count: 0, char_count: 100, samples: [] },
+              { chapter_id: 'c7', chapter_number: 7, title: '占位章节7', hit_count: 0, char_count: 100, samples: [] },
+            ],
+            more_chapters: 2,
+          },
+          action_code: 'actions.open_chapters_analysis',
+          action_path: 'chapters',
+        },
+        {
+          code: 'style.profile_stale',
+          severity: 'info',
+          params: { sampled_max_chapter: 5, max_written_chapter: 25, written_chapters: 25 },
+          source: 'quick',
+          evidence: { ...evidence, block_keys: [], missing_target: 'stale_style_profile' },
+          action_code: 'actions.open_writing_styles',
+          action_path: 'writing-styles',
+        },
+        {
+          code: 'characters.ok',
+          severity: 'green',
+          params: { chapter_number: 1, matched: 1, total: 1 },
+          source: 'quick',
+          evidence,
+        },
+      ],
+      stats,
+      notes: [],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/project/p1/health-check']}>
+        <App>
+          <ThemeProvider>
+            <Routes>
+              <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+            </Routes>
+          </ThemeProvider>
+        </App>
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByText('剧情分析进度滞后：已分析 4 / 8 章'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('仍有 4 章未做剧情分析，伏笔追踪和前文记忆召回会落后于最新正文'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('文笔画像采样已落后于近期进度')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        '当前画像只采样到第 5 章，目前已写到第 25 章（共 25 章），建议重抽以贴合近期写法',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/技术详情/)).not.toBeInTheDocument();
+
+    cleanup();
+    healthCheckApiMock.quick.mockResolvedValueOnce({
+      overall_status: 'green',
+      mode: 'normal',
+      items: [
+        {
+          code: 'style.profile_stale',
+          severity: 'info',
+          params: { sampled_max_chapter: 5, max_written_chapter: 25, written_chapters: 25 },
+          source: 'quick',
+          evidence: { ...evidence, block_keys: [], missing_target: 'stale_style_profile' },
+          action_code: 'actions.open_writing_styles',
+          action_path: 'writing-styles',
+        },
+        {
+          code: 'characters.ok',
+          severity: 'green',
+          params: { chapter_number: 1, matched: 1, total: 1 },
+          source: 'quick',
+          evidence,
+        },
+      ],
+      stats,
+      notes: [],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/project/p1/health-check']}>
+        <App>
+          <ThemeProvider>
+            <Routes>
+              <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+            </Routes>
+          </ThemeProvider>
+        </App>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('状态良好')).toBeInTheDocument();
+    expect(screen.getByText('文笔画像采样已落后于近期进度')).toBeInTheDocument();
   });
 
   it('passes deep item action paths through so each card links to its own scope page', async () => {

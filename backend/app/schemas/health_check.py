@@ -42,6 +42,7 @@ EvidenceMissingTarget = Literal[
     "characters",
     "outline",
     "custom_writing_style",
+    "stale_style_profile",
 ]
 EvidenceReason = Literal["inspector_error"]
 WorldFieldKey = Literal["world_time_period", "world_location", "world_atmosphere"]
@@ -145,6 +146,8 @@ class HealthCheckEvidence(BaseModel):
 #: 设定类（setup.* / lexicon.rules_not_enabled）只要求定位符 missing_target。
 REQUIRED_EVIDENCE_FIELDS: dict[str, tuple[str, ...]] = {
     "chapters.oversized": ("chapters",),
+    "analysis.coverage_lagging": ("chapters",),
+    "style.profile_stale": ("missing_target",),
     "lexicon.genre_hits": ("chapters", "terms"),
     "lexicon.style_warnings": ("chapters",),
     "lexicon.script_mixed": ("chapters",),
@@ -242,6 +245,7 @@ class HealthCheckStats(BaseModel):
 
     written_chapters: int = 0
     total_chapters: int = 0
+    analyzed_chapters: int = 0
     ban_zone_used: int = 0
     ban_zone_limit: int = 100
     world_rules_chars: int = 0

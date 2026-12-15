@@ -148,6 +148,7 @@
       "resume_block_not_modeled": "续写衔接区块未纳入逐块透视，字数统计可能略低于实发",
       "segment_budget_assumed": "分段处理预算按默认值估算，未使用真实窗口",
       "selection_defaulted_to_placeholder": "未选择原文片段，局部续写使用占位选中文本",
+      "style_fallback_to_project_default": "未指定临时风格，已按项目默认文风预览",
       "system_prompt_empty": "本次场景没有系统提示词，全部内容都在用户提示词里"
     },
     "notesTitle": "本次预览的说明（降级与近似口径）",

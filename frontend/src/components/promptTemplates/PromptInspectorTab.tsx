@@ -78,6 +78,7 @@ const NOTE_CODES = [
   'content_language_ignored',
   'modification_instructions_placeholder',
   'selection_defaulted_to_placeholder',
+  'style_fallback_to_project_default',
   'segment_budget_assumed',
   'plot_analysis_chunked_preview',
   'filter_character_names_override',

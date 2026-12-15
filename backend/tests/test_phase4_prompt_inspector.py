@@ -311,6 +311,91 @@ async def test_inspect_chapter_generation_reuses_real_blocks_and_counts_match(tm
 
 
 @pytest.mark.anyio
+async def test_chapter_generation_falls_back_to_project_default_style(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_generation",
+                project_id=PROJECT_ID,
+                chapter_id="chap-2",
+            ),
+        )
+
+    assert response.system_chars > 0
+    assert STYLE_TEXT in response.system_prompt
+    assert "style_content" in {b.key for b in _blocks(response, "system")}
+    assert "style_fallback_to_project_default" in response.notes
+    assert "system_prompt_empty" not in response.notes
+    _assert_blocks_close(response)
+
+
+@pytest.mark.anyio
+async def test_chapter_generation_without_default_style_no_fallback_note(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db, with_style=False)
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_generation",
+                project_id=PROJECT_ID,
+                chapter_id="chap-2",
+            ),
+        )
+
+    assert response.system_chars == 0
+    assert "system_prompt_empty" in response.notes
+    assert "style_fallback_to_project_default" not in response.notes
+
+
+@pytest.mark.anyio
+async def test_chapter_generation_blank_default_style_no_fallback_note(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        style = (
+            await db.execute(select(WritingStyle).where(WritingStyle.id == 1))
+        ).scalar_one()
+        style.prompt_content = "   \n"
+        await db.commit()
+
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_generation",
+                project_id=PROJECT_ID,
+                chapter_id="chap-2",
+            ),
+        )
+
+    assert "style_fallback_to_project_default" not in response.notes
+    assert "system_prompt_empty" in response.notes
+
+
+@pytest.mark.anyio
+async def test_chapter_generation_explicit_style_id_no_fallback_note(tmp_path):
+    async with _db(tmp_path) as db:
+        await _seed_project(db)
+        response = await inspect_prompt(
+            db,
+            user_id=USER_ID,
+            req=PromptInspectRequest(
+                scene="chapter_generation",
+                project_id=PROJECT_ID,
+                chapter_id="chap-2",
+                style_id=1,
+            ),
+        )
+
+    assert STYLE_TEXT in response.system_prompt
+    assert "style_fallback_to_project_default" not in response.notes
+    assert "system_prompt_empty" not in response.notes
+
+
+@pytest.mark.anyio
 async def test_generation_never_touches_ai_or_memory(tmp_path, monkeypatch):
     from app.services import ai_service as ai_module
 

@@ -221,6 +221,13 @@ export default function WritingHealthCheck() {
             <Space size={32} wrap>
               <Statistic title={t('page.stats.written')} value={stats.written_chapters} />
               <Statistic
+                title={t('page.stats.analyzed')}
+                value={t('page.stats.analyzedValue', {
+                  analyzed: stats.analyzed_chapters ?? 0,
+                  written: stats.written_chapters,
+                })}
+              />
+              <Statistic
                 title={t('page.stats.banZone')}
                 value={t('page.stats.banZoneValue', {
                   used: stats.ban_zone_used,

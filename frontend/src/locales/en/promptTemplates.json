@@ -148,6 +148,7 @@
       "resume_block_not_modeled": "The continuation bridge block is not modeled per block, so counts may run slightly below what is sent",
       "segment_budget_assumed": "Segment budget is estimated from defaults instead of the real window",
       "selection_defaulted_to_placeholder": "No source fragment selected, so partial continue uses placeholder text",
+      "style_fallback_to_project_default": "No temporary style selected; previewing with the project's default writing style",
       "system_prompt_empty": "This scene has no system prompt; everything lives in the user prompt"
     },
     "notesTitle": "Notes on this preview",
