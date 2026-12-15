@@ -1409,6 +1409,7 @@ export default interface Resources {
         "duplicateTitles": "检测到重复章节标题「{{title}}」共 {{occurrences}} 次",
         "filteredChaptersFull": "已按解析配置仅保留整本 {{kept}} 章用于导入（原始识别 {{detected}} 章）",
         "filteredChaptersTail": "已按解析配置仅保留末{{kept}}章 {{kept}} 章用于导入（原始识别 {{detected}} 章）",
+        "reverseOutlineBatchFallback": "AI 反向大纲有 {{degraded}}/{{total}} 个批次失败，已对失败批次自动回退规则大纲",
         "skippedEmptyHeadings": "已自动忽略 {{skipped}} 个无正文的空章头",
         "worldExtractionFailed": "世界观抽取未写入任何字段，可稍后重试"
       }

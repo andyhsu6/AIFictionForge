@@ -344,7 +344,7 @@ export default function BookImport() {
   useEffect(() => {
     const fetchPreview = async () => {
       if (!taskId || !taskStatus) return;
-      if (taskStatus.status !== 'completed' || preview) return;
+      if (taskStatus.status !== 'completed' || preview || isApplyComplete || applying) return;
 
       try {
         setLoadingPreview(true);
@@ -371,7 +371,7 @@ export default function BookImport() {
     };
 
     fetchPreview();
-  }, [taskId, taskStatus, preview, message, t]);
+  }, [taskId, taskStatus, preview, message, t, isApplyComplete, applying]);
 
   useEffect(() => {
     // 页面恢复（刷新/重新登录/换标签）后，失败步骤只存在于后端任务里；
