@@ -498,3 +498,40 @@ def test_import_codes_never_use_i18next_reserved_count_param():
         for subgroup in ("progress", "task", "warning"):
             for value in locale["import"][subgroup].values():
                 assert "{{count}}" not in value
+
+
+def test_build_preview_emits_skipped_empty_headings_warning(monkeypatch):
+    svc = BookImportService()
+    task = _completed_task("t-preview-skipped")
+    svc._tasks[task.task_id] = task
+
+    chapters_data = [
+        {"title": "第1章 开端", "content": "正" * 400},
+        {"title": "第2章 续章", "content": "文" * 400},
+    ]
+
+    async def fake_reverse_suggestion(**kwargs):
+        return kwargs["suggestion"]
+
+    async def fake_reverse_outlines(**kwargs):
+        return []
+
+    monkeypatch.setattr(svc, "_generate_reverse_project_suggestion", fake_reverse_suggestion)
+    monkeypatch.setattr(svc, "_generate_reverse_outlines", fake_reverse_outlines)
+
+    preview = asyncio.run(svc._build_preview(
+        task=task, filename="book.txt", task_id=task.task_id,
+        chapters_data=chapters_data, skipped_empty_headings=2,
+    ))
+
+    warnings = [
+        w for w in preview.warnings
+        if w.code == "import.warning.skippedEmptyHeadings"
+    ]
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning.level == "info"
+    assert warning.params == {"skipped": 2}
+    zh = json.loads((REPO_ROOT / "frontend" / "src" / "locales" / "zh" / "errors.json").read_text(encoding="utf-8"))
+    expected = zh["import"]["warning"]["skippedEmptyHeadings"].replace("{{skipped}}", "2")
+    assert warning.message == expected

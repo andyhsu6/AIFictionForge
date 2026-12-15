@@ -107,7 +107,11 @@ def test_run_pipeline_no_chapters_sets_error_code(monkeypatch):
     svc._tasks[task.task_id] = task
     monkeypatch.setattr(bis.txt_parser_service, "decode_bytes", lambda content: ("text", "utf-8"))
     monkeypatch.setattr(bis.txt_parser_service, "clean_text", lambda text: text)
-    monkeypatch.setattr(bis.txt_parser_service, "split_chapters", lambda text: [])
+    monkeypatch.setattr(
+        bis.txt_parser_service,
+        "split_chapters_with_meta",
+        lambda text: ([], {"skipped_empty_headings": 0}),
+    )
 
     asyncio.run(svc._run_pipeline(task_id=task.task_id, file_content=b"x"))
 

@@ -626,6 +626,8 @@ class _BookImportTask:
     default_style_was_missing: bool = True
     # issue #168：因上游内容审核被跳过的章节（任务态响应透出，刷新后不丢）
     skipped_chapters: list[dict[str, Any]] = field(default_factory=list)
+    # 解析阶段自动折叠的无正文空章头数量
+    skipped_empty_headings: int = 0
 
 
 class BookImportService:
@@ -1629,7 +1631,8 @@ class BookImportService:
             )
             self._check_cancelled(task)
 
-            chapters_data = txt_parser_service.split_chapters(cleaned)
+            chapters_data, split_meta = txt_parser_service.split_chapters_with_meta(cleaned)
+            task.skipped_empty_headings = int(split_meta.get("skipped_empty_headings") or 0)
             if not chapters_data:
                 raise ApiError(code="import.task.noChaptersDetected")
 
@@ -1646,6 +1649,7 @@ class BookImportService:
                 filename=task.filename,
                 task_id=task.task_id,
                 chapters_data=chapters_data,
+                skipped_empty_headings=task.skipped_empty_headings,
             )
 
             self._check_cancelled(task)
@@ -1972,6 +1976,7 @@ class BookImportService:
         filename: str,
         task_id: str,
         chapters_data: list[dict],
+        skipped_empty_headings: int = 0,
     ) -> BookImportPreviewResponse:
         suggestion = ProjectSuggestion(
             title=Path(filename).stem[:200] or "拆书导入项目",
@@ -2076,6 +2081,16 @@ class BookImportService:
                     message=f"已按解析配置仅保留末{selected_total}章 {selected_total} 章用于导入（原始识别 {len(chapters_data)} 章）",
                     level="info",
                     params={"kept": selected_total, "detected": len(chapters_data)},
+                )
+            )
+
+        if skipped_empty_headings > 0:
+            warnings.append(
+                BookImportWarning(
+                    code="import.warning.skippedEmptyHeadings",
+                    message=f"已自动忽略 {skipped_empty_headings} 个无正文的空章头",
+                    level="info",
+                    params={"skipped": skipped_empty_headings},
                 )
             )
 
