@@ -217,8 +217,15 @@ async def sync_relationship_links(
     db: AsyncSession,
     relationship: CharacterRelationship,
     type_ids: Optional[Iterable[int]],
+    *,
+    merge: bool = False,
 ) -> None:
-    """同步关系与类型的多对多关联，并把第一个类型写回旧缓存列。"""
+    """同步关系与类型的多对多关联，并把第一个类型写回旧缓存列。
+
+    merge=True 时只做增量并集（不删除已有类型链接），适用于多批次关系抽取合并；
+    写后主动 flush，确保 autoflush=False 的单事务 Reduce 循环内后续 SELECT 可见，
+    避免重复插入撞 (relationship_id, relationship_type_id) 唯一约束。
+    """
     # 调用方可能把 relationship_type_id=None 一并塞进来（新关系尚未解析出类型时），
     # 直接 int(None) 会抛 TypeError 并中断整轮抽取（issue #180）。
     unique_ids = list(dict.fromkeys(int(x) for x in (type_ids or []) if x is not None))
@@ -230,23 +237,33 @@ async def sync_relationship_links(
         )
     ).scalars().all()
     current = set(existing)
-    target = set(unique_ids)
+    target = current | set(unique_ids) if merge else set(unique_ids)
 
+    mutated = False
     for type_id in target - current:
         db.add(RelationshipTypeLink(relationship_id=relationship.id, relationship_type_id=type_id))
-    for type_id in current - target:
-        link = (
-            await db.execute(
-                select(RelationshipTypeLink).where(
-                    RelationshipTypeLink.relationship_id == relationship.id,
-                    RelationshipTypeLink.relationship_type_id == type_id,
+        mutated = True
+    if not merge:
+        for type_id in current - target:
+            link = (
+                await db.execute(
+                    select(RelationshipTypeLink).where(
+                        RelationshipTypeLink.relationship_id == relationship.id,
+                        RelationshipTypeLink.relationship_type_id == type_id,
+                    )
                 )
-            )
-        ).scalar_one_or_none()
-        if link:
-            await db.delete(link)
+            ).scalar_one_or_none()
+            if link:
+                await db.delete(link)
+                mutated = True
 
-    relationship.relationship_type_id = unique_ids[0] if unique_ids else None
+    if mutated:
+        await db.flush()
+    if merge:
+        if relationship.relationship_type_id is None and unique_ids:
+            relationship.relationship_type_id = unique_ids[0]
+    else:
+        relationship.relationship_type_id = unique_ids[0] if unique_ids else None
 
 
 async def find_existing_relationship(

@@ -93,3 +93,43 @@ async def test_only_none_leaves_relationship_untyped(db):
     assert await _links(db, rel.id) == []
     await db.refresh(rel)
     assert rel.relationship_type_id is None
+
+
+@pytest.mark.anyio
+async def test_repeated_sync_under_autoflush_false_does_not_collide_unique_constraint():
+    """复现 PR #446 Reduce 单事务（autoflush=False）多次合并同一关系对撞唯一约束。"""
+    db_path = f"/tmp/test_sync_links_autoflush_{uuid.uuid4().hex}.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        Session = async_sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+        async with Session() as session:
+            session.add(Project(id=PROJECT_ID, user_id="user-1", title="placeholder project"))
+            session.add(RelationshipType(id=7, name="placeholder type 1", category="friend"))
+            session.add(RelationshipType(id=8, name="placeholder type 2", category="friend"))
+            rel = CharacterRelationship(
+                id="rel-autoflush-1",
+                project_id=PROJECT_ID,
+                character_from_id="c1",
+                character_to_id="c2",
+                relationship_name="placeholder relation",
+                relationship_type_id=None,
+                status="active",
+            )
+            session.add(rel)
+            await session.flush()
+
+            # 模拟 Reduce 循环：同事务内第 1 批写入 [7]，第 2 批合并 [7, 8]
+            await sync_relationship_links(session, rel, [7])
+            await sync_relationship_links(session, rel, [7, 8])
+            await session.commit()
+
+            assert sorted(await _links(session, rel.id)) == [7, 8]
+            await session.refresh(rel)
+            assert rel.relationship_type_id == 7
+    finally:
+        await engine.dispose()
+        if os.path.exists(db_path):
+            os.remove(db_path)
+

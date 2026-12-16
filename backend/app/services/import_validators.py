@@ -307,13 +307,266 @@ def normalize_world_building_extraction(data: Any) -> Any:
     return data
 
 
-def validate_world_building_extraction(data: Any, chapters: Any) -> None:
-    """拆书导入的世界设定抽取校验：四字段非空 + 逐字引文可回查 + 无类型空话。
+_QUOTE_PUNCT_TRANS = str.maketrans("：，；！？（）", ":,;!?()")
 
-    校验失败抛 ValueError（错误信息指明字段），供 call_with_json_retry 注入重试提示。
-    chapters 为本次导入章节（需有 chapter_number/content），用于逐字回查引文；
-    引文必须能在对应章节正文里逐字找到，防止模型自造"证据"。
+
+def _normalize_quote_for_match(text: str) -> str:
+    """轻度归一化用于引文回查：去除空白与中英文引号差异，统一全半角常见标点。"""
+    normalized = (text or "").translate(_QUOTE_PUNCT_TRANS)
+    return re.sub(r'[\s"\'“”‘’「」『』]+', "", normalized)
+
+
+def _find_quote_in_chapters(
+    quote_text: str,
+    chapter_number: int | None,
+    contents: dict[int, str],
+) -> int | None:
+    """回查引文所在章节号：优先精确匹配指定章，再轻度归一化匹配，最后跨章回查。
+
+    返回命中的章节号；全书均未命中返回 None。
     """
+    if not quote_text or not contents:
+        return None
+
+    # 1. 指定章号精确匹配
+    if isinstance(chapter_number, int) and chapter_number in contents:
+        if quote_text in contents[chapter_number]:
+            return chapter_number
+
+    norm_quote = _normalize_quote_for_match(quote_text)
+    if not norm_quote:
+        return None
+
+    # 2. 指定章号轻度归一化匹配（容忍空白/全半角引号差异）
+    if isinstance(chapter_number, int) and chapter_number in contents:
+        if norm_quote in _normalize_quote_for_match(contents[chapter_number]):
+            return chapter_number
+
+    # 3. 跨章回查：先查相邻章，再查全书（模型常把第 N 章记偏成第 N±1 章）
+    ordered_chapters = sorted(contents.keys())
+    if isinstance(chapter_number, int):
+        ordered_chapters.sort(key=lambda ch: (abs(ch - chapter_number), ch))
+
+    for ch in ordered_chapters:
+        if ch == chapter_number:
+            continue
+        if quote_text in contents[ch]:
+            return ch
+
+    for ch in ordered_chapters:
+        if ch == chapter_number:
+            continue
+        if norm_quote in _normalize_quote_for_match(contents[ch]):
+            return ch
+
+    return None
+
+
+def sanitize_world_building_extraction(data: Any, chapters: Any) -> dict[str, Any]:
+    """条级/字段级清洗世界设定抽取结果：保留已验证字段与引文，仅降级无效部分。
+
+    与旧版一票否决（1 条引文未命中即炸掉全部 4 个字段）不同：
+    - 顶层非 dict 仍抛 ValueError（结构硬错）；
+    - 每个字段独立判定：仅丢弃未命中的单条引文，只要保留 >=1 条有效引文即保留该字段；
+    - 某字段无有效引文、过短或含空泛标签时，仅将该字段降级为「原文未提及」，不连坐其他字段；
+    - 支持引文轻度归一化（空白/引号）与跨章回查（自动修正 chapter 编号）。
+    """
+    if not isinstance(data, dict):
+        raise ValueError("字段 world_data 必须是对象（JSON object），实际为 " + type(data).__name__)
+
+    normalize_world_building_extraction(data)
+
+    contents = _chapter_content_map(chapters)
+    raw_evidence = data.get("evidence")
+    evidence = raw_evidence if isinstance(raw_evidence, dict) else {}
+
+    clean_evidence: dict[str, list[dict[str, Any]]] = {}
+    stats: dict[str, Any] = {
+        "kept_fields": [],
+        "degraded_fields": [],
+        "quotes_kept": 0,
+        "quotes_dropped": 0,
+        "chapter_remapped": 0,
+    }
+
+    for field in WORLD_BUILDING_FIELDS:
+        value = data.get(field)
+        if not _is_nonempty_str(value):
+            data[field] = WORLD_EXTRACTION_NOT_MENTIONED
+            clean_evidence[field] = []
+            continue
+
+        text = value.strip()
+        if text == WORLD_EXTRACTION_NOT_MENTIONED:
+            data[field] = WORLD_EXTRACTION_NOT_MENTIONED
+            clean_evidence[field] = []
+            continue
+
+        # 空泛标签 / 句中夹带未提及 / 过短 → 仅降级当前字段，不炸其余字段
+        if (
+            any(phrase in text for phrase in GENERIC_WORLD_PHRASES)
+            or WORLD_EXTRACTION_NOT_MENTIONED in text
+            or len(text) < WORLD_FIELD_MIN_LEN
+        ):
+            data[field] = WORLD_EXTRACTION_NOT_MENTIONED
+            clean_evidence[field] = []
+            stats["degraded_fields"].append(field)
+            continue
+
+        items = evidence.get(field)
+        verified_items: list[dict[str, Any]] = []
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    stats["quotes_dropped"] += 1
+                    continue
+                chapter_number = item.get("chapter")
+                if not isinstance(chapter_number, int) or isinstance(chapter_number, bool):
+                    chapter_number = None
+                quote = item.get("quote")
+                if not _is_nonempty_str(quote):
+                    stats["quotes_dropped"] += 1
+                    continue
+                quote_text = quote.strip()
+                if len(quote_text) < WORLD_QUOTE_MIN_LEN or len(quote_text) > WORLD_QUOTE_MAX_LEN:
+                    stats["quotes_dropped"] += 1
+                    continue
+                matched_chapter = _find_quote_in_chapters(quote_text, chapter_number, contents)
+                if matched_chapter is None:
+                    stats["quotes_dropped"] += 1
+                    continue
+                if chapter_number is not None and matched_chapter != chapter_number:
+                    stats["chapter_remapped"] += 1
+                verified_items.append({"chapter": matched_chapter, "quote": quote_text})
+                stats["quotes_kept"] += 1
+
+        if verified_items:
+            data[field] = text
+            clean_evidence[field] = verified_items
+            stats["kept_fields"].append(field)
+        else:
+            data[field] = WORLD_EXTRACTION_NOT_MENTIONED
+            clean_evidence[field] = []
+            stats["degraded_fields"].append(field)
+
+    data["evidence"] = clean_evidence
+    return stats
+
+
+def sanitize_characters_batch(data: Any) -> list[dict[str, Any]]:
+    """项级/字段级清洗角色/组织批量生成结果：单条瑕疵局部修复或丢弃，不炸整批。"""
+    if not isinstance(data, list):
+        raise ValueError("字段 characters_data 必须是数组（JSON array），实际为 " + type(data).__name__)
+
+    cleaned: list[dict[str, Any]] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if not _is_nonempty_str(name):
+            continue
+
+        entry = dict(item)
+        entry["name"] = name.strip()
+
+        role_type = entry.get("role_type")
+        if role_type is not None and role_type not in ROLE_TYPE_ENUM:
+            entry["role_type"] = "supporting"
+
+        is_org = entry.get("is_organization")
+        if is_org is not None and not isinstance(is_org, bool):
+            entry["is_organization"] = bool(is_org)
+
+        age = entry.get("age")
+        if age is not None:
+            if isinstance(age, bool):
+                entry["age"] = None
+            elif isinstance(age, int):
+                pass
+            elif isinstance(age, str) and age.strip().isdigit():
+                entry["age"] = age.strip()
+            else:
+                entry["age"] = None
+
+        for field in CHARACTER_FIELD_QUALITY_KEYS:
+            field_value = entry.get(field)
+            if field_value is not None and not isinstance(field_value, str):
+                entry[field] = None
+            elif isinstance(field_value, str) and _looks_like_pasted_narration(field_value):
+                entry[field] = ""
+
+        if entry.get("is_organization"):
+            power_level = entry.get("power_level")
+            if power_level is not None:
+                if isinstance(power_level, bool):
+                    entry["power_level"] = 50
+                else:
+                    try:
+                        pl_int = int(power_level)
+                        entry["power_level"] = max(POWER_LEVEL_RANGE[0], min(pl_int, POWER_LEVEL_RANGE[1]))
+                    except (TypeError, ValueError):
+                        entry["power_level"] = 50
+
+        cleaned.append(entry)
+    return cleaned
+
+
+def sanitize_relationships(data: Any) -> list[dict[str, Any]]:
+    """项级/字段级清洗原文关系抽取结果：单条畸形关系丢弃或钳制，不炸整批。"""
+    if not isinstance(data, list):
+        raise ValueError("字段 relationships_data 必须是数组（JSON array），实际为 " + type(data).__name__)
+
+    min_types, max_types = RELATIONSHIP_TYPES_RANGE
+    lo, hi = INTIMACY_LEVEL_RANGE
+    cleaned: list[dict[str, Any]] = []
+
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        char_a = item.get("character_a")
+        char_b = item.get("character_b")
+        if not _is_nonempty_str(char_a) or not _is_nonempty_str(char_b):
+            continue
+        char_a_clean = char_a.strip()
+        char_b_clean = char_b.strip()
+        if char_a_clean == char_b_clean:
+            continue
+
+        raw_types = item.get("relationship_types")
+        if isinstance(raw_types, str):
+            raw_types = [raw_types]
+        if not isinstance(raw_types, list):
+            fallback_type = item.get("relationship_type")
+            raw_types = [fallback_type] if _is_nonempty_str(fallback_type) else []
+        valid_types = [t.strip() for t in raw_types if _is_nonempty_str(t)][:max_types]
+        if len(valid_types) < min_types:
+            continue
+
+        entry = dict(item)
+        entry["character_a"] = char_a_clean
+        entry["character_b"] = char_b_clean
+        entry["relationship_types"] = valid_types
+
+        status = entry.get("status")
+        if status is not None and status not in RELATIONSHIP_STATUS_ENUM:
+            entry["status"] = "active"
+
+        intimacy = entry.get("intimacy_level")
+        if intimacy is not None:
+            if isinstance(intimacy, bool):
+                entry["intimacy_level"] = 50
+            else:
+                try:
+                    entry["intimacy_level"] = max(lo, min(int(intimacy), hi))
+                except (TypeError, ValueError):
+                    entry["intimacy_level"] = 50
+
+        cleaned.append(entry)
+    return cleaned
+
+
+def validate_world_building_extraction(data: Any, chapters: Any) -> None:
+    """拆书导入的世界设定抽取严格校验（保留供单测与严格断言调用）。"""
     if not isinstance(data, dict):
         raise ValueError("字段 world_data 必须是对象（JSON object），实际为 " + type(data).__name__)
 

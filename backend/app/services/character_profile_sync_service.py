@@ -35,6 +35,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tup
 import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.db_write_lock import db_write_lock
 from app.core.errors import ApiError
@@ -555,6 +556,7 @@ def _apply_profile_values(
     dry_run: bool = False,
     collector: Optional[ProfileDiffCollector] = None,
     facts_for_quality: Optional[List[Dict[str, Any]]] = None,
+    check_narration: bool = True,
 ) -> bool:
     """逐字段写回：默认保护历史值，只有确认是 AI 写入过的字段才允许覆盖。
 
@@ -576,9 +578,9 @@ def _apply_profile_values(
         if not isinstance(new_value, str) or not new_value.strip():
             continue
         new_value = new_value.strip()
-        # issue #188：档案字段不得是剧情复述/原文抄录（例如把「因为她和丈夫不仅是夫妻，
-        # 还是师兄妹……」写进性格特点）。这类内容一律不落库，宁可留空等下一轮。
-        if looks_like_profile_narration(new_value):
+        # issue #188：角色档案字段不得是剧情复述/原文抄录（例如把「因为她和丈夫不仅是夫妻，
+        # 还是师兄妹……」写进性格特点）。世界设定字段（check_narration=False）属客观设定段落，不适用该规则。
+        if check_narration and looks_like_profile_narration(new_value):
             stats["fields_rejected"] = stats.get("fields_rejected", 0) + 1
             if collector is not None:
                 collector.record(
@@ -859,8 +861,17 @@ class CharacterProfileSyncService:
             await db.rollback()
         else:
             # issue #327：批量档案的落库同样走进程内写锁，避免与章节写入抢锁。
-            async with db_write_lock(user_id):
-                await db.commit()
+            # 若同步期间项目/角色已被用户删除（如删书重导），安全回滚退出而不是抛 StaleDataError。
+            try:
+                async with db_write_lock(user_id):
+                    await db.commit()
+            except StaleDataError:
+                await db.rollback()
+                stats["project_deleted"] = True
+                stats["characters_updated"] = 0
+                stats.pop("_updated_ids", None)
+                logger.info("档案同步期间目标记录已被删除，安全忽略过时提交: project=%s", project_id)
+                return stats
         stats["characters_updated"] = len(stats.pop("_updated_ids", ()))
         logger.info(
             "档案同步完成: project=%s through=%s 角色%s 更新%s 字段%s 保留%s 跳过%s",
@@ -2108,6 +2119,7 @@ class CharacterProfileSyncService:
                 stats,
                 label="世界设定",
                 force=force,
+                check_narration=False,
             )
             project.ai_world_profile_snapshot = json.dumps(snapshot, ensure_ascii=False)
             return True
@@ -2143,9 +2155,16 @@ class CharacterProfileSyncService:
 
         stats["updated"] = stats["fields_updated"] > 0
         # issue #327：落库走进程内写锁，避免与其它写入方（断点保存/成稿提交/心跳）抢
-        # SQLite 写锁后 30s 超时。
-        async with db_write_lock(user_id):
-            await db.commit()
+        # SQLite 写锁后 30s 超时；若同步期间项目已被删除（如删书重导），安全回滚退出。
+        try:
+            async with db_write_lock(user_id):
+                await db.commit()
+        except StaleDataError:
+            await db.rollback()
+            stats["updated"] = False
+            stats["project_deleted"] = True
+            logger.info("世界设定同步期间项目已被删除，安全忽略过时提交: project=%s", project_id)
+            return stats
         logger.info(
             "世界设定同步完成: project=%s through=%s 更新%s 保留%s 跳过%s",
             project_id,

@@ -1381,3 +1381,113 @@ async def test_profile_sync_watchdog_passes_low_reasoning_effort():
 
     assert result == {"ok": True}
     assert captured["reasoning_effort"] == "low"
+
+
+def test_world_apply_values_does_not_reject_world_prose_with_narration_keywords():
+    """世界设定字段关闭剧情复述误杀，角色性格字段仍保留剧情复述拦截。"""
+    from types import SimpleNamespace
+    from app.services.character_profile_sync_service import WORLD_FIELDS, _apply_profile_values
+
+    world_prose = (
+        "故事发生于现代都市，母亲常年在外奔波，但她依然保留了旧城区里老宅的生活习惯，"
+        "社会秩序围绕学区与职场晋升运转，邻里关系既紧密又带着隐蔽的攀比。"
+    )
+    project = SimpleNamespace(
+        world_time_period="",
+        world_location="",
+        world_atmosphere="",
+        world_rules="",
+    )
+    world_stats = {"fields_updated": 0, "fields_preserved": 0, "fields_rejected": 0}
+    _apply_profile_values(
+        project,
+        {"world_time_period": world_prose},
+        {},
+        WORLD_FIELDS,
+        world_stats,
+        label="世界设定",
+        check_narration=False,
+    )
+    assert project.world_time_period == world_prose
+    assert world_stats["fields_updated"] == 1
+    assert world_stats["fields_rejected"] == 0
+
+    char = SimpleNamespace(personality="")
+    char_stats = {"fields_updated": 0, "fields_preserved": 0, "fields_rejected": 0}
+    _apply_profile_values(
+        char,
+        {"personality": world_prose},
+        {},
+        ("personality",),
+        char_stats,
+        label="占位角色",
+        check_narration=True,
+    )
+    assert char.personality == ""
+    assert char_stats["fields_rejected"] == 1
+
+
+async def test_world_sync_handles_deleted_project_stale_data_error_gracefully():
+    """后台世界设定同步提交前项目被删除时，捕获 StaleDataError 安全回滚退出不抛异常。"""
+    from sqlalchemy import delete
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from app.database import Base
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, class_=AsyncSession, autoflush=False, expire_on_commit=False)
+
+    async with factory() as seed_db:
+        seed_db.add(Project(id="proj-del-race", user_id="u-race", title="占位书", genre="占位"))
+        seed_db.add(
+            Chapter(
+                id="ch-race-1",
+                project_id="proj-del-race",
+                chapter_number=1,
+                title="第1章",
+                content="占位城建于占位纪元元年。",
+            )
+        )
+        await seed_db.commit()
+
+    class _DeletingDuringLLMStubAI:
+        async def call_with_json_retry(self, **kwargs):
+            # 模拟后台跑 LLM 期间用户在另一个事务里删掉了该项目
+            async with factory() as other_db:
+                await other_db.execute(delete(Chapter).where(Chapter.project_id == "proj-del-race"))
+                await other_db.execute(delete(Project).where(Project.id == "proj-del-race"))
+                await other_db.commit()
+            return {
+                "world": {
+                    "world_time_period": "占位纪元元年，城市秩序重建。",
+                    "world_location": "",
+                    "world_atmosphere": "",
+                    "world_rules": "",
+                }
+            }
+
+    async with factory() as db:
+        svc = CharacterProfileSyncService()
+        stats = await svc._sync_world(
+            db=db,
+            user_id="u-race",
+            project_id="proj-del-race",
+            through_chapter=1,
+            ai_service=_DeletingDuringLLMStubAI(),
+            force=False,
+            stats={
+                "fields_updated": 0,
+                "fields_preserved": 0,
+                "fields_rejected": 0,
+                "claims_added": 0,
+                "claims_rejected": 0,
+                "claims_dropped": 0,
+                "skipped": [],
+                "through_chapter": 1,
+            },
+        )
+
+    assert stats.get("project_deleted") is True
+    assert stats.get("updated") is False
+    await engine.dispose()

@@ -1712,3 +1712,161 @@ def test_completed_tasks_evicted_after_ttl():
 
     assert evicted == 1
     assert set(svc._tasks) == {"failed-old", "unapplied-old"}
+
+
+def test_error_meta_isolates_sqlalchemy_integrity_error_code_from_api_error():
+    """SQLAlchemy IntegrityError.code=='gkpj' 不得泄漏为前端 error_code，ApiError 仍正常透传。"""
+    import sqlite3
+    from sqlalchemy.exc import IntegrityError
+    from app.core.errors import ApiError
+    from app.services.book_import_service import (
+        _extract_api_error_meta,
+        _format_step_error_message,
+    )
+
+    orig = sqlite3.IntegrityError(
+        "UNIQUE constraint failed: character_relationship_type_links.relationship_id, "
+        "character_relationship_type_links.relationship_type_id"
+    )
+    sa_exc = IntegrityError(
+        "INSERT INTO character_relationship_type_links VALUES (?, ?)",
+        {"a": 1},
+        orig,
+    )
+    assert sa_exc.code == "gkpj"
+
+    err_code, err_params = _extract_api_error_meta(sa_exc)
+    err_msg = _format_step_error_message(sa_exc)
+    assert err_code is None
+    assert err_params is None
+    assert "UNIQUE constraint failed" in err_msg
+    assert "[SQL:" not in err_msg
+    assert "gkpj" not in err_msg
+
+    api_exc = ApiError(
+        code="ai.content_filtered",
+        detail="内容被拦截",
+        params={"chapter": 2},
+    )
+    api_code, api_params = _extract_api_error_meta(api_exc)
+    assert api_code == "ai.content_filtered"
+    assert api_params == {"chapter": 2}
+    assert _format_step_error_message(api_exc) == "内容被拦截"
+
+
+def test_extract_relationships_multi_batch_merge_preserves_all_types_under_autoflush_false(monkeypatch):
+    """多批次关系抽取命中同一对角色时，autoflush=False 下不触发 UNIQUE 冲突且保留全部历史类型并集。"""
+    from types import SimpleNamespace
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from app.database import Base
+    from app.models.character import Character
+    from app.models.project import Project
+    from app.models.relationship import CharacterRelationship, RelationshipTypeLink, RelationshipType
+    from app.services.prompt_service import PromptService
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        factory = async_sessionmaker(engine, class_=AsyncSession, autoflush=False, expire_on_commit=False)
+
+        async def fake_get_template(name, user_id=None, db=None):
+            return "占位模板 {title} {genre} {known_characters} {chapters_text}"
+
+        async def fake_generation_language(db, user_id, content_language=None):
+            return "zh"
+
+        import app.services.book_import_service as bis
+
+        monkeypatch.setattr(PromptService, "get_template", staticmethod(fake_get_template))
+        monkeypatch.setattr(bis, "resolve_user_generation_language", fake_generation_language)
+
+        batch_outputs = [
+            [
+                {
+                    "character_a": "占位角色甲",
+                    "character_b": "占位角色乙",
+                    "relationship_types": ["盟友", "同窗"],
+                    "intimacy_level": 70,
+                    "status": "active",
+                    "description": "第一批共同行动",
+                    "chapter_number": 1,
+                }
+            ],
+            [
+                {
+                    "character_a": "占位角色乙",
+                    "character_b": "占位角色甲",
+                    "relationship_types": ["盟友", "搭档"],
+                    "intimacy_level": 80,
+                    "status": "active",
+                    "description": "第二批再次联手",
+                    "chapter_number": 2,
+                }
+            ],
+        ]
+        call_idx = {"i": 0}
+
+        class _StubAI:
+            async def call_with_json_retry(self, **kwargs):
+                idx = call_idx["i"]
+                call_idx["i"] += 1
+                data = batch_outputs[idx] if idx < len(batch_outputs) else []
+                validator = kwargs.get("validator")
+                if validator:
+                    validator(data)
+                return data
+
+        async with factory() as db:
+            project = Project(id="proj-rel-merge", user_id="u-1", title="占位书", genre="占位")
+            db.add(project)
+            db.add(Character(id="c-1", project_id=project.id, name="占位角色甲", role_type="protagonist"))
+            db.add(Character(id="c-2", project_id=project.id, name="占位角色乙", role_type="supporting"))
+            await db.commit()
+
+            # 造 12 个章节确保拆成 >=2 个批次，跨批次命中同一对角色进行增量合并
+            chapters = [
+                SimpleNamespace(
+                    chapter_number=i,
+                    title=f"第{i}章",
+                    content=f"占位角色甲与占位角色乙在第{i}章共同行动。",
+                )
+                for i in range(1, 13)
+            ]
+            svc = BookImportService()
+            result = await svc._extract_relationships_from_chapters(
+                db=db,
+                user_id="u-1",
+                project=project,
+                chapters=chapters,
+                ai_service=_StubAI(),
+                commit_writes=True,
+            )
+
+            assert result["extracted_relationships"] == 2
+            rels = (
+                await db.execute(
+                    select(CharacterRelationship).where(CharacterRelationship.project_id == project.id)
+                )
+            ).scalars().all()
+            assert len(rels) == 1
+            links = (
+                await db.execute(
+                    select(RelationshipTypeLink.relationship_type_id).where(
+                        RelationshipTypeLink.relationship_id == rels[0].id
+                    )
+                )
+            ).scalars().all()
+            type_names = set(
+                (
+                    await db.execute(
+                        select(RelationshipType.name).where(RelationshipType.id.in_(links))
+                    )
+                ).scalars().all()
+            )
+            assert {"盟友", "同窗", "搭档"}.issubset(type_names)
+
+        await engine.dispose()
+
+    asyncio.run(run())
