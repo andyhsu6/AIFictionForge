@@ -23,7 +23,7 @@ import pytest
 from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.models  # noqa: E402,F401  确保全部模型注册到 Base.metadata
@@ -39,6 +39,11 @@ from app.models.outline import Outline
 from app.models.project import Project
 from app.models.project_default_style import ProjectDefaultStyle
 from app.models.project_prompt_overlay import ProjectPromptOverlay
+from app.models.relationship import (
+    CharacterRelationship,
+    RelationshipType,
+    RelationshipTypeLink,
+)
 from app.models.regeneration_task import RegenerationTask
 from app.models.writing_style import WritingStyle
 from app.schemas.health_check import (
@@ -794,8 +799,20 @@ async def test_zero_llm_endpoints_never_touch_ai_service(harness):
             )
         )["applied_count"] == 1
         assert (await client.get(_base_url("triggers"))).status_code == 200
+        assert (
+            await client.post(
+                _base_url("cleanup"),
+                json={"action": "compact_world_facts", "dry_run": True},
+            )
+        ).status_code == 200
+        assert (
+            await client.post(
+                _base_url("cleanup"),
+                json={"action": "dedup_symmetric_relationships", "dry_run": True},
+            )
+        ).status_code == 200
 
-    assert stub.calls == 0, "quick / apply / triggers 出现了 AI 调用"
+    assert stub.calls == 0, "quick / apply / triggers / cleanup 出现了 AI 调用"
 
 
 # ---------------------------------------------------------------------------
@@ -1125,6 +1142,7 @@ def test_router_exposes_all_endpoints():
         "/projects/{project_id}/health-check/tune/plan",
         "/projects/{project_id}/health-check/tune/apply",
         "/projects/{project_id}/health-check/triggers",
+        "/projects/{project_id}/health-check/cleanup",
     }
 
 
@@ -1187,6 +1205,7 @@ def _severity_for(code: str) -> str:
         "setup.style_is_preset",
         "style.profile_stale",
         "characters.missing_traits",
+        "world_facts.bloated",
     ):
         return "info"
     if code == "characters.ok":
@@ -2585,3 +2604,618 @@ async def test_quick_missing_traits_info_handles_json_empty_and_keeps_green(harn
     assert "占位组织戊" not in names
     assert "占位配角庚" not in names
     assert "占位角色甲" not in names
+
+
+# ---------------------------------------------------------------------------
+# 7. 零 LLM 存量结构巡检（世界观流水账 / 对称重复关系 / 设定事实膨胀）
+# ---------------------------------------------------------------------------
+
+
+async def test_quick_world_plot_log_detected_emits_yellow_with_world_fields(harness):
+    await _seed_project(
+        harness.session_factory,
+        world_time_period="第1章：主角抵达城市并遇到旧友。",
+        world_location="占位地点，临海城市中心商务区。",
+        world_atmosphere="以第10章为分界点，此后进入新阶段。",
+        world_rules="第2章紧接上章，主角立下新规。",
+        chapters=[(1, "占位正文。")],
+    )
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "world.plot_log_detected")
+    assert item is not None
+    assert item["severity"] == "yellow"
+    assert item["evidence"]["world_fields"] == [
+        "world_time_period",
+        "world_rules",
+    ]
+    assert item["cleanup_action"] is None
+    assert item["params"]["total"] == 2
+    assert item["action_code"] == "actions.open_world_setting"
+    assert item["action_path"] == "world-setting"
+
+
+async def test_quick_symmetric_duplicates_isolates_asymmetric_and_manual(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    ids = {
+        "a": "aaaaaaaa-0000-0000-0000-000000000001",
+        "b": "aaaaaaaa-0000-0000-0000-000000000002",
+        "c": "aaaaaaaa-0000-0000-0000-000000000003",
+        "d": "aaaaaaaa-0000-0000-0000-000000000004",
+        "e": "aaaaaaaa-0000-0000-0000-000000000005",
+        "f": "aaaaaaaa-0000-0000-0000-000000000006",
+        "g": "aaaaaaaa-0000-0000-0000-000000000007",
+        "h": "aaaaaaaa-0000-0000-0000-000000000008",
+        "i": "aaaaaaaa-0000-0000-0000-000000000009",
+        "j": "aaaaaaaa-0000-0000-0000-000000000010",
+    }
+    names = ["占位甲", "占位乙", "占位丙", "占位丁", "占位戊", "占位己", "占位庚", "占位辛", "占位壬", "占位癸"]
+    orphan_id = "deadbeef-0000-0000-0000-000000000099"
+    async with harness.session_factory() as db:
+        for key, name in zip(ids, names):
+            db.add(Character(id=ids[key], project_id=PROJECT_ID, name=name))
+        rels = [
+            # A,B：2 对称 + 1 非对称
+            ("rel-ab-1", ids["a"], ids["b"], "朋友", "ai"),
+            ("rel-ab-2", ids["b"], ids["a"], "好友", "imported"),
+            ("rel-ab-3", ids["a"], ids["b"], "师徒", "imported"),
+            # C,D：legacy relationship_name-only
+            ("rel-cd-1", ids["c"], ids["d"], "朋友", "ai"),
+            ("rel-cd-2", ids["d"], ids["c"], "好友", "ai"),
+            # E：自环忽略
+            ("rel-ee-1", ids["e"], ids["e"], "朋友", "ai"),
+            ("rel-ee-2", ids["e"], ids["e"], "好友", "ai"),
+            # F,G：全 manual 组不告警
+            ("rel-fg-1", ids["f"], ids["g"], "朋友", "manual"),
+            ("rel-fg-2", ids["g"], ids["f"], "朋友", "manual"),
+            # H,I：2 manual + 1 ai -> 计 redundant=1
+            ("rel-hi-1", ids["h"], ids["i"], "朋友", "manual"),
+            ("rel-hi-2", ids["h"], ids["i"], "好友", "manual"),
+            ("rel-hi-3", ids["i"], ids["h"], "朋友", "ai"),
+            # J + 孤儿 character_id
+            ("rel-jo-1", ids["j"], orphan_id, "朋友", "ai"),
+            ("rel-jo-2", orphan_id, ids["j"], "好友", "ai"),
+        ]
+        for rel_id, from_id, to_id, rel_name, source in rels:
+            db.add(
+                CharacterRelationship(
+                    id=rel_id,
+                    project_id=PROJECT_ID,
+                    character_from_id=from_id,
+                    character_to_id=to_id,
+                    relationship_name=rel_name,
+                    source=source,
+                )
+            )
+        await db.commit()
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "relationships.symmetric_duplicates")
+    assert item is not None
+    assert item["severity"] == "yellow"
+    assert item["params"]["pairs"] == 4
+    assert item["params"]["redundant"] == 4
+    assert item["cleanup_action"] == "dedup_symmetric_relationships"
+    assert item["action_code"] == "actions.open_characters"
+    assert item["action_path"] == "characters"
+    assert len(item["evidence"]["names"]) == 5
+    assert item["evidence"]["more_names"] == 3
+
+
+def _fact_entries(field: str, count: int) -> list[dict[str, Any]]:
+    return [
+        {
+            "field": field,
+            "text": f"占位设定条目{index}。",
+            "evidence": [{"chapter": 1, "quote": "占位引文"}],
+            "source": "original",
+        }
+        for index in range(count)
+    ]
+
+
+async def test_quick_world_facts_bloated_emits_info_only_when_compactable(harness):
+    await _seed_all_clear_project(harness.session_factory)
+    await _bind_style(
+        harness.session_factory,
+        user_id=USER_ID,
+        style_type="custom",
+        preset_id=None,
+        profile_json=None,
+    )
+
+    async def _set_facts(facts: list[dict[str, Any]]) -> None:
+        async with harness.session_factory() as db:
+            project = await db.get(Project, PROJECT_ID)
+            project.world_facts = json.dumps(facts, ensure_ascii=False)
+            await db.commit()
+
+    await _set_facts(_fact_entries("world_rules", 85))
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "world_facts.bloated")
+    assert item is not None
+    assert item["severity"] == "info"
+    assert item["params"]["total"] == 85
+    assert item["params"]["per_field_limit"] == 80
+    assert item["params"]["limit"] == 320
+    assert item["params"]["after_compact"] == 80
+    assert item["cleanup_action"] == "compact_world_facts"
+    assert "world_rules" in item["evidence"]["world_fields"]
+    assert payload["overall_status"] == "green"
+
+    await _set_facts(_fact_entries("world_rules", 80))
+    async with harness.client() as client:
+        payload80 = await _quick(client)
+    assert _find(payload80, "world_facts.bloated") is None
+
+    await _set_facts(_fact_entries("dirty_field", 330))
+    async with harness.client() as client:
+        resp = await client.post(_base_url("quick"))
+    assert resp.status_code == 200, resp.text
+    dirty_item = _find(resp.json(), "world_facts.bloated")
+    assert dirty_item is not None
+    assert set(dirty_item["evidence"]["world_fields"]) == {
+        "world_time_period",
+        "world_location",
+        "world_atmosphere",
+        "world_rules",
+    }
+
+
+async def _post_cleanup(
+    client: AsyncClient,
+    action: str,
+    *,
+    dry_run: bool = True,
+    project_id: str = PROJECT_ID,
+    headers: Optional[dict[str, str]] = None,
+) -> dict[str, Any]:
+    resp = await client.post(
+        f"/api/projects/{project_id}/health-check/cleanup",
+        json={"action": action, "dry_run": dry_run},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def test_cleanup_dedup_symmetric_dry_run_execute_and_idempotent(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    async with harness.session_factory() as db:
+        db.add_all(
+            [
+                Character(id="c-a", project_id=PROJECT_ID, name="占位甲"),
+                Character(id="c-b", project_id=PROJECT_ID, name="占位乙"),
+            ]
+        )
+        rt_friend = RelationshipType(
+            project_id=PROJECT_ID, name="朋友", category="social"
+        )
+        rt_buddy = RelationshipType(
+            project_id=PROJECT_ID, name="好友", category="social"
+        )
+        rt_master = RelationshipType(
+            project_id=PROJECT_ID, name="师徒", category="social"
+        )
+        db.add_all([rt_friend, rt_buddy, rt_master])
+        await db.flush()
+        db.add_all(
+            [
+                CharacterRelationship(
+                    id="rel-sym-1",
+                    project_id=PROJECT_ID,
+                    character_from_id="c-a",
+                    character_to_id="c-b",
+                    relationship_type_id=rt_friend.id,
+                    relationship_name="朋友",
+                    source="ai",
+                    intimacy_level=60,
+                    description="共同经历。",
+                ),
+                CharacterRelationship(
+                    id="rel-sym-2",
+                    project_id=PROJECT_ID,
+                    character_from_id="c-b",
+                    character_to_id="c-a",
+                    relationship_type_id=rt_buddy.id,
+                    relationship_name="好友",
+                    source="imported",
+                    intimacy_level=40,
+                    description="日常往来。",
+                ),
+                CharacterRelationship(
+                    id="rel-asym",
+                    project_id=PROJECT_ID,
+                    character_from_id="c-a",
+                    character_to_id="c-b",
+                    relationship_type_id=rt_master.id,
+                    relationship_name="师徒",
+                    source="imported",
+                    intimacy_level=30,
+                    description="半师半友。",
+                ),
+            ]
+        )
+        await db.flush()
+        db.add_all(
+            [
+                RelationshipTypeLink(
+                    relationship_id="rel-sym-1",
+                    relationship_type_id=rt_friend.id,
+                ),
+                RelationshipTypeLink(
+                    relationship_id="rel-sym-2",
+                    relationship_type_id=rt_buddy.id,
+                ),
+                RelationshipTypeLink(
+                    relationship_id="rel-asym",
+                    relationship_type_id=rt_master.id,
+                ),
+            ]
+        )
+        await db.commit()
+
+    async with harness.client() as client:
+        dry = await _post_cleanup(
+            client, "dedup_symmetric_relationships", dry_run=True
+        )
+        assert dry["changed"] is True
+        assert dry["before_count"] == 2
+        assert dry["after_count"] == 1
+        assert dry["removed_count"] == 1
+        assert dry["affected_resources"] == ["relationships"]
+
+        async with harness.session_factory() as db:
+            all_rels = (
+                await db.execute(
+                    select(CharacterRelationship).where(
+                        CharacterRelationship.project_id == PROJECT_ID
+                    )
+                )
+            ).scalars().all()
+            assert len(all_rels) == 3
+            assert len((await db.execute(select(RelationshipTypeLink))).scalars().all()) == 3
+
+        executed = await _post_cleanup(
+            client, "dedup_symmetric_relationships", dry_run=False
+        )
+        assert executed["changed"] is True
+        assert executed["before_count"] == 2
+        assert executed["after_count"] == 1
+        assert executed["removed_count"] == 1
+        assert executed["affected_resources"] == ["relationships"]
+
+        async with harness.session_factory() as db:
+            remaining_ids = set(
+                (
+                    await db.execute(
+                        select(CharacterRelationship.id).where(
+                            CharacterRelationship.project_id == PROJECT_ID
+                        )
+                    )
+                ).scalars().all()
+            )
+            assert remaining_ids == {"rel-sym-1", "rel-asym"}
+            links = (
+                await db.execute(select(RelationshipTypeLink))
+            ).scalars().all()
+            assert all(link.relationship_id in remaining_ids for link in links)
+            assert {link.relationship_id for link in links} == remaining_ids
+
+            primary_types = set(
+                (
+                    await db.execute(
+                        select(RelationshipType.name)
+                        .join(
+                            RelationshipTypeLink,
+                            RelationshipType.id
+                            == RelationshipTypeLink.relationship_type_id,
+                        )
+                        .where(RelationshipTypeLink.relationship_id == "rel-sym-1")
+                    )
+                ).scalars().all()
+            )
+            assert primary_types == {"朋友", "好友"}
+            asym = await db.get(CharacterRelationship, "rel-asym")
+            assert asym is not None and asym.relationship_name == "师徒"
+            asym_types = set(
+                (
+                    await db.execute(
+                        select(RelationshipType.name)
+                        .join(
+                            RelationshipTypeLink,
+                            RelationshipType.id
+                            == RelationshipTypeLink.relationship_type_id,
+                        )
+                        .where(RelationshipTypeLink.relationship_id == "rel-asym")
+                    )
+                ).scalars().all()
+            )
+            assert asym_types == {"师徒"}
+
+        quick_payload = await _quick(client)
+        assert _find(quick_payload, "relationships.symmetric_duplicates") is None
+
+        second = await _post_cleanup(
+            client, "dedup_symmetric_relationships", dry_run=False
+        )
+        assert second["changed"] is False
+        assert second["removed_count"] == 0
+        assert second["affected_resources"] == []
+
+
+async def _seed_manual_project(
+    session_factory,
+    project_id: str,
+    rel_specs: list[tuple[str, str, str, str, str, Optional[int], Optional[str]]],
+) -> None:
+    async with session_factory() as db:
+        db.add(Project(id=project_id, user_id=USER_ID, title="占位项目"))
+        db.add_all(
+            [
+                Character(id=f"{project_id}-c1", project_id=project_id, name="占位甲"),
+                Character(id=f"{project_id}-c2", project_id=project_id, name="占位乙"),
+            ]
+        )
+        await db.flush()
+        for rel_id, from_id, to_id, rel_name, source, intimacy, desc in rel_specs:
+            db.add(
+                CharacterRelationship(
+                    id=f"{project_id}-{rel_id}",
+                    project_id=project_id,
+                    character_from_id=from_id,
+                    character_to_id=to_id,
+                    relationship_name=rel_name,
+                    source=source,
+                    intimacy_level=intimacy,
+                    description=desc,
+                )
+            )
+        await db.commit()
+
+
+async def test_cleanup_dedup_protects_manual_relationship_and_fields(harness):
+    async with harness.client() as client:
+        pid_one = "proj-manual-one"
+        await _seed_manual_project(
+            harness.session_factory,
+            pid_one,
+            [
+                (
+                    "man",
+                    f"{pid_one}-c1",
+                    f"{pid_one}-c2",
+                    "朋友",
+                    "manual",
+                    77,
+                    "手动描述行",
+                ),
+                (
+                    "ai",
+                    f"{pid_one}-c2",
+                    f"{pid_one}-c1",
+                    "好友",
+                    "ai",
+                    20,
+                    "AI描述行",
+                ),
+            ],
+        )
+        result_one = await _post_cleanup(
+            client,
+            "dedup_symmetric_relationships",
+            dry_run=False,
+            project_id=pid_one,
+        )
+        assert result_one["before_count"] == 2
+        assert result_one["after_count"] == 1
+        assert result_one["removed_count"] == 1
+
+        async with harness.session_factory() as db:
+            remaining = (
+                await db.execute(
+                    select(CharacterRelationship).where(
+                        CharacterRelationship.project_id == pid_one
+                    )
+                )
+            ).scalars().all()
+            assert len(remaining) == 1
+            manual_rel = remaining[0]
+            assert manual_rel.id == f"{pid_one}-man"
+            assert manual_rel.relationship_name == "朋友"
+            assert manual_rel.intimacy_level == 77
+            assert manual_rel.description == "手动描述行"
+            link_names = set(
+                (
+                    await db.execute(
+                        select(RelationshipType.name)
+                        .join(
+                            RelationshipTypeLink,
+                            RelationshipType.id
+                            == RelationshipTypeLink.relationship_type_id,
+                        )
+                        .where(
+                            RelationshipTypeLink.relationship_id == manual_rel.id
+                        )
+                    )
+                ).scalars().all()
+            )
+            assert link_names == {"朋友", "好友"}
+
+        pid_two = "proj-manual-two"
+        await _seed_manual_project(
+            harness.session_factory,
+            pid_two,
+            [
+                (
+                    "man1",
+                    f"{pid_two}-c1",
+                    f"{pid_two}-c2",
+                    "朋友",
+                    "manual",
+                    50,
+                    None,
+                ),
+                (
+                    "man2",
+                    f"{pid_two}-c1",
+                    f"{pid_two}-c2",
+                    "好友",
+                    "manual",
+                    50,
+                    None,
+                ),
+                (
+                    "ai",
+                    f"{pid_two}-c2",
+                    f"{pid_two}-c1",
+                    "朋友",
+                    "ai",
+                    50,
+                    None,
+                ),
+            ],
+        )
+        result_two = await _post_cleanup(
+            client,
+            "dedup_symmetric_relationships",
+            dry_run=False,
+            project_id=pid_two,
+        )
+        assert result_two["before_count"] == 3
+        assert result_two["after_count"] == 2
+        assert result_two["removed_count"] == 1
+        async with harness.session_factory() as db:
+            rows_two = (
+                await db.execute(
+                    select(CharacterRelationship).where(
+                        CharacterRelationship.project_id == pid_two
+                    )
+                )
+            ).scalars().all()
+            assert len(rows_two) == 2
+            assert {row.source for row in rows_two} == {"manual"}
+
+        pid_three = "proj-manual-only"
+        await _seed_manual_project(
+            harness.session_factory,
+            pid_three,
+            [
+                (
+                    "man1",
+                    f"{pid_three}-c1",
+                    f"{pid_three}-c2",
+                    "朋友",
+                    "manual",
+                    50,
+                    None,
+                ),
+                (
+                    "man2",
+                    f"{pid_three}-c1",
+                    f"{pid_three}-c2",
+                    "好友",
+                    "manual",
+                    50,
+                    None,
+                ),
+            ],
+        )
+        result_three = await _post_cleanup(
+            client,
+            "dedup_symmetric_relationships",
+            dry_run=False,
+            project_id=pid_three,
+        )
+        assert result_three["changed"] is False
+        assert result_three["removed_count"] == 0
+        assert result_three["affected_resources"] == []
+        async with harness.session_factory() as db:
+            rows_three = (
+                await db.execute(
+                    select(CharacterRelationship).where(
+                        CharacterRelationship.project_id == pid_three
+                    )
+                )
+            ).scalars().all()
+            assert len(rows_three) == 2
+
+
+async def test_cleanup_compact_world_facts_dry_run_execute_and_idempotent(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+
+    async def _set_facts(facts: list[dict[str, Any]]) -> None:
+        async with harness.session_factory() as db:
+            project = await db.get(Project, PROJECT_ID)
+            project.world_facts = json.dumps(facts, ensure_ascii=False)
+            await db.commit()
+
+    async def _stored_facts() -> list[dict[str, Any]]:
+        async with harness.session_factory() as db:
+            project = await db.get(Project, PROJECT_ID)
+            return json.loads(project.world_facts or "[]")
+
+    await _set_facts(_fact_entries("world_rules", 95))
+    async with harness.client() as client:
+        dry = await _post_cleanup(
+            client, "compact_world_facts", dry_run=True
+        )
+        assert dry["changed"] is True
+        assert dry["before_count"] == 95
+        assert dry["after_count"] == 80
+        assert dry["removed_count"] == 15
+        assert dry["affected_resources"] == ["projects"]
+        assert len(await _stored_facts()) == 95
+
+        executed = await _post_cleanup(
+            client, "compact_world_facts", dry_run=False
+        )
+        assert executed["changed"] is True
+        assert executed["before_count"] == 95
+        assert executed["after_count"] == 80
+        assert executed["removed_count"] == 15
+        assert len(await _stored_facts()) == 80
+
+        second = await _post_cleanup(
+            client, "compact_world_facts", dry_run=False
+        )
+        assert second["changed"] is False
+        assert second["removed_count"] == 0
+        assert second["affected_resources"] == []
+
+        whole_paragraph = [
+            {
+                "field": "world_rules",
+                "text": "第一句。第二句。第三句。",
+                "evidence": [{"chapter": 1, "quote": "占位引文"}],
+                "source": "original",
+            }
+        ]
+        await _set_facts(whole_paragraph)
+        no_shrink = await _post_cleanup(
+            client, "compact_world_facts", dry_run=False
+        )
+        assert no_shrink["changed"] is False
+        assert no_shrink["before_count"] == 1
+        assert no_shrink["after_count"] == 1
+        assert no_shrink["removed_count"] == 0
+        assert no_shrink["affected_resources"] == []
+        stored = await _stored_facts()
+        assert len(stored) == 1
+        assert stored[0]["text"] == "第一句。第二句。第三句。"
+
+
+async def test_cleanup_rejects_foreign_project(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    async with harness.client() as client:
+        resp = await client.post(
+            _base_url("cleanup"),
+            json={"action": "compact_world_facts", "dry_run": True},
+            headers={"x-test-user": "other-user"},
+        )
+    assert resp.status_code == 404, resp.text

@@ -52,6 +52,7 @@ from app.services.profile_prompt_rules import (
 )
 from app.services.world_facts import (
     load_world_facts,
+    looks_like_world_plot_log,
     merge_world_facts,
     validate_world_facts_claims,
 )
@@ -217,7 +218,7 @@ _WORLD_PROMPT_TEMPLATE = """请根据下列章节正文，归纳并更新这本�
 }}
 
 规则：
-1. world_time_period/world_location/world_atmosphere 须给出具体非空值（建议 40 字以上），写这本书**具体的专名、势力、地点、事件**；world_rules 仅记录跨章稳定的长期规则、制度或禁忌，**严禁写「第N章：发生了……」式分章剧情流水账**，无新长期规则时允许留空或保持现有值。
+1. world_time_period/world_location/world_atmosphere/world_rules 全部 4 个字段都只归纳跨章稳定的背景、空间、基调与长期规则/制度/禁忌；world_time_period/world_location/world_atmosphere 须给出具体非空值（建议 40 字以上），写这本书**具体的专名、势力、地点、事件**，**严禁写「第N章紧接/为/细化/发生了……」或「保留第X—Y章……」式分章剧情流水账**；world_rules 无新长期规则时允许留空或保持现有值。
 2. 严禁类型标签式空话（如「古代架空时代」「一个充满冒险的世界」「氛围紧张」），
    宁可写正文里出现的具体名词。
 3. 如果正文提供了比现有设定更具体的信息，就把它合并进来；不要退回到更笼统的表述。
@@ -228,23 +229,8 @@ _WORLD_PROMPT_TEMPLATE = """请根据下列章节正文，归纳并更新这本�
 6. 正文找不到逐字依据的事实不要输出；没有新事实时 facts 输出空数组。"""
 
 
-_WORLD_RULES_PLOT_LOG_CHAPTER_RE = re.compile(
-    r"第\s*(?:\d+|[一二三四五六七八九十百千零〇两]+)\s*章\s*[:：]"
-)
-_WORLD_RULES_PLOT_LOG_RETAIN_RE = re.compile(
-    r"保留第\s*\d+\s*[—–\-~～至到]+\s*\d+\s*章"
-)
-
-
-def _looks_like_world_rules_plot_log(text: str) -> bool:
-    """判定 world_rules 候选文本是否为分章剧情流水账（如「第32章：……」「保留第15—33章……」）。"""
-    cleaned = (text or "").strip()
-    if not cleaned:
-        return False
-    return bool(
-        _WORLD_RULES_PLOT_LOG_CHAPTER_RE.search(cleaned)
-        or _WORLD_RULES_PLOT_LOG_RETAIN_RE.search(cleaned)
-    )
+# 向后兼容别名：判定器已统一收敛到 world_facts.looks_like_world_plot_log
+_looks_like_world_rules_plot_log = looks_like_world_plot_log
 
 
 def _preserve_ban_zone_in_world_rules(
@@ -2171,18 +2157,27 @@ class CharacterProfileSyncService:
                 logger.warning("世界设定返回结构异常，跳过该批次")
                 return False
             effective_payload = dict(payload)
-            raw_world_rules = effective_payload.get("world_rules")
-            if isinstance(raw_world_rules, str) and raw_world_rules.strip():
-                cleaned_rules = raw_world_rules.strip()
-                if _looks_like_world_rules_plot_log(cleaned_rules):
-                    effective_payload.pop("world_rules", None)
+            for field in WORLD_FIELDS:
+                raw_val = effective_payload.get(field)
+                if (
+                    isinstance(raw_val, str)
+                    and raw_val.strip()
+                    and looks_like_world_plot_log(raw_val.strip())
+                ):
+                    effective_payload.pop(field, None)
                     stats["fields_rejected"] = stats.get("fields_rejected", 0) + 1
-                    logger.info("丢弃疑似剧情流水账的 world_rules 更新: project=%s", project_id)
-                else:
-                    effective_payload["world_rules"] = _preserve_ban_zone_in_world_rules(
-                        project.world_rules,
-                        cleaned_rules,
+                    logger.info(
+                        "丢弃疑似剧情流水账的世界设定字段更新: field=%s project=%s",
+                        field,
+                        project_id,
                     )
+            if isinstance(effective_payload.get("world_rules"), str) and effective_payload[
+                "world_rules"
+            ].strip():
+                effective_payload["world_rules"] = _preserve_ban_zone_in_world_rules(
+                    project.world_rules,
+                    effective_payload["world_rules"].strip(),
+                )
             _apply_profile_values(
                 project,
                 effective_payload,

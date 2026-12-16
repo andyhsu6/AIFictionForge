@@ -63,6 +63,7 @@ from app.services.prompt_service import PromptService
 from app.services.world_facts import (
     build_world_facts,
     load_world_facts,
+    looks_like_world_plot_log,
     merge_world_facts,
     render_world_facts,
 )
@@ -513,6 +514,9 @@ def _clean_extracted_world_values(world_data: dict[str, Any]) -> dict[str, str]:
     for field, raw in mapped.items():
         value = str(raw or "").strip()
         if not value or value == WORLD_EXTRACTION_NOT_MENTIONED:
+            continue
+        if looks_like_world_plot_log(value):
+            logger.info("拆书导入：跳过疑似剧情流水账的世界设定字段 field=%s", field)
             continue
         cleaned[field] = value
     return cleaned

@@ -51,7 +51,13 @@ export type EvidenceMissingTarget =
   | 'custom_writing_style'
   | 'stale_style_profile';
 
-export type WorldFieldKey = 'world_time_period' | 'world_location' | 'world_atmosphere';
+export type WorldFieldKey =
+  | 'world_time_period'
+  | 'world_location'
+  | 'world_atmosphere'
+  | 'world_rules';
+
+export type HealthCleanupAction = 'dedup_symmetric_relationships' | 'compact_world_facts';
 
 export interface EvidenceInspectorLink {
   project_id: string;
@@ -94,6 +100,7 @@ export interface HealthCheckItem {
   detail?: string | null;
   action_code?: string | null;
   action_path?: string | null;
+  cleanup_action?: HealthCleanupAction | null;
 }
 
 export interface HealthCheckStats {
@@ -196,6 +203,16 @@ export interface HealthTriggersResponse {
   written_chapters: number;
 }
 
+export interface HealthCleanupResponse {
+  action: HealthCleanupAction;
+  dry_run: boolean;
+  changed: boolean;
+  before_count: number;
+  after_count: number;
+  removed_count: number;
+  affected_resources: string[];
+}
+
 const base = (projectId: string) => `/projects/${projectId}/health-check`;
 
 export const HEALTH_CHECK_AI_TIMEOUT_MS = 300_000;
@@ -243,5 +260,15 @@ export const healthCheckApi = {
     return api.get<HealthTriggersResponse>(
       `${base(projectId)}/triggers`,
     ) as unknown as HealthTriggersResponse;
+  },
+  async cleanup(
+    projectId: string,
+    action: HealthCleanupAction,
+    dryRun = true,
+  ): Promise<HealthCleanupResponse> {
+    return api.post<HealthCleanupResponse>(`${base(projectId)}/cleanup`, {
+      action,
+      dry_run: dryRun,
+    }) as unknown as HealthCleanupResponse;
   },
 };

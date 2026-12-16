@@ -18,6 +18,8 @@ import type {
   DeepHealthCheckResponse,
   HealthCheckItem,
   HealthCheckStats,
+  HealthCleanupAction,
+  HealthCleanupResponse,
   QuickHealthCheckResponse,
   TuneApplyResponse,
 } from '../services/healthCheckApi';
@@ -52,7 +54,7 @@ interface HealthCheckLocationState {
 export default function WritingHealthCheck() {
   const { projectId } = useParams<{ projectId: string }>();
   const { t, i18n } = useTranslation('healthCheck');
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const locationState = (location.state ?? null) as HealthCheckLocationState | null;
@@ -64,6 +66,7 @@ export default function WritingHealthCheck() {
   const [loadingDeep, setLoadingDeep] = useState(false);
   const [prefill, setPrefill] = useState<string | undefined>(locationState?.prefillFeedback);
   const [exempting, setExempting] = useState<string | null>(null);
+  const [cleaningAction, setCleaningAction] = useState<HealthCleanupAction | null>(null);
 
   // 读到预填后立刻清空 history state，避免刷新重复填充
   useEffect(() => {
@@ -130,6 +133,81 @@ export default function WritingHealthCheck() {
       });
     }
     void runQuick();
+  };
+
+  const cleanupActionLabel = (action: HealthCleanupAction) => {
+    if (action === 'dedup_symmetric_relationships') {
+      return t('cleanup.actions.dedup_symmetric_relationships');
+    }
+    return t('cleanup.actions.compact_world_facts');
+  };
+
+  const cleanupConfirmContent = (
+    action: HealthCleanupAction,
+    preview: HealthCleanupResponse,
+  ) => {
+    if (action === 'dedup_symmetric_relationships') {
+      return t('cleanup.confirmContent.dedup_symmetric_relationships', {
+        before: preview.before_count,
+        after: preview.after_count,
+        removed: preview.removed_count,
+      });
+    }
+    return t('cleanup.confirmContent.compact_world_facts', {
+      before: preview.before_count,
+      after: preview.after_count,
+      removed: preview.removed_count,
+    });
+  };
+
+  const handleCleanup = async (action: HealthCleanupAction) => {
+    if (!projectId || cleaningAction) return;
+    setCleaningAction(action);
+    let preview: HealthCleanupResponse;
+    try {
+      preview = await healthCheckApi.cleanup(projectId, action, true);
+    } catch {
+      message.error(t('error.requestFailed'));
+      return;
+    } finally {
+      setCleaningAction(null);
+    }
+    if (!preview.changed || preview.removed_count === 0) {
+      message.info(t('cleanup.nothingToClean'));
+      return;
+    }
+    modal.confirm({
+      title: t('cleanup.confirmTitle'),
+      content: cleanupConfirmContent(action, preview),
+      okText: t('cleanup.confirmOk'),
+      cancelText: t('cleanup.confirmCancel'),
+      onOk: async () => {
+        try {
+          const res = await healthCheckApi.cleanup(projectId, action, false);
+          if (!res.changed || res.removed_count === 0) {
+            message.info(t('cleanup.nothingToClean'));
+            await runQuick();
+            return;
+          }
+          message.success(
+            t('cleanup.success', {
+              before: res.before_count,
+              after: res.after_count,
+              removed: res.removed_count,
+            }),
+          );
+          if (res.affected_resources.length) {
+            eventBus.emit(EventNames.AGENT_DATA_CHANGED, {
+              projectId,
+              resources: res.affected_resources,
+            });
+          }
+          await runQuick();
+        } catch {
+          message.error(t('error.requestFailed'));
+        }
+      },
+    });
   };
 
   const navigateAction = (path?: string | null) => {
@@ -262,6 +340,20 @@ export default function WritingHealthCheck() {
             }
             onExemptTerm={item.code === 'lexicon.genre_hits' ? handleExempt : undefined}
             exemptingTerm={exempting}
+            extra={
+              item.cleanup_action ? (
+                <Button
+                  size="small"
+                  type="primary"
+                  ghost
+                  loading={cleaningAction === item.cleanup_action}
+                  disabled={cleaningAction !== null && cleaningAction !== item.cleanup_action}
+                  onClick={() => void handleCleanup(item.cleanup_action!)}
+                >
+                  {cleanupActionLabel(item.cleanup_action)}
+                </Button>
+              ) : undefined
+            }
           />
         ))}
 

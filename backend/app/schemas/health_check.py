@@ -45,7 +45,10 @@ EvidenceMissingTarget = Literal[
     "stale_style_profile",
 ]
 EvidenceReason = Literal["inspector_error"]
-WorldFieldKey = Literal["world_time_period", "world_location", "world_atmosphere"]
+WorldFieldKey = Literal[
+    "world_time_period", "world_location", "world_atmosphere", "world_rules"
+]
+HealthCleanupAction = Literal["dedup_symmetric_relationships", "compact_world_facts"]
 
 
 class EvidenceChapterRef(BaseModel):
@@ -117,7 +120,7 @@ class HealthCheckEvidence(BaseModel):
     inspector: Optional[EvidenceInspectorLink] = None
     ban_zone_lines: list[str] = Field(default_factory=list, max_length=5)
     excess_chars: Optional[int] = Field(default=None, ge=0)
-    world_fields: list[WorldFieldKey] = Field(default_factory=list, max_length=3)
+    world_fields: list[WorldFieldKey] = Field(default_factory=list, max_length=4)
     genre: Optional[str] = None
     missing_target: Optional[EvidenceMissingTarget] = None
     reason: Optional[EvidenceReason] = None
@@ -165,6 +168,9 @@ REQUIRED_EVIDENCE_FIELDS: dict[str, tuple[str, ...]] = {
     "ban_zone.near_limit": ("ban_zone_lines",),
     "world_fields.truncated": ("world_fields", "excess_chars"),
     "world_rules.too_long": ("excess_chars",),
+    "world.plot_log_detected": ("world_fields",),
+    "relationships.symmetric_duplicates": ("names",),
+    "world_facts.bloated": ("world_fields",),
     "setup.world_missing": ("missing_target",),
     "setup.ban_zone_missing": ("missing_target",),
     "setup.style_missing": ("missing_target",),
@@ -211,6 +217,9 @@ class HealthCheckItem(BaseModel):
     )
     action_path: Optional[str] = Field(
         None, description="可选跳转路径（路由，不是文案）"
+    )
+    cleanup_action: Optional[HealthCleanupAction] = Field(
+        None, description="可选零 LLM 自愈动作码"
     )
 
     @model_validator(mode="after")
@@ -345,3 +354,18 @@ class HealthTriggerItem(BaseModel):
 class HealthTriggersResponse(BaseModel):
     triggers: list[HealthTriggerItem] = Field(default_factory=list)
     written_chapters: int = 0
+
+
+class HealthCleanupRequest(BaseModel):
+    action: HealthCleanupAction
+    dry_run: bool = True
+
+
+class HealthCleanupResponse(BaseModel):
+    action: HealthCleanupAction
+    dry_run: bool
+    changed: bool
+    before_count: int = Field(ge=0)
+    after_count: int = Field(ge=0)
+    removed_count: int = Field(ge=0)
+    affected_resources: list[str] = Field(default_factory=list)

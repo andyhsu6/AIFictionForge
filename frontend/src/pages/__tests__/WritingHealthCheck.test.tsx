@@ -11,6 +11,7 @@ const healthCheckApiMock = vi.hoisted(() => ({
   tunePlan: vi.fn(),
   tuneApply: vi.fn(),
   triggers: vi.fn(),
+  cleanup: vi.fn(),
 }));
 
 vi.mock('../../services/healthCheckApi', async (importOriginal) => {
@@ -25,6 +26,7 @@ const apiMock = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 vi.mock('../../services/api', () => ({ default: apiMock }));
 
 import WritingHealthCheck from '../WritingHealthCheck';
+import { eventBus, EventNames } from '../../store/eventBus';
 
 const stats = {
   written_chapters: 1,
@@ -76,6 +78,7 @@ describe('WritingHealthCheck', () => {
     healthCheckApiMock.quick.mockReset();
     healthCheckApiMock.deep.mockReset();
     healthCheckApiMock.tunePlan.mockReset();
+    healthCheckApiMock.cleanup.mockReset();
     apiMock.post.mockReset();
     apiMock.get.mockReset();
     healthCheckApiMock.quick.mockResolvedValue({
@@ -491,5 +494,300 @@ describe('WritingHealthCheck', () => {
     );
     expect(notice).toBeInTheDocument();
     expect(notice.textContent ?? '').not.toMatch(/timeout|API|token/);
+  }, 20000);
+
+  it('renders new zero-LLM cleanup detectors in plain language in the main list', async () => {
+    healthCheckApiMock.quick.mockResolvedValue({
+      overall_status: 'yellow',
+      mode: 'normal',
+      items: [
+        {
+          code: 'world.plot_log_detected',
+          severity: 'yellow',
+          params: { total: 2 },
+          source: 'quick',
+          evidence: {
+            ...evidence,
+            block_keys: [],
+            chapter_id: null,
+            chapter_number: null,
+            inspector: null,
+            world_fields: ['world_time_period', 'world_rules'],
+          },
+          action_code: 'actions.open_world_setting',
+          action_path: 'world-setting',
+          cleanup_action: null,
+        },
+        {
+          code: 'relationships.symmetric_duplicates',
+          severity: 'yellow',
+          params: { pairs: 2, redundant: 3 },
+          source: 'quick',
+          evidence: {
+            ...evidence,
+            block_keys: [],
+            chapter_id: null,
+            chapter_number: null,
+            inspector: null,
+            names: ['占位甲', '占位乙'],
+            more_names: 1,
+          },
+          action_code: 'actions.open_characters',
+          action_path: 'characters',
+          cleanup_action: 'dedup_symmetric_relationships',
+        },
+        {
+          code: 'world_facts.bloated',
+          severity: 'info',
+          params: { total: 85, per_field_limit: 80, limit: 320, after_compact: 80 },
+          source: 'quick',
+          evidence: {
+            ...evidence,
+            block_keys: [],
+            chapter_id: null,
+            chapter_number: null,
+            inspector: null,
+            world_fields: ['world_rules'],
+          },
+          cleanup_action: 'compact_world_facts',
+        },
+      ],
+      stats,
+      notes: [],
+    });
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/project/p1/health-check']}>
+        <App>
+          <ThemeProvider>
+            <Routes>
+              <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+            </Routes>
+          </ThemeProvider>
+        </App>
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByText('部分世界观设定混入了单章剧情流水账（共 2 项）'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('有 2 对人物存在重复的双向关系（多余 3 条）'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('世界设定事实条目过多：当前 85 条（单项上限 80 条，总上限 320 条）'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('时间背景')).toBeInTheDocument();
+    expect(screen.getAllByText('世界规则')).toHaveLength(2);
+    expect(
+      screen.getByText('可一键去重并精简至 80 条，保持背景资料清爽'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '一键合并重复关系' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '一键精简设定条目' })).toBeInTheDocument();
+    expect(screen.queryByText(/技术详情/)).not.toBeInTheDocument();
+    expect(container.textContent ?? '').not.toMatch(/prompt|overlay|token|lexicon|world_facts/i);
+  });
+
+  it('previews, confirms and executes relationship cleanup then refreshes quick check', async () => {
+    healthCheckApiMock.quick.mockResolvedValue({
+      overall_status: 'yellow',
+      mode: 'normal',
+      items: [
+        {
+          code: 'relationships.symmetric_duplicates',
+          severity: 'yellow',
+          params: { pairs: 2, redundant: 3 },
+          source: 'quick',
+          evidence: {
+            ...evidence,
+            block_keys: [],
+            chapter_id: null,
+            chapter_number: null,
+            inspector: null,
+            names: ['占位甲', '占位乙'],
+          },
+          action_code: 'actions.open_characters',
+          action_path: 'characters',
+          cleanup_action: 'dedup_symmetric_relationships',
+        },
+      ],
+      stats,
+      notes: [],
+    });
+    healthCheckApiMock.cleanup
+      .mockResolvedValueOnce({
+        action: 'dedup_symmetric_relationships',
+        dry_run: true,
+        changed: true,
+        before_count: 3,
+        after_count: 2,
+        removed_count: 1,
+        affected_resources: ['relationships'],
+      })
+      .mockResolvedValueOnce({
+        action: 'dedup_symmetric_relationships',
+        dry_run: false,
+        changed: true,
+        before_count: 3,
+        after_count: 2,
+        removed_count: 1,
+        affected_resources: ['relationships'],
+      });
+    const emitSpy = vi.spyOn(eventBus, 'emit');
+
+    render(
+      <MemoryRouter initialEntries={['/project/p1/health-check']}>
+        <App>
+          <ThemeProvider>
+            <Routes>
+              <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+            </Routes>
+          </ThemeProvider>
+        </App>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '一键合并重复关系' }));
+    await waitFor(() => {
+      expect(healthCheckApiMock.cleanup).toHaveBeenCalledWith(
+        'p1',
+        'dedup_symmetric_relationships',
+        true,
+      );
+    });
+    expect(
+      await screen.findByText(
+        '整理后将把重复的双向人物关系从 3 条合并为 2 条（清理 1 条冗余记录），不会删除你手动维护的关系。确认执行吗？',
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '确认清理' }));
+    await waitFor(() => {
+      expect(healthCheckApiMock.cleanup).toHaveBeenCalledWith(
+        'p1',
+        'dedup_symmetric_relationships',
+        false,
+      );
+    });
+    await waitFor(() => {
+      expect(emitSpy).toHaveBeenCalledWith(EventNames.AGENT_DATA_CHANGED, {
+        projectId: 'p1',
+        resources: ['relationships'],
+      });
+    });
+    await waitFor(() => {
+      expect(healthCheckApiMock.quick).toHaveBeenCalledTimes(2);
+    });
+    emitSpy.mockRestore();
+  }, 20000);
+
+  it('resets cleanup loading without executing or emitting when cancelled, unchanged or dry run fails', async () => {
+    const quickPayload = {
+      overall_status: 'yellow',
+      mode: 'normal',
+      items: [
+        {
+          code: 'relationships.symmetric_duplicates',
+          severity: 'yellow',
+          params: { pairs: 2, redundant: 3 },
+          source: 'quick',
+          evidence: {
+            ...evidence,
+            block_keys: [],
+            chapter_id: null,
+            chapter_number: null,
+            inspector: null,
+            names: ['占位甲', '占位乙'],
+          },
+          action_code: 'actions.open_characters',
+          action_path: 'characters',
+          cleanup_action: 'dedup_symmetric_relationships',
+        },
+      ],
+      stats,
+      notes: [],
+    };
+    const emitSpy = vi.spyOn(eventBus, 'emit');
+
+    const renderPage = () =>
+      render(
+        <MemoryRouter initialEntries={['/project/p1/health-check']}>
+          <App>
+            <ThemeProvider>
+              <Routes>
+                <Route path="/project/:projectId/health-check" element={<WritingHealthCheck />} />
+              </Routes>
+            </ThemeProvider>
+          </App>
+        </MemoryRouter>,
+      );
+
+    const assertStopped = async () => {
+      expect(healthCheckApiMock.cleanup).not.toHaveBeenCalledWith(
+        'p1',
+        'dedup_symmetric_relationships',
+        false,
+      );
+      expect(emitSpy).not.toHaveBeenCalled();
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '一键合并重复关系' }).className).not.toContain(
+          'ant-btn-loading',
+        );
+      });
+    };
+
+    // 路径 1：取消确认弹窗
+    healthCheckApiMock.quick.mockResolvedValue(quickPayload);
+    healthCheckApiMock.cleanup.mockResolvedValueOnce({
+      action: 'dedup_symmetric_relationships',
+      dry_run: true,
+      changed: true,
+      before_count: 3,
+      after_count: 2,
+      removed_count: 1,
+      affected_resources: ['relationships'],
+    });
+    emitSpy.mockClear();
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '一键合并重复关系' }));
+    await screen.findByText(
+      '整理后将把重复的双向人物关系从 3 条合并为 2 条（清理 1 条冗余记录），不会删除你手动维护的关系。确认执行吗？',
+    );
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    await assertStopped();
+    cleanup();
+
+    // 路径 2：干跑返回 removed_count === 0
+    healthCheckApiMock.quick.mockReset();
+    healthCheckApiMock.quick.mockResolvedValue(quickPayload);
+    healthCheckApiMock.cleanup.mockReset();
+    healthCheckApiMock.cleanup.mockResolvedValueOnce({
+      action: 'dedup_symmetric_relationships',
+      dry_run: true,
+      changed: false,
+      before_count: 0,
+      after_count: 0,
+      removed_count: 0,
+      affected_resources: [],
+    });
+    emitSpy.mockClear();
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '一键合并重复关系' }));
+    expect(await screen.findByText('当前没有需要整理的多余记录')).toBeInTheDocument();
+    await assertStopped();
+    cleanup();
+
+    // 路径 3：干跑请求失败
+    healthCheckApiMock.quick.mockReset();
+    healthCheckApiMock.quick.mockResolvedValue(quickPayload);
+    healthCheckApiMock.cleanup.mockReset();
+    healthCheckApiMock.cleanup.mockRejectedValueOnce(new Error('network error'));
+    emitSpy.mockClear();
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '一键合并重复关系' }));
+    expect(await screen.findByText('请求失败，请稍后再试')).toBeInTheDocument();
+    await assertStopped();
+    cleanup();
+    emitSpy.mockRestore();
   }, 20000);
 });
