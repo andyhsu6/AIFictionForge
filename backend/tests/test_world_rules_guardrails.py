@@ -19,6 +19,7 @@ from app.services.character_profile_sync_service import (
     _looks_like_world_rules_plot_log,
     _preserve_ban_zone_in_world_rules,
 )
+from app.services.book_import_service import _clean_extracted_world_values
 from app.services.world_facts import load_world_facts, looks_like_world_plot_log
 
 
@@ -308,3 +309,18 @@ async def _run_sync_world_all_four_fields_case():
         await engine.dispose()
         if os.path.exists(db_path):
             os.remove(db_path)
+
+
+def test_clean_extracted_world_values_filters_plot_logs():
+    cleaned = _clean_extracted_world_values(
+        {
+            "time_period": "第1章：主角穿越到异界并加入学院。",
+            "location": "临海城市中心商务区，临靠港湾。",
+            "atmosphere": "第2章紧接上章，城市陷入暴雨紧张氛围。",
+            "rules": "第10章前禁止越级使用高阶术法，违者受罚。",
+        }
+    )
+    assert cleaned == {
+        "world_location": "临海城市中心商务区，临靠港湾。",
+        "world_rules": "第10章前禁止越级使用高阶术法，违者受罚。",
+    }
