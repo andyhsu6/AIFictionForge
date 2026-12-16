@@ -15,6 +15,8 @@ from app.database import get_db
 from app.schemas.health_check import (
     DeepHealthCheckRequest,
     DeepHealthCheckResponse,
+    HealthCleanupRequest,
+    HealthCleanupResponse,
     HealthTriggersResponse,
     QuickHealthCheckResponse,
     TuneApplyRequest,
@@ -28,6 +30,7 @@ from app.services.health_check_service import (
     build_quick_report,
     build_triggers,
     build_tune_plan,
+    run_health_cleanup,
 )
 
 router = APIRouter(tags=["写作体检与白话调教"])
@@ -128,3 +131,19 @@ async def health_check_triggers(
     user_id = _require_user(request)
     project = await verify_project_access(project_id, user_id, db)
     return await build_triggers(db, project)
+
+
+@router.post(
+    "/projects/{project_id}/health-check/cleanup",
+    response_model=HealthCleanupResponse,
+    summary="存量结构数据自愈（零 LLM，默认干跑预览）",
+)
+async def health_check_cleanup(
+    project_id: str,
+    body: HealthCleanupRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    user_id = _require_user(request)
+    await verify_project_access(project_id, user_id, db)
+    return await run_health_cleanup(db, user_id, project_id, body)

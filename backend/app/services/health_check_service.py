@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Sequence
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db_write_lock import db_write_lock
@@ -2370,6 +2370,168 @@ async def apply_tuning(
         results=results,
         affected_resources=sorted(affected),
     )
+
+
+def _compact_world_facts_counts(
+    existing: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], bool, int, int]:
+    compacted = merge_world_facts(existing, [])
+    changed = len(compacted) < len(existing)
+    removed = len(existing) - len(compacted) if changed else 0
+    return compacted, changed, len(existing), removed
+
+
+async def run_health_cleanup(
+    db: AsyncSession,
+    user_id: str,
+    project_id: str,
+    request: HealthCleanupRequest,
+) -> HealthCleanupResponse:
+    """零 LLM 存量结构自愈：干跑预览或加写锁执行合并/精简。"""
+    action = request.action
+
+    if action == "compact_world_facts":
+        if request.dry_run:
+            project = await _load_project(db, project_id)
+            existing = load_world_facts(project.world_facts)
+            compacted, changed, before_count, removed_count = (
+                _compact_world_facts_counts(existing)
+            )
+            return HealthCleanupResponse(
+                action=action,
+                dry_run=True,
+                changed=changed,
+                before_count=before_count,
+                after_count=len(compacted) if changed else before_count,
+                removed_count=removed_count,
+                affected_resources=["projects"] if changed else [],
+            )
+
+        async with db_write_lock(user_id):
+            project = await _load_project_fresh(db, project_id)
+            existing = load_world_facts(project.world_facts)
+            compacted, changed, before_count, removed_count = (
+                _compact_world_facts_counts(existing)
+            )
+            if changed:
+                project.world_facts = json.dumps(compacted, ensure_ascii=False)
+                await db.commit()
+            return HealthCleanupResponse(
+                action=action,
+                dry_run=False,
+                changed=changed,
+                before_count=before_count,
+                after_count=len(compacted) if changed else before_count,
+                removed_count=removed_count,
+                affected_resources=["projects"] if changed else [],
+            )
+
+    # action == "dedup_symmetric_relationships"
+    if request.dry_run:
+        groups = await _collect_symmetric_duplicate_groups(
+            db, project_id, fresh=False
+        )
+        before_count = sum(len(group.rows) for group in groups)
+        removed_count = sum(len(group.redundant) for group in groups)
+        changed = removed_count > 0
+        return HealthCleanupResponse(
+            action=action,
+            dry_run=True,
+            changed=changed,
+            before_count=before_count,
+            after_count=before_count - removed_count,
+            removed_count=removed_count,
+            affected_resources=["relationships"] if changed else [],
+        )
+
+    async with db_write_lock(user_id):
+        groups = await _collect_symmetric_duplicate_groups(
+            db, project_id, fresh=True
+        )
+        if not groups:
+            return HealthCleanupResponse(
+                action=action,
+                dry_run=False,
+                changed=False,
+                before_count=0,
+                after_count=0,
+                removed_count=0,
+                affected_resources=[],
+            )
+        for group in groups:
+            merged_types = normalize_relationship_type_set(
+                [
+                    type_name
+                    for rel in [group.primary, *group.redundant]
+                    for type_name in group.types_by_id[rel.id]
+                ]
+            )
+            type_ids = await resolve_relationship_type_ids(
+                db,
+                project_id,
+                merged_types,
+                source="ai",
+                max_auto_types=None,
+            )
+            await sync_relationship_links(
+                db, group.primary, type_ids, merge=True
+            )
+            if group.primary.source == "manual":
+                if (
+                    not (group.primary.relationship_name or "").strip()
+                    and merged_types
+                ):
+                    group.primary.relationship_name = "、".join(merged_types)[:100]
+            else:
+                if merged_types:
+                    group.primary.relationship_name = "、".join(merged_types)[:100]
+                intimacy_values = [
+                    rel.intimacy_level
+                    for rel in [group.primary, *group.redundant]
+                    if rel.intimacy_level is not None
+                ]
+                if intimacy_values:
+                    average = sum(intimacy_values) / len(intimacy_values)
+                    group.primary.intimacy_level = max(
+                        -100, min(100, round(average))
+                    )
+                lines: list[str] = []
+                seen_lines: set[str] = set()
+                for rel in [group.primary, *group.redundant]:
+                    for line in (rel.description or "").splitlines():
+                        cleaned = line.strip()
+                        if cleaned and cleaned not in seen_lines:
+                            seen_lines.add(cleaned)
+                            lines.append(cleaned)
+                group.primary.description = "\n".join(lines)
+
+        redundant_ids = [
+            rel.id for group in groups for rel in group.redundant
+        ]
+        await db.execute(
+            delete(RelationshipTypeLink).where(
+                RelationshipTypeLink.relationship_id.in_(redundant_ids)
+            )
+        )
+        await db.execute(
+            delete(CharacterRelationship).where(
+                CharacterRelationship.id.in_(redundant_ids)
+            )
+        )
+        await db.commit()
+
+        before_count = sum(len(group.rows) for group in groups)
+        removed_count = sum(len(group.redundant) for group in groups)
+        changed = removed_count > 0
+        return HealthCleanupResponse(
+            action=action,
+            dry_run=False,
+            changed=changed,
+            before_count=before_count,
+            after_count=before_count - removed_count,
+            removed_count=removed_count,
+            affected_resources=["relationships"] if changed else [],
+        )
 
 
 # ---------------------------------------------------------------------------
