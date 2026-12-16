@@ -235,3 +235,82 @@ def test_load_world_facts_tolerates_legacy_and_dirty_values():
     assert load_world_facts(json.dumps({"a": 1})) == []
     loaded = load_world_facts(json.dumps([{"field": "world_rules"}, "junk"]))
     assert loaded == [{"field": "world_rules"}]
+
+
+def test_merge_world_facts_normalizes_trailing_punctuation_for_dedupe():
+    existing = [
+        {
+            "field": "world_rules",
+            "text": "占位集团受税务稽查。",
+            "evidence": [{"chapter": 1, "quote": "占位集团受税务稽查"}],
+        },
+        {
+            "field": "world_rules",
+            "text": "占位集团受税务稽查！",
+            "evidence": [{"chapter": 3, "quote": "占位集团受税务稽查"}],
+        },
+    ]
+    new = [
+        {
+            "field": "world_rules",
+            "text": "  占位集团受税务稽查； ",
+            "evidence": [{"chapter": 2, "quote": "占位集团受税务稽查"}],
+        }
+    ]
+    merged = merge_world_facts(existing, new)
+    assert len(merged) == 1
+    assert len(merged[0]["evidence"]) == 3
+
+
+def test_merge_world_facts_caps_volume_and_prioritizes_multi_chapter_and_recent_facts():
+    from collections import Counter
+
+    existing = [
+        {
+            "field": "world_rules",
+            "text": "无证据脏条目",
+            "evidence": None,
+        },
+        {
+            "field": "world_rules",
+            "text": "布尔章号脏条目",
+            "evidence": [{"chapter": True, "quote": "占位引文布尔章号"}],
+        },
+        {
+            "field": "world_rules",
+            "text": "多章佐证的核心规则",
+            "evidence": [
+                {"chapter": 1, "quote": "核心规则引文一"},
+                {"chapter": 2, "quote": "核心规则引文二"},
+                {"chapter": 3, "quote": "核心规则引文三"},
+            ],
+        },
+    ]
+    fields = (
+        "world_time_period",
+        "world_location",
+        "world_atmosphere",
+        "world_rules",
+    )
+    new = []
+    for i in range(1, 501):
+        field = fields[i % 4]
+        new.append(
+            {
+                "field": field,
+                "text": f"占位事实条目_{i}",
+                "evidence": [{"chapter": i, "quote": f"第{i}章占位引文内容"}],
+            }
+        )
+
+    merged = merge_world_facts(existing, new)
+    assert len(merged) <= 320
+    counts = Counter(f["field"] for f in merged)
+    assert all(count <= 80 for count in counts.values())
+
+    texts = {f["text"] for f in merged}
+    assert "多章佐证的核心规则" in texts
+    assert "占位事实条目_500" in texts
+    assert "占位事实条目_499" in texts
+    assert "无证据脏条目" not in texts
+    assert "布尔章号脏条目" not in texts

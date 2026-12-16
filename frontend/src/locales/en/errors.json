@@ -144,6 +144,7 @@
     },
     "warning": {
       "applyTrimmed": "Import kept only {{kept}} chapters per the parsing configuration",
+      "chapterDuplicateParagraphs": "Chapter \"{{title}}\" has {{duplicates}} duplicate paragraph(s) (~{{ratio}}%); review the source text before importing",
       "chapterTooLong": "Chapter \"{{title}}\" is quite long; confirm whether it should be split further",
       "chapterTooShort": "Chapter \"{{title}}\" is quite short; check the chapter splitting result",
       "duplicateTitles": "Duplicate chapter title \"{{title}}\" detected {{occurrences}} times",

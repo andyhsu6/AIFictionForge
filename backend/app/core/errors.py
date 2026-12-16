@@ -175,6 +175,7 @@ ERROR_REGISTRY: Dict[str, Tuple[str, int]] = {
     "import.task.sampleInsufficientFallback": ("文本样本不足，使用规则推断项目信息", 200),
     "import.task.textCleaned": ("文本清洗完成（编码：{{encoding}}）", 200),
     "import.warning.applyTrimmed": ("导入阶段已按解析配置仅保留 {{kept}} 章", 200),
+    "import.warning.chapterDuplicateParagraphs": ("章节「{{title}}」检测到 {{duplicates}} 处重复段落（约 {{ratio}}%），建议导入前检查原文", 200),
     "import.warning.chapterTooLong": ("章节「{{title}}」内容较长，建议确认是否应继续拆分", 200),
     "import.warning.chapterTooShort": ("章节「{{title}}」内容较短，建议检查切分结果", 200),
     "import.warning.duplicateTitles": ("检测到重复章节标题「{{title}}」共 {{occurrences}} 次", 200),
