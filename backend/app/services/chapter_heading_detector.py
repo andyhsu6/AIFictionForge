@@ -508,3 +508,50 @@ def detect_heading_blocks(
         last_accepted_body_start = block.body_start
 
     return results
+
+
+@dataclass(frozen=True)
+class DuplicateParagraphStats:
+    """单章内重复长段落统计结果（拆书预览与作品体检共用）。"""
+
+    duplicate_count: int
+    total_long_paragraphs: int
+    ratio_pct: int
+    samples: list[str]
+
+
+def _is_pure_separator_paragraph(paragraph: str) -> bool:
+    return bool(re.fullmatch(r"[\s\-_=—－*~·\.…．。]+", paragraph or ""))
+
+
+def detect_duplicate_paragraphs(
+    content: str,
+    *,
+    min_norm_chars: int = 40,
+) -> DuplicateParagraphStats:
+    """检测单章内归一化长度 >= min_norm_chars 的重复段落，跳过纯分隔线。"""
+    seen_norms: set[str] = set()
+    total_long = 0
+    duplicate_count = 0
+    samples: list[str] = []
+
+    for paragraph in (part.strip() for part in re.split(r"\n+", content or "")):
+        if not paragraph or _is_pure_separator_paragraph(paragraph):
+            continue
+        norm = re.sub(r"\s+", "", paragraph)
+        if len(norm) < min_norm_chars:
+            continue
+        total_long += 1
+        if norm in seen_norms:
+            duplicate_count += 1
+            samples.append(paragraph[:20] + "…")
+        else:
+            seen_norms.add(norm)
+
+    ratio_pct = round(duplicate_count * 100 / total_long) if total_long > 0 else 0
+    return DuplicateParagraphStats(
+        duplicate_count=duplicate_count,
+        total_long_paragraphs=total_long,
+        ratio_pct=ratio_pct,
+        samples=samples,
+    )

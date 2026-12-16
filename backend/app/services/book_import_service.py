@@ -95,7 +95,10 @@ from app.services.style_anchors import (
 from app.services.style_consistency import compute_chapter_metric_distribution
 from app.services.language_resolver import resolve_user_generation_language
 from app.services.txt_parser_service import txt_parser_service
-from app.services.chapter_heading_detector import strip_chapter_heading_prefix
+from app.services.chapter_heading_detector import (
+    detect_duplicate_paragraphs,
+    strip_chapter_heading_prefix,
+)
 from app.services.relationship_service import (
     is_probably_proper_noun_type,
     normalize_relationship_type_name,
@@ -2687,6 +2690,23 @@ class BookImportService:
                         message=f"章节「{title}」内容较长，建议确认是否应继续拆分",
                         level="info",
                         params={"title": title},
+                    )
+                )
+            dup_stats = detect_duplicate_paragraphs(content)
+            if dup_stats.duplicate_count >= 3 or dup_stats.ratio_pct >= 10:
+                warnings.append(
+                    BookImportWarning(
+                        code="import.warning.chapterDuplicateParagraphs",
+                        message=(
+                            f"章节「{title}」检测到 {dup_stats.duplicate_count} 处重复段落"
+                            f"（约 {dup_stats.ratio_pct}%），建议导入前检查原文"
+                        ),
+                        level="warning",
+                        params={
+                            "title": title,
+                            "duplicates": dup_stats.duplicate_count,
+                            "ratio": dup_stats.ratio_pct,
+                        },
                     )
                 )
 

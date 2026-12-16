@@ -69,6 +69,7 @@ from app.services.lexicon_service import (
 from app.services.prompt_inspector_service import inspect_prompt
 from app.services.style_profile import is_profile_preset_id
 from app.services.chapter_heading_detector import (
+    detect_duplicate_paragraphs,
     detect_forum_noise_lines,
     detect_heading_blocks,
     is_forum_separator_line,
@@ -1031,10 +1032,6 @@ def _embedded_heading_item(
     )
 
 
-def _is_pure_separator_paragraph(paragraph: str) -> bool:
-    return bool(re.fullmatch(r"[\s\-_=—－*~·\.…．。]+", paragraph or ""))
-
-
 def _import_noise_item(
     written: Sequence[Chapter],
 ) -> Optional[HealthCheckItem]:
@@ -1073,18 +1070,9 @@ def _import_noise_item(
                 raw_samples.append(sample)
             index += 1
 
-        seen_norms: set[str] = set()
-        for paragraph in (part.strip() for part in re.split(r"\n+", content)):
-            if not paragraph or _is_pure_separator_paragraph(paragraph):
-                continue
-            norm = re.sub(r"\s+", "", paragraph)
-            if len(norm) < 40:
-                continue
-            if norm in seen_norms:
-                hit_count += 1
-                raw_samples.append(paragraph[:20] + "…")
-            else:
-                seen_norms.add(norm)
+        dup_stats = detect_duplicate_paragraphs(content)
+        hit_count += dup_stats.duplicate_count
+        raw_samples.extend(dup_stats.samples)
 
         if hit_count < 1:
             continue

@@ -100,3 +100,57 @@ def test_build_preview_strips_sequence_matched_bare_numbers_and_keeps_unrelated(
         assert [c.title for c in preview.chapters[-3:]] == ["试探", "底线", "1984"]
 
     asyncio.run(scenario())
+
+
+def test_detect_duplicate_paragraphs_matches_health_check_threshold():
+    from app.services.chapter_heading_detector import detect_duplicate_paragraphs
+
+    para = "这是一段超过四十个字的正常小说正文段落，用来验证归一化重复段落检测在预览和体检中的一致口径。"
+    content = "\n\n".join([para, "----------", para, para, para, "短行", "短行"])
+    stats = detect_duplicate_paragraphs(content)
+    assert stats.duplicate_count == 3
+    assert stats.total_long_paragraphs == 4
+    assert stats.ratio_pct == 75
+    assert len(stats.samples) == 3
+    assert all(sample.endswith("…") for sample in stats.samples)
+
+
+def test_build_preview_emits_duplicate_paragraph_warning_on_noisy_chapter():
+    async def scenario():
+        service = BookImportService()
+        task = _BookImportTask(
+            task_id="task-d5a",
+            user_id="user-1",
+            project_id=None,
+            create_new_project=True,
+            import_mode="import",
+            filename="重复正文测试.txt",
+            extract_mode="full",
+            tail_chapter_count=5,
+        )
+        para = "这是一段超过四十个字的正常小说正文段落，用于验证拆书预览对重复粘贴段落的前置告警能力。"
+        noisy_content = "\n\n".join([para, para, para, para])
+        clean_content = "\n\n".join(
+            f"第{i}段完全不重复的正常小说正文内容，包含足够多的字数以便通过长段落检测逻辑。"
+            for i in range(1, 10)
+        )
+        preview = await service._build_preview(
+            task=task,
+            filename="重复正文测试.txt",
+            task_id="task-d5a",
+            chapters_data=[
+                {"title": "第1章 正常章", "content": clean_content},
+                {"title": "第2章 重复粘贴章", "content": noisy_content},
+            ],
+        )
+        dup_warnings = [
+            w for w in preview.warnings if w.code == "import.warning.chapterDuplicateParagraphs"
+        ]
+        assert len(dup_warnings) == 1
+        assert dup_warnings[0].params == {
+            "title": "重复粘贴章",
+            "duplicates": 3,
+            "ratio": 75,
+        }
+
+    asyncio.run(scenario())
