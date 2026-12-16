@@ -254,3 +254,30 @@ def test_style_anchors_spread_across_chapters_and_truncate_on_sentence_boundary(
         await engine.dispose()
 
     asyncio.run(_run())
+
+
+def test_extract_anchor_block_does_not_warn_on_novel_bracket_lines(caplog):
+    from app.services.partial_rewrite_helpers import _extract_anchor_block
+    from app.services.style_anchors import ANCHOR_HEADER
+
+    body = (
+        f"{ANCHOR_HEADER}\n[锚点 1]\n"
+        "【夜行者】：今晚准时。\n"
+        "【系统提示】：连接成功。\n"
+        "他说「【核心文风】四个字」。"
+    )
+    with caplog.at_level(logging.WARNING, logger="app.services.partial_rewrite_helpers"):
+        extracted = _extract_anchor_block(body)
+    assert "【夜行者】" in extracted
+    assert not any("原文锚点段之后还有其它" in rec.message for rec in caplog.records)
+
+
+def test_extract_anchor_block_still_warns_on_known_platform_section_after_anchors(caplog):
+    from app.services.partial_rewrite_helpers import _extract_anchor_block
+    from app.services.style_anchors import ANCHOR_HEADER
+
+    body = f"{ANCHOR_HEADER}\n[锚点 1]\n正文片段。\n\n【核心文风】\n短句为主。"
+    with caplog.at_level(logging.WARNING, logger="app.services.partial_rewrite_helpers"):
+        extracted = _extract_anchor_block(body)
+    assert "【核心文风】" in extracted
+    assert any("原文锚点段之后还有其它" in rec.message for rec in caplog.records)
