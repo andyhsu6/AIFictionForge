@@ -3923,12 +3923,12 @@ class BookImportService:
                 frozenset({existing_rel.character_from_id, existing_rel.character_to_id}), []
             ).append(existing_rel)
         raw_rel_types_by_id = await relationship_display_names_batch(db, existing_rels)
-        rel_types_by_id: dict[str, set[str]] = {}
+        rel_types_by_id: dict[str, list[str]] = {}
         for existing_rel in existing_rels:
             names = raw_rel_types_by_id.get(existing_rel.id) or []
             if not names and existing_rel.relationship_name:
                 names = [n.strip() for n in existing_rel.relationship_name.split("、") if n.strip()]
-            rel_types_by_id[existing_rel.id] = set(normalize_relationship_type_set(names))
+            rel_types_by_id[existing_rel.id] = normalize_relationship_type_set(names)
 
         rel_type_result = await db.execute(select(RelationshipType))
         relationship_type_map: dict[str, int] = {
@@ -4369,8 +4369,8 @@ class BookImportService:
                         if all_symmetric:
                             incoming_type_set = set(type_names)
                             for existing_rel in rel_by_pair.get(unordered_pair, []):
-                                existing_types = rel_types_by_id.get(existing_rel.id, set())
-                                if (existing_types & incoming_type_set) or (
+                                existing_types = rel_types_by_id.get(existing_rel.id, [])
+                                if (set(existing_types) & incoming_type_set) or (
                                     existing_types
                                     and all(is_symmetric_relationship_type(t) for t in existing_types)
                                 ):
@@ -4378,40 +4378,45 @@ class BookImportService:
                                     break
 
                         if matched_symmetric is not None:
+                            if matched_symmetric.source == "manual":
+                                continue
+                            merged_types = normalize_relationship_type_set(
+                                rel_types_by_id.get(matched_symmetric.id, []) + type_names
+                            )
                             type_ids = await resolve_relationship_type_ids(
                                 db,
                                 project.id,
-                                type_names,
+                                merged_types,
                                 source="import",
                                 max_auto_types=MAX_PROJECT_TYPES_PER_IMPORT,
                             )
                             await sync_relationship_links(db, matched_symmetric, type_ids, merge=True)
-                            merged_types = normalize_relationship_type_set(
-                                list(rel_types_by_id.get(matched_symmetric.id, set())) + type_names
-                            )
-                            rel_types_by_id[matched_symmetric.id] = set(merged_types)
+                            rel_types_by_id[matched_symmetric.id] = merged_types
                             if merged_types:
                                 merged_name = "、".join(merged_types)[:100]
                                 matched_symmetric.relationship_name = merged_name
                                 if merged_name in relationship_type_map:
                                     matched_symmetric.relationship_type_id = relationship_type_map[merged_name]
-                            if matched_symmetric.source != "manual":
-                                if (
-                                    matched_symmetric.intimacy_level is not None
-                                    and intimacy_level is not None
-                                    and matched_symmetric.intimacy_level != intimacy_level
-                                ):
-                                    matched_symmetric.intimacy_level = round(
-                                        (matched_symmetric.intimacy_level + intimacy_level) / 2
+                            if (
+                                matched_symmetric.intimacy_level is None
+                                and intimacy_level is not None
+                            ):
+                                matched_symmetric.intimacy_level = intimacy_level
+                            elif (
+                                matched_symmetric.intimacy_level is not None
+                                and intimacy_level is not None
+                                and matched_symmetric.intimacy_level != intimacy_level
+                            ):
+                                matched_symmetric.intimacy_level = round(
+                                    (matched_symmetric.intimacy_level + intimacy_level) / 2
+                                )
+                            if description:
+                                desc_clean = description.strip()
+                                existing_desc = (matched_symmetric.description or "").strip()
+                                if desc_clean and desc_clean not in existing_desc:
+                                    matched_symmetric.description = (
+                                        f"{existing_desc}\n{desc_clean}" if existing_desc else desc_clean
                                     )
-                                if description:
-                                    desc_clean = description.strip()
-                                    existing_desc = (matched_symmetric.description or "").strip()
-                                    if desc_clean and desc_clean not in existing_desc:
-                                        matched_symmetric.description = (
-                                            f"{existing_desc}\n{desc_clean}" if existing_desc else desc_clean
-                                        )
-                            relationship_pairs.add(pair)
                             continue
 
                         rel_obj = CharacterRelationship(
@@ -4437,7 +4442,7 @@ class BookImportService:
                         await sync_relationship_links(db, rel_obj, type_ids)
                         relationship_pairs.add(pair)
                         rel_by_pair.setdefault(unordered_pair, []).append(rel_obj)
-                        rel_types_by_id[rel_obj.id] = set(type_names)
+                        rel_types_by_id[rel_obj.id] = list(type_names)
 
                 # 第四阶段：创建组织成员关系（优先使用角色上的 organization_memberships）
                 # issue #172：两处解析失败原本是静默 continue，导致 organization_member_count 恒为 0

@@ -229,10 +229,10 @@ _WORLD_PROMPT_TEMPLATE = """请根据下列章节正文，归纳并更新这本�
 
 
 _WORLD_RULES_PLOT_LOG_CHAPTER_RE = re.compile(
-    r"第\s*(?:\d+|[一二三四五六七八九十百千]+)\s*章\s*[:：]"
+    r"第\s*(?:\d+|[一二三四五六七八九十百千零〇两]+)\s*章\s*[:：]"
 )
 _WORLD_RULES_PLOT_LOG_RETAIN_RE = re.compile(
-    r"保留第\s*\d+\s*[—\-~至到]\s*\d+\s*章"
+    r"保留第\s*\d+\s*[—–\-~～至到]+\s*\d+\s*章"
 )
 
 
@@ -253,7 +253,7 @@ def _preserve_ban_zone_in_world_rules(
     *,
     max_chars: Optional[int] = None,
 ) -> str:
-    """合并 world_rules 时完整保留原有【硬红线】小节，超限时仅裁切非红线正文。"""
+    """合并 world_rules 时完整保留【硬红线】小节（含原有及新引入），超限时仅裁切非红线正文。"""
     from app.services.chapter_context_service import WORLD_HARD_LIMITS_HEADER
     from app.services.health_check_service import (
         WORLD_RULES_FRONT_LIMIT,
@@ -264,20 +264,14 @@ def _preserve_ban_zone_in_world_rules(
     limit = max_chars if max_chars is not None else WORLD_RULES_FRONT_LIMIT
     incoming = (incoming_rules or "").strip()
     prev_ban_body = _raw_ban_zone_body(previous_rules)
-    if not prev_ban_body:
-        return incoming
-
-    prev_lines = [line.strip() for line in prev_ban_body.splitlines() if line.strip()]
-    if not prev_lines:
-        return incoming
-
-    merged = merge_ban_zone(incoming, prev_lines)
+    prev_lines = [line.strip() for line in (prev_ban_body or "").splitlines() if line.strip()]
+    merged = merge_ban_zone(incoming, prev_lines) if prev_lines else incoming
     if len(merged) <= limit:
         return merged
 
     merged_ban_body = _raw_ban_zone_body(merged)
     if not merged_ban_body:
-        return merged[:limit].rstrip()
+        return incoming
 
     marker_idx = merged.find(WORLD_HARD_LIMITS_HEADER)
     prefix = merged[:marker_idx].rstrip() if marker_idx >= 0 else ""

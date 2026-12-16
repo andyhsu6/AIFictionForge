@@ -228,3 +228,90 @@ def test_phase3_does_not_swallow_existing_asymmetric_relationship_with_symmetric
         assert {r.relationship_name for r in rels} == {"上司", "朋友"}
 
     asyncio.run(_run_in_memory(scenario))
+
+
+def test_phase3_preserves_existing_manual_symmetric_relationship_untouched():
+    async def scenario(session: AsyncSession):
+        project = Project(
+            id="proj-rel-dedup-manual",
+            user_id="user-1",
+            title="测试手动关系保护项目",
+            description="验证已有 manual 对称关系不会被拆书导入改写类型、亲密度或描述。",
+            genre="都市",
+        )
+        session.add(project)
+        char_a = Character(
+            id="char-manual-a",
+            project_id=project.id,
+            name="角色甲",
+            role_type="protagonist",
+            personality="角色甲性格沉稳克制，善于观察局势变化并在关键节点做出冷静判断。",
+            background="角色甲出身于普通工坊家庭，历经多年历练后逐渐成长为团队核心人物。",
+        )
+        char_b = Character(
+            id="char-manual-b",
+            project_id=project.id,
+            name="角色乙",
+            role_type="supporting",
+            personality="角色乙处事果断，擅长统筹外勤事务并与同伴保持长期默契配合。",
+            background="角色乙早年在商行任职，后来加入调查团队负责联络与情报核验。",
+        )
+        session.add_all([char_a, char_b])
+        await session.flush()
+
+        manual_rel = CharacterRelationship(
+            id="rel-manual-1",
+            project_id=project.id,
+            character_from_id=char_a.id,
+            character_to_id=char_b.id,
+            relationship_name="朋友",
+            intimacy_level=90,
+            description="作者手工维护的挚友设定。",
+            source="manual",
+        )
+        session.add(manual_rel)
+        await session.flush()
+
+        # 角色丙为新角色，角色乙与角色甲已存在，AI 反向输出 角色乙 -> 角色甲（同事）不应污染 manual 关系
+        payload = [
+            _rich_profile(
+                "角色丙",
+                "supporting",
+                [],
+            ),
+            _rich_profile(
+                "角色乙",
+                "supporting",
+                [
+                    {
+                        "target_character_name": "角色甲",
+                        "relationship_type": "同事",
+                        "intimacy_level": 30,
+                        "description": "AI 推断的普通同事关系。",
+                    }
+                ],
+            ),
+        ]
+
+        service = BookImportService()
+        stub_ai = _StubAIService(payload)
+        await service._generate_characters_and_organizations_from_project(
+            db=session,
+            user_id="user-1",
+            project=project,
+            count=2,
+            ai_service=stub_ai,
+        )
+
+        rels = (
+            await session.execute(
+                select(CharacterRelationship).where(CharacterRelationship.project_id == project.id)
+            )
+        ).scalars().all()
+        assert len(rels) == 1
+        assert rels[0].id == "rel-manual-1"
+        assert rels[0].relationship_name == "朋友"
+        assert rels[0].intimacy_level == 90
+        assert rels[0].description == "作者手工维护的挚友设定。"
+
+    asyncio.run(_run_in_memory(scenario))

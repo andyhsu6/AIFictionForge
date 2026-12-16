@@ -66,6 +66,14 @@ def test_preserve_ban_zone_merges_when_incoming_drops_existing_hard_limit_lines(
     assert "禁止出现穿越系统" in hard_limits
 
 
+def test_preserve_ban_zone_protects_newly_introduced_hard_limits_over_limit():
+    incoming = "新长期规则：" + "乙" * 1100 + "\n\n【硬红线】\n禁止出现穿越系统"
+    merged = _preserve_ban_zone_in_world_rules("无红线的旧规则。", incoming)
+    assert len(merged) <= 1000
+    assert extract_world_hard_limits(merged) == "禁止出现穿越系统"
+    assert _looks_like_world_rules_plot_log("第一百零一章：主角完成关键谈判。") is True
+
+
 def test_sync_world_rejects_plot_log_and_preserves_ban_zone_even_when_force_true():
     import asyncio
 
