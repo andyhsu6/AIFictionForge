@@ -29,10 +29,16 @@ import { bookImportApi } from '../services/api';
 import { mapErrorPayload, mapTaskStatusMessage } from '../services/errorMapper';
 import { resolveImportWarningText } from '../utils/importWarnings';
 import { resolveStepLabel } from '../utils/importStepLabels';
+import {
+  SHORT_CHAPTER_THRESHOLD,
+  deletePreviewChapter,
+  mergePreviewChapter,
+} from '../utils/bookImportPreviewOps';
 import type {
   BookImportApplyPayload,
   BookImportExtractMode,
   BookImportPreview,
+  BookImportResult,
   BookImportSkippedChapter,
   BookImportSkippedScope,
   BookImportStepFailure,
@@ -145,6 +151,7 @@ export default function BookImport() {
   const [applyError, setApplyError] = useState<string | null>(null);
   const [isApplyComplete, setIsApplyComplete] = useState(false);
   const [cacheReady, setCacheReady] = useState(false);
+  const [importResult, setImportResult] = useState<BookImportResult | null>(null);
 
   // 步骤级失败和重试相关状态
   const [failedSteps, setFailedSteps] = useState<BookImportStepFailure[]>([]);
@@ -467,6 +474,19 @@ export default function BookImport() {
       .filter((group) => group.chapters.length > 0);
   }, [skippedChapters]);
 
+  const hasImportAlerts = useMemo(() => {
+    if (!isApplyComplete) return false;
+    const degradedBatches = importResult?.statistics?.degraded_outline_batches ?? 0;
+    return skippedChapters.length > 0 || degradedBatches > 0;
+  }, [isApplyComplete, importResult, skippedChapters]);
+
+  const goToImportedProject = useCallback(() => {
+    const projectId = importedProjectId.current ?? importResult?.project_id;
+    if (!projectId) return;
+    markImportedProject(projectId);
+    navigate(`/project/${projectId}/chapters`);
+  }, [importResult, navigate]);
+
   const startTask = async () => {
     if (!file) {
       message.warning(t('toast.selectFile'));
@@ -546,6 +566,7 @@ export default function BookImport() {
       setApplyMessage(t('msg.preparing'));
       setApplyError(null);
       setIsApplyComplete(false);
+      setImportResult(null);
       setFailedSteps([]);
       setSkippedChapters([]);
 
@@ -575,24 +596,32 @@ export default function BookImport() {
           onResult: (result) => {
             importedProjectId.current = result.project_id;
             const generatedEntities = result.statistics?.generated_entities ?? 0;
+            const nextSkipped = readSkippedChapters(
+              result.skipped_chapters ?? result.statistics?.skipped_chapters,
+            );
+            const degradedBatches = result.statistics?.degraded_outline_batches ?? 0;
+            const hasAlerts = nextSkipped.length > 0 || degradedBatches > 0;
 
+            setImportResult(result);
             // 被上游内容审核拦下的章节（issue #168）：仅在 apply 结果里带一次
-            setSkippedChapters(readSkippedChapters(result.skipped_chapters));
+            setSkippedChapters(nextSkipped);
 
             // 检查最终是否有失败步骤
             setIsApplyComplete(true);
 
-            // 如果没有失败步骤才自动跳转
+            // 如果没有失败步骤才自动跳转；存在质量告警时取消自动跳转，改由用户手动前往项目
             // 注意：这里需要延迟一帧来等待 failedSteps 的更新
             setTimeout(() => {
               setFailedSteps(prev => {
                 if (prev.length === 0) {
                   message.success(t('toast.importSuccess', { entities: generatedEntities }));
                   clearBookImportCache();
-                  setTimeout(() => {
-                    markImportedProject(result.project_id);
-                    navigate(`/project/${result.project_id}/chapters`);
-                  }, 1000);
+                  if (!hasAlerts) {
+                    setTimeout(() => {
+                      markImportedProject(result.project_id);
+                      navigate(`/project/${result.project_id}/chapters`);
+                    }, 1000);
+                  }
                 } else {
                   message.warning(t('toast.importPartial', { count: prev.length }));
                 }
@@ -714,6 +743,7 @@ export default function BookImport() {
     setApplyMessage('');
     setApplyError(null);
     setIsApplyComplete(false);
+    setImportResult(null);
 
     setFailedSteps([]);
     setSkippedChapters([]);
@@ -1135,31 +1165,79 @@ export default function BookImport() {
 
               <Card size="small" title={t('preview.chaptersTitle', { count: preview.chapters.length })}>
                 <Collapse
-                  items={preview.chapters.map((ch, idx) => ({
-                    key: String(idx),
-                    label: t('preview.chapterLabel', { number: ch.chapter_number, title: ch.title }),
-                    children: (
-                      <Space direction="vertical" style={{ width: '100%' }}>
-                        <Input
-                          value={ch.title}
-                          addonBefore={t('preview.addonTitle')}
-                          onChange={(e) => updateChapter(idx, { title: e.target.value })}
-                        />
-                        <TextArea
-                          rows={2}
-                          value={ch.summary}
-                          placeholder={t('preview.phSummary')}
-                          onChange={(e) => updateChapter(idx, { summary: e.target.value })}
-                        />
-                        <TextArea
-                          rows={8}
-                          value={ch.content}
-                          placeholder={t('preview.phContent')}
-                          onChange={(e) => updateChapter(idx, { content: e.target.value })}
-                        />
-                      </Space>
-                    ),
-                  }))}
+                  items={preview.chapters.map((ch, idx) => {
+                    const isShortChapter =
+                      (ch.content || '').trim().length < SHORT_CHAPTER_THRESHOLD;
+                    return {
+                      key: String(idx),
+                      label: (
+                        <Space size={8} wrap>
+                          <span>{t('preview.chapterLabel', { number: ch.chapter_number, title: ch.title })}</span>
+                          {isShortChapter && (
+                            <>
+                              <Tag color="warning">
+                                {t('preview.shortChapterWarning', { total: SHORT_CHAPTER_THRESHOLD })}
+                              </Tag>
+                              <Button
+                                size="small"
+                                danger
+                                disabled={preview.chapters.length <= 1}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPreview(prev => (prev ? deletePreviewChapter(prev, idx) : prev));
+                                }}
+                              >
+                                {t('preview.deleteChapter')}
+                              </Button>
+                              {idx > 0 && (
+                                <Button
+                                  size="small"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPreview(prev => (prev ? mergePreviewChapter(prev, idx, 'prev') : prev));
+                                  }}
+                                >
+                                  {t('preview.mergeToPrev')}
+                                </Button>
+                              )}
+                              {idx < preview.chapters.length - 1 && (
+                                <Button
+                                  size="small"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPreview(prev => (prev ? mergePreviewChapter(prev, idx, 'next') : prev));
+                                  }}
+                                >
+                                  {t('preview.mergeToNext')}
+                                </Button>
+                              )}
+                            </>
+                          )}
+                        </Space>
+                      ),
+                      children: (
+                        <Space direction="vertical" style={{ width: '100%' }}>
+                          <Input
+                            value={ch.title}
+                            addonBefore={t('preview.addonTitle')}
+                            onChange={(e) => updateChapter(idx, { title: e.target.value })}
+                          />
+                          <TextArea
+                            rows={2}
+                            value={ch.summary}
+                            placeholder={t('preview.phSummary')}
+                            onChange={(e) => updateChapter(idx, { summary: e.target.value })}
+                          />
+                          <TextArea
+                            rows={8}
+                            value={ch.content}
+                            placeholder={t('preview.phContent')}
+                            onChange={(e) => updateChapter(idx, { content: e.target.value })}
+                          />
+                        </Space>
+                      ),
+                    };
+                  })}
                 />
               </Card>
 
@@ -1214,6 +1292,47 @@ export default function BookImport() {
               showIcon
               style={{ textAlign: 'left', marginBottom: 24 }}
             />
+          )}
+
+          {/* 拆书健康度摘要：导入完成后展示空章头折叠、大纲降级、审核跳过等质量指标 */}
+          {isApplyComplete && importResult && (
+            <div style={{ textAlign: 'left', marginBottom: 24 }}>
+              <Card size="small" title={t('progress.health.title')}>
+                <Space direction="vertical" size={4}>
+                  <Typography.Text>
+                    {t('progress.health.chapters', { total: importResult.statistics.chapters ?? 0 })}
+                  </Typography.Text>
+                  <Typography.Text>
+                    {t('progress.health.skippedEmptyHeadings', {
+                      skipped: importResult.statistics.skipped_empty_headings ?? 0,
+                    })}
+                  </Typography.Text>
+                  <Typography.Text>
+                    {t('progress.health.degradedOutlineBatches', {
+                      degraded: importResult.statistics.degraded_outline_batches ?? 0,
+                    })}
+                  </Typography.Text>
+                  <Typography.Text>
+                    {t('progress.health.skippedChapters', { skipped: skippedChapters.length })}
+                  </Typography.Text>
+                  <Typography.Text>
+                    {t('progress.health.thinProfiles', {
+                      thin: importResult.statistics.profile_stats?.profiles_still_thin_count ?? 0,
+                    })}
+                  </Typography.Text>
+                  <Typography.Text>
+                    {t('progress.health.failedSteps', { failed: failedSteps.length })}
+                  </Typography.Text>
+                </Space>
+                {hasImportAlerts && failedSteps.length === 0 && !retrying && (
+                  <Space style={{ marginTop: 12 }}>
+                    <Button type="primary" onClick={goToImportedProject}>
+                      {t('progress.goToProject')}
+                    </Button>
+                  </Space>
+                )}
+              </Card>
+            </div>
           )}
 
           {/* 上游内容审核跳过的章节（issue #168）：只报章节号，绝不展示原文 */}
@@ -1331,7 +1450,7 @@ export default function BookImport() {
               marginTop: 32
             }}>
               <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-                <><Trans ns="bookImport" i18nKey="progress.autoInfo" components={{ br: <br /> }} />{isApplyComplete ? t('progress.autoDone') : t('progress.autoWait')}</>
+                <><Trans ns="bookImport" i18nKey="progress.autoInfo" components={{ br: <br /> }} />{isApplyComplete ? (hasImportAlerts ? t('progress.doneWithAlertsHint') : t('progress.autoDone')) : t('progress.autoWait')}</>
               </Typography.Text>
             </div>
           )}

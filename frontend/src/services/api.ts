@@ -66,6 +66,7 @@ import type {
   BookImportCreateTaskPayload,
   BookImportResult,
   BookImportRetryResult,
+  BookImportStepFailure,
   BatchAnalysisStatusResponse,
   BatchAnalyzeUnanalyzedRequest,
   BatchAnalyzeUnanalyzedResponse,
@@ -574,6 +575,21 @@ export const bookImportApi = {
     options?: SSEClientOptions,
   ) => ssePost<BookImportRetryResult>(
     `/api/book-import/tasks/${taskId}/retry-stream`,
+    { steps },
+    options,
+  ),
+
+  getProjectFailedSteps: (projectId: string) =>
+    api.get<unknown, { project_id: string; failed_steps: BookImportStepFailure[] }>(
+      `/book-import/projects/${projectId}/failed-steps`,
+    ),
+
+  retryProjectFailedStepsStream: (
+    projectId: string,
+    steps: string[],
+    options?: SSEClientOptions,
+  ) => ssePost<BookImportRetryResult>(
+    `/api/book-import/projects/${projectId}/retry-stream`,
     { steps },
     options,
   ),

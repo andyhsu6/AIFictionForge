@@ -65,7 +65,7 @@
 
 ### World Entities, Book Import & Story Memory
 - 👥 **Characters & organizations**: unified character/organization management with evidence-grounded profile facts (provenance), incremental profile sync, persistent read-only survival-status badges & two-tier calibration, first-class character preferences, relationship tables & visual relationship graph.
-- 📚 **Book deconstruction & foreshadowing**: import existing manuscripts for chapter-by-chapter analysis, and track plot threads with unrecovered reminders and a foreshadowing timeline.
+- 📚 **Book deconstruction & foreshadowing**: import existing manuscripts for chapter-by-chapter analysis with controlled concurrent extraction (`BOOK_IMPORT_LLM_MAX_CONCURRENCY`, default 2, capped at 3), worldbuilding sync-watermark deduplication after untruncated full-book extraction, persisted failed steps that can be recovered and retried per project after restart, preview short-chapter deletion or merging into neighboring chapters, and an import health summary; when quality alerts exist the auto-redirect is paused and a manual "Go to Project" action is offered; track plot threads with unrecovered reminders and a foreshadowing timeline across the whole lifecycle.
 - 🧠 **Story memory & semantic search**: per-project long-term memory backed by ChromaDB and local ONNX embeddings, with semantic search and data-consistency check/repair.
 
 ### Project Agent, Extensibility & Deployment

@@ -1130,3 +1130,585 @@ def test_reverse_outlines_stops_immediately_when_task_cancelled(monkeypatch):
 
     asyncio.run(run())
     assert len(fake_ai.calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Task 8: 并发 Map-Reduce、文笔画像并行与统一 reasoning_effort=low
+# ---------------------------------------------------------------------------
+
+
+def test_relationship_extraction_concurrent_map_preserves_deterministic_reduce_order(
+    tmp_path, monkeypatch
+):
+    """关系抽取并发 Map 乱序返回时，Reduce 仍按原始批次顺序确定性落库。"""
+    import time
+    from types import SimpleNamespace
+
+    from sqlalchemy import select
+
+    from app.models.character import Character
+    from app.models.project import Project
+    from app.services import book_import_service as bis
+    from app.services.prompt_service import PromptService
+
+    async def run():
+        engine, probe_engine, factory, _probe_factory = await _make_import_env(
+            tmp_path, "rel-concurrent-map"
+        )
+        user_id = "u-rel-map"
+        project_id = "proj-rel-map"
+        async with factory() as seed_db:
+            seed_db.add(Project(id=project_id, user_id=user_id, title="占位项目", genre="通用"))
+            seed_db.add(Character(id="ch-a", project_id=project_id, name="占位甲", role_type="supporting"))
+            seed_db.add(Character(id="ch-b", project_id=project_id, name="占位乙", role_type="supporting"))
+            await seed_db.commit()
+
+        monkeypatch.setattr(bis, "get_engine", AsyncMock(return_value=engine))
+        monkeypatch.delenv("BOOK_IMPORT_LLM_MAX_CONCURRENCY", raising=False)
+
+        async def fake_get_template(name, user_id=None, db=None):
+            return "占位模板 {title}|{genre}|{known_characters}|{chapters_text}|{content_language}"
+
+        async def fake_generation_language(db, user_id, content_language=None):
+            return "zh"
+
+        monkeypatch.setattr(PromptService, "get_template", staticmethod(fake_get_template))
+        monkeypatch.setattr(bis, "resolve_user_generation_language", fake_generation_language)
+
+        svc = BookImportService()
+
+        async def fake_build_ai(**kwargs):
+            return SimpleNamespace(default_model="stub")
+
+        timings: dict[int, dict[str, float]] = {}
+
+        async def fake_extract_batch(*, batch, skipped, **kwargs):
+            first_no = batch[0].chapter_number
+            t0 = time.perf_counter()
+            if first_no == 1:
+                await asyncio.sleep(0.08)
+                items = [
+                    {
+                        "character_a": "占位新甲",
+                        "character_b": "占位乙",
+                        "relationship_types": ["盟友"],
+                        "description": "第一批关系一",
+                        "chapter_number": 1,
+                    },
+                    {
+                        "character_a": "占位甲",
+                        "character_b": "占位新乙",
+                        "relationship_types": ["师徒"],
+                        "description": "第一批关系二",
+                        "chapter_number": 1,
+                    },
+                ]
+            else:
+                items = [
+                    {
+                        "character_a": "占位新甲",
+                        "character_b": "占位乙",
+                        "relationship_types": ["对手"],
+                        "description": "第二批关系一",
+                        "chapter_number": 6,
+                    },
+                    {
+                        "character_a": "占位甲",
+                        "character_b": "占位新乙",
+                        "relationship_types": ["盟友"],
+                        "description": "第二批关系二",
+                        "chapter_number": 6,
+                    },
+                ]
+            timings[first_no] = {"start": t0, "end": time.perf_counter()}
+            return items
+
+        monkeypatch.setattr(svc, "_extract_relationship_batch", fake_extract_batch)
+        monkeypatch.setattr(svc, "_build_user_ai_service", fake_build_ai)
+
+        chapters = [
+            BookImportChapter(
+                title=f"第{i}章",
+                content=f"占位甲、占位乙、占位新甲与占位新乙在第{i}章互动。",
+                chapter_number=i,
+            )
+            for i in range(1, 11)
+        ]
+
+        async with factory() as session:
+            project = await session.get(Project, project_id)
+            result = await svc._extract_relationships_from_chapters(
+                db=session,
+                user_id=user_id,
+                project=project,
+                chapters=chapters,
+                ai_service=None,
+                content_language="zh",
+                isolate_batch_sessions=True,
+                use_write_lock=True,
+            )
+
+        # 2 批并发且乱序返回：第 2 批先启动并先结束
+        assert set(timings) == {1, 6}
+        assert timings[6]["start"] < timings[1]["end"]
+        assert timings[6]["end"] < timings[1]["end"]
+
+        assert result["created_characters"] == 2
+        assert result["extracted_relationships"] == 4
+
+        async with factory() as check_db:
+            chars = (
+                await check_db.execute(
+                    select(Character).where(Character.project_id == project_id)
+                )
+            ).scalars().all()
+            assert sorted(c.name for c in chars) == ["占位乙", "占位新乙", "占位新甲", "占位甲"]
+
+            rels = (
+                await check_db.execute(
+                    select(bis.CharacterRelationship).where(
+                        bis.CharacterRelationship.project_id == project_id
+                    )
+                )
+            ).scalars().all()
+            assert len(rels) == 2
+            by_pair: dict[frozenset, object] = {}
+            char_name_by_id = {c.id: c.name for c in chars}
+            for rel in rels:
+                by_pair[
+                    frozenset({char_name_by_id[rel.character_from_id], char_name_by_id[rel.character_to_id]})
+                ] = rel
+
+            rel1 = by_pair[frozenset({"占位新甲", "占位乙"})]
+            assert rel1.description.index("第一批关系一") < rel1.description.index("第二批关系一")
+            rel2 = by_pair[frozenset({"占位甲", "占位新乙"})]
+            assert rel2.description.index("第一批关系二") < rel2.description.index("第二批关系二")
+
+        await engine.dispose()
+        await probe_engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_reverse_outlines_concurrent_cancellation_stops_remaining_batches(monkeypatch):
+    """并发 2 时取消任务后，后续批次不得再发起 LLM 调用且无残留协程。"""
+    import asyncio as _asyncio
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.services import book_import_service as bis
+    from app.services.prompt_service import PromptService
+
+    monkeypatch.delenv("BOOK_IMPORT_LLM_MAX_CONCURRENCY", raising=False)
+    svc = BookImportService()
+    task = _completed_task("t-reverse-concurrent-cancel")
+    task.extract_mode = "full"
+    chapters = [
+        BookImportChapter(title=f"第{i}章", content=f"占位正文{i}", chapter_number=i)
+        for i in range(1, 21)
+    ]
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+
+    async def fake_get_engine(user_id):
+        return engine
+
+    async def fake_get_template(name, user_id=None, db=None):
+        return "占位大纲模板 {start_chapter}-{end_chapter}"
+
+    async def fake_generation_language(db, user_id, content_language=None):
+        return "zh"
+
+    monkeypatch.setattr(bis, "get_engine", fake_get_engine)
+    monkeypatch.setattr(PromptService, "get_template", staticmethod(fake_get_template))
+    monkeypatch.setattr(bis, "resolve_user_generation_language", fake_generation_language)
+
+    calls: list[str] = []
+    state = {"active": 0, "completed": 0}
+
+    class _FakeAI:
+        default_model = "stub-model"
+
+        async def call_with_json_retry(self, *, prompt, **kwargs):
+            calls.append(prompt)
+            state["active"] += 1
+            try:
+                await _asyncio.sleep(0.02)
+                state["completed"] += 1
+                if state["completed"] == 1:
+                    task.cancelled = True
+                return [{"summary": "占位大纲"} for _ in range(5)]
+            finally:
+                state["active"] -= 1
+
+    async def fake_build_ai(**kwargs):
+        return _FakeAI()
+
+    monkeypatch.setattr(svc, "_build_user_ai_service", fake_build_ai)
+
+    async def run():
+        try:
+            with pytest.raises(_asyncio.CancelledError):
+                await svc._generate_reverse_outlines(
+                    user_id=task.user_id,
+                    suggestion=ProjectSuggestion(title="占位项目", genre="通用"),
+                    chapters=chapters,
+                    task=task,
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+    assert 1 <= len(calls) <= 2
+    assert state["active"] == 0
+
+
+def test_style_profile_runs_in_parallel_with_world_and_characters(tmp_path, monkeypatch):
+    """db=None 时文笔画像后台并行抽取，汇合后锁内落盘且进度码单调。"""
+    import time
+
+    from app.models.project import Project
+    from app.services import book_import_service as bis
+
+    async def run():
+        engine, probe_engine, factory, _probe_factory = await _make_import_env(
+            tmp_path, "style-parallel"
+        )
+        monkeypatch.setattr(bis, "get_engine", AsyncMock(return_value=engine))
+        monkeypatch.setattr(bis, "_schedule_profile_sync", lambda *a, **kw: None)
+
+        svc = BookImportService()
+        task = _completed_task("t-style-parallel")
+        svc._tasks[task.task_id] = task
+
+        world_started = asyncio.Event()
+        timings: dict[str, float] = {}
+
+        async def fake_world(**kwargs):
+            timings["world_start"] = time.perf_counter()
+            world_started.set()
+            await asyncio.sleep(0.15)
+            timings["world_end"] = time.perf_counter()
+            return 1
+
+        async def fake_characters(**kwargs):
+            return 0
+
+        async def fake_relationships(**kwargs):
+            return {
+                "extracted_relationships": 0,
+                "created_types": 0,
+                "created_characters": 0,
+                "skipped_chapters": [],
+            }
+
+        async def fake_style(**kwargs):
+            timings["style_start"] = time.perf_counter()
+            await asyncio.wait_for(world_started.wait(), timeout=1.0)
+            await asyncio.sleep(0.02)
+            timings["style_end"] = time.perf_counter()
+            return {
+                "skipped": False,
+                "prompt_content": "占位文笔画像",
+                "description": "占位描述",
+                "degraded": False,
+                "confidence": 0.8,
+                "profile_data": {"metrics": {}},
+                "profile_version": 1,
+                "anchor_ranges": [],
+            }
+
+        monkeypatch.setattr(svc, "_generate_world_building_from_project", fake_world)
+        monkeypatch.setattr(svc, "_generate_characters_and_organizations_from_project", fake_characters)
+        monkeypatch.setattr(svc, "_extract_relationships_from_chapters", fake_relationships)
+        monkeypatch.setattr(svc, "_extract_style_profile", fake_style)
+
+        calls: list[dict] = []
+        result = await svc.apply_import_stream(
+            task_id=task.task_id,
+            user_id=task.user_id,
+            payload=_import_payload(import_mode="overwrite"),
+            db=None,
+            progress_callback=_recording_retry_callback(calls),
+            ai_service=None,
+        )
+
+        assert result.success is True
+        # 文笔画像必须在世界观步骤尚未结束时已经启动（并发重叠区间）
+        assert timings["world_start"] <= timings["style_start"] < timings["world_end"]
+
+        coded = [c for c in calls if c["code"]]
+        codes = [c["code"] for c in coded]
+        assert "import.progress.styleProfileDone" in codes
+        assert codes.index("import.progress.extractingStyleProfile") > codes.index(
+            "import.progress.relationshipsDone"
+        )
+        assert codes[-1] == "import.progress.savedDb"
+        progress_values = [c["progress"] for c in coded]
+        assert progress_values == sorted(progress_values)
+
+        async with factory() as check_db:
+            from sqlalchemy import select as sa_select
+            rows = (await check_db.execute(sa_select(Project))).scalars().all()
+            assert len(rows) == 1
+            assert rows[0].title
+
+        await engine.dispose()
+        await probe_engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_structured_import_extractors_pass_low_reasoning_effort(tmp_path, monkeypatch):
+    """反向项目信息、反向大纲、角色生成、关系抽取均显式传 reasoning_effort='low'。"""
+    from types import SimpleNamespace
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.database import Base
+    from app.models.project import Project
+    from app.services import book_import_service as bis
+    from app.services.prompt_service import PromptService
+
+    class _RecordingAI:
+        default_model = "stub-model"
+
+        def __init__(self, response):
+            self.response = response
+            self.calls: list[dict] = []
+
+        async def call_with_json_retry(self, *, prompt, **kwargs):
+            self.calls.append(kwargs)
+            return self.response
+
+    async def fake_get_template(name, user_id=None, db=None):
+        return "占位模板"
+
+    async def fake_generation_language(db, user_id, content_language=None):
+        return "zh"
+
+    monkeypatch.setattr(PromptService, "get_template", staticmethod(fake_get_template))
+    monkeypatch.setattr(bis, "resolve_user_generation_language", fake_generation_language)
+
+    async def run():
+        mem_engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+
+        async def fake_get_engine(user_id):
+            return mem_engine
+
+        monkeypatch.setattr(bis, "get_engine", fake_get_engine)
+
+        svc = BookImportService()
+        chapters = [
+            BookImportChapter(title=f"第{i}章", content=f"占位正文{i}", chapter_number=i)
+            for i in range(1, 4)
+        ]
+
+        # 1) 反向项目信息
+        suggestion_ai = _RecordingAI(
+            {
+                "description": "占位简介",
+                "theme": "占位主题",
+                "genre": "通用",
+                "narrative_perspective": "第三人称",
+                "target_words": 100000,
+            }
+        )
+
+        async def fake_build_ai(**kwargs):
+            return suggestion_ai
+
+        monkeypatch.setattr(svc, "_build_user_ai_service", fake_build_ai)
+        await svc._generate_reverse_project_suggestion(
+            user_id="user-low",
+            suggestion=ProjectSuggestion(title="占位项目"),
+            chapters=chapters,
+            task=None,
+        )
+        assert suggestion_ai.calls
+        assert suggestion_ai.calls[0].get("reasoning_effort") == "low"
+
+        # 2) 反向大纲（并发 Map 每批一致）
+        outline_ai = _RecordingAI([{"summary": "占位大纲"}])
+        monkeypatch.setattr(svc, "_build_user_ai_service", AsyncMock(return_value=outline_ai))
+        await svc._generate_reverse_outlines(
+            user_id="user-low",
+            suggestion=ProjectSuggestion(title="占位项目", genre="通用"),
+            chapters=chapters,
+            task=None,
+        )
+        assert outline_ai.calls
+        assert all(call.get("reasoning_effort") == "low" for call in outline_ai.calls)
+        await mem_engine.dispose()
+
+        # 3) 角色生成主批次
+        db_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'char-low.db'}")
+        try:
+            async with db_engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(bind=db_engine, expire_on_commit=False)
+            async with Session() as db:
+                project = Project(
+                    id="proj-char-low",
+                    user_id="user-low",
+                    title="占位项目",
+                    genre="通用",
+                )
+                db.add(project)
+                await db.commit()
+
+                char_ai = _RecordingAI([])
+                created = await svc._generate_characters_and_organizations_from_project(
+                    db=db,
+                    user_id="user-low",
+                    project=project,
+                    count=5,
+                    ai_service=char_ai,
+                    progress_callback=None,
+                    progress_range=(0, 100),
+                    content_language="zh",
+                )
+                assert created == 0
+                assert char_ai.calls
+                assert char_ai.calls[0].get("reasoning_effort") == "low"
+        finally:
+            await db_engine.dispose()
+
+        # 4) 关系抽取批次
+        rel_ai = _RecordingAI([])
+        await svc._extract_relationship_batch(
+            batch=[SimpleNamespace(chapter_number=1, title="第1章", content="占位正文")],
+            template="占位模板",
+            project=SimpleNamespace(title="占位项目", genre="通用"),
+            ai_service=rel_ai,
+            generation_language="zh",
+            skipped=[],
+        )
+        assert rel_ai.calls
+        assert rel_ai.calls[0].get("reasoning_effort") == "low"
+
+    asyncio.run(run())
+
+
+# ---------------------------------------------------------------------------
+# Task 10: failed_steps 持久化、项目级恢复与内存任务 TTL 清理
+# ---------------------------------------------------------------------------
+
+
+def test_failed_steps_persisted_on_project_survives_task_cache_clear(tmp_path, monkeypatch):
+    """导入失败步骤落库；清空内存任务后仍可按项目恢复并重试成功清空。"""
+    from sqlalchemy import select
+
+    from app.models.project import Project
+    from app.services import book_import_service as bis
+
+    async def run():
+        engine, probe_engine, factory, _probe_factory = await _make_import_env(
+            tmp_path, "persist-failed"
+        )
+        monkeypatch.setattr(bis, "get_engine", AsyncMock(return_value=engine))
+        monkeypatch.setattr(bis, "_schedule_profile_sync", lambda *a, **kw: None)
+
+        svc = BookImportService()
+        task = _completed_task("t-persist-failed")
+        svc._tasks[task.task_id] = task
+
+        async def failing_world(**kwargs):
+            raise RuntimeError("占位世界观失败")
+
+        async def fake_characters(**kwargs):
+            return 0
+
+        async def fake_relationships(**kwargs):
+            return {
+                "extracted_relationships": 0,
+                "created_types": 0,
+                "created_characters": 0,
+                "skipped_chapters": [],
+            }
+
+        async def fake_style(**kwargs):
+            return {"skipped": True, "sample_chars": 0}
+
+        monkeypatch.setattr(svc, "_generate_world_building_from_project", failing_world)
+        monkeypatch.setattr(svc, "_generate_characters_and_organizations_from_project", fake_characters)
+        monkeypatch.setattr(svc, "_extract_relationships_from_chapters", fake_relationships)
+        monkeypatch.setattr(svc, "_extract_style_profile", fake_style)
+
+        result = await svc.apply_import_stream(
+            task_id=task.task_id,
+            user_id=task.user_id,
+            payload=_import_payload(import_mode="overwrite"),
+            db=None,
+            progress_callback=None,
+            ai_service=None,
+        )
+        assert result.success is True
+        assert [w.step_name for w in task.failed_steps] == ["world_building"]
+
+        async with factory() as db:
+            project = (await db.execute(select(Project))).scalars().one()
+            project_id = project.id
+            raw = project.import_failed_steps_json
+            assert raw is not None
+            assert "world_building" in raw
+
+        # 模拟重启：清空内存任务缓存
+        svc._tasks.clear()
+
+        async with factory() as db:
+            loaded = await svc.get_project_failed_steps(
+                project_id=project_id, user_id=task.user_id, db=db
+            )
+        assert loaded["project_id"] == project_id
+        assert [step.step_name for step in loaded["failed_steps"]] == ["world_building"]
+        assert loaded["failed_steps"][0].error == "占位世界观失败"
+
+        async def succeeding_world(**kwargs):
+            return 1
+
+        monkeypatch.setattr(svc, "_generate_world_building_from_project", succeeding_world)
+
+        retry_result = await svc.retry_project_failed_steps_stream(
+            project_id=project_id,
+            user_id=task.user_id,
+            steps_to_retry=["world_building"],
+            db=None,
+            progress_callback=None,
+            ai_service=None,
+        )
+        assert retry_result["success"] is True
+        assert retry_result["still_failed"] == []
+
+        async with factory() as db:
+            project = await db.get(Project, project_id)
+            assert project.import_failed_steps_json is None
+
+        await engine.dispose()
+        await probe_engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_completed_tasks_evicted_after_ttl():
+    """仅清理已终态/已应用无失败且超过 TTL 的任务，有失败或未应用任务保留。"""
+    from datetime import datetime, timedelta
+
+    svc = BookImportService()
+    old = datetime.utcnow() - timedelta(hours=2)
+
+    done = _make_task("done-old", applied=True, status="completed")
+    done.updated_at = old
+    done_with_failure = _make_task("failed-old", applied=True, failed=True, status="completed")
+    done_with_failure.updated_at = old
+    unapplied = _make_task("unapplied-old", applied=False, status="completed")
+    unapplied.updated_at = old
+
+    svc._tasks = {
+        t.task_id: t for t in (done, done_with_failure, unapplied)
+    }
+
+    evicted = svc._evict_expired_tasks_unlocked(ttl_seconds=3600)
+
+    assert evicted == 1
+    assert set(svc._tasks) == {"failed-old", "unapplied-old"}

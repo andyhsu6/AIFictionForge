@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import re
 import uuid
 from collections import Counter
@@ -134,6 +136,28 @@ _PROFILE_PLACEHOLDER_SNIPPETS = ("同上", "见前文", "见上文", "参见前�
 _PROFILE_FACTS_PROMPT_ENABLED = PROFILE_FACTS_PROMPT_ENABLED
 _PROFILE_FACTS_TEMPLATE_KEY = "CHARACTERS_BATCH_GENERATION_FACTS"
 _PROFILE_FACTS_LEGACY_TEMPLATE_KEY = "CHARACTERS_BATCH_GENERATION"
+
+
+def _resolve_import_llm_concurrency() -> int:
+    """拆书导入并发 LLM Map 的最大并发数（默认 2，钳制 1..3，非法值回退 2）。"""
+    raw = os.environ.get("BOOK_IMPORT_LLM_MAX_CONCURRENCY")
+    if raw is None or not str(raw).strip():
+        return 2
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return 2
+    return max(1, min(3, value))
+
+
+@dataclass(frozen=True)
+class _ProjectSnapshot:
+    """供并发协程零 ORM 共享使用的项目不可变快照。"""
+    id: str
+    title: str
+    genre: str
+    theme: str
+    narrative_perspective: str
 
 
 def _first_person_core(name: str) -> str:
@@ -588,6 +612,63 @@ class _StepFailure:
     error_params: Optional[dict] = None
 
 
+def _serialize_failed_steps(steps: list[_StepFailure]) -> Optional[str]:
+    """把失败待重试步骤序列化为项目列 JSON；空列表返回 None。"""
+    if not steps:
+        return None
+    payload = [
+        {
+            "step_name": step.step_name,
+            "step_label": step.step_label,
+            "error_message": step.error_message,
+            "retry_count": step.retry_count,
+            "error_code": step.error_code,
+            "error_params": step.error_params,
+        }
+        for step in steps
+    ]
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def _deserialize_failed_steps(raw: Optional[str]) -> list[_StepFailure]:
+    """把项目列 JSON 反序列化为失败步骤；非法/空返回空列表。"""
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    steps: list[_StepFailure] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        step_name = str(item.get("step_name") or "").strip()
+        if not step_name:
+            continue
+        step_label = item.get("step_label") or step_name
+        error_message = item.get("error_message")
+        if error_message is None:
+            error_message = item.get("error") or ""
+        try:
+            retry_count = int(item.get("retry_count") or 0)
+        except (TypeError, ValueError):
+            retry_count = 0
+        error_params = item.get("error_params")
+        steps.append(
+            _StepFailure(
+                step_name=step_name,
+                step_label=str(step_label),
+                error_message=str(error_message),
+                retry_count=retry_count,
+                error_code=item.get("error_code"),
+                error_params=error_params if isinstance(error_params, dict) else None,
+            )
+        )
+    return steps
+
+
 @dataclass
 class _BookImportTask:
     task_id: str
@@ -671,6 +752,36 @@ class BookImportService:
         )
         return result.scalar_one()
 
+    async def _persist_project_failed_steps(
+        self,
+        *,
+        user_id: str,
+        project_id: str,
+        failed_steps: list[_StepFailure],
+    ) -> None:
+        """生产模式：写锁内独立短会话把失败待重试步骤持久化回项目列。"""
+        async with self._step_write_guard(user_id, use_lock=True):
+            async with self._open_step_session(user_id) as persist_db:
+                persist_project = await self._load_step_project(persist_db, project_id)
+                persist_project.import_failed_steps_json = _serialize_failed_steps(failed_steps)
+                await persist_db.commit()
+
+    def _evict_expired_tasks_unlocked(self, ttl_seconds: int = 3600) -> int:
+        """同步无锁清理过期内存任务（仅在 _tasks_lock 临界区内调用）。"""
+        now = datetime.utcnow()
+        expired_ids = [
+            task_id
+            for task_id, task in self._tasks.items()
+            if (
+                task.status in {"failed", "cancelled"}
+                or (task.applied and not task.failed_steps)
+            )
+            and (now - task.updated_at).total_seconds() > ttl_seconds
+        ]
+        for task_id in expired_ids:
+            del self._tasks[task_id]
+        return len(expired_ids)
+
     async def create_task(
         self,
         *,
@@ -704,6 +815,7 @@ class BookImportService:
             content_language=content_language,
         )
         async with self._tasks_lock:
+            self._evict_expired_tasks_unlocked()
             self._tasks[task_id] = task
 
         asyncio.create_task(self._run_pipeline(task_id=task_id, file_content=file_content))
@@ -721,6 +833,7 @@ class BookImportService:
         已应用的任务仅在仍有失败步骤时返回——那种情况下用户需要重试入口。
         """
         async with self._tasks_lock:
+            self._evict_expired_tasks_unlocked()
             candidates = [
                 task
                 for task in self._tasks.values()
@@ -987,6 +1100,7 @@ class BookImportService:
                     await style_db.rollback()
                     raise
 
+        style_task: Optional[asyncio.Task] = None
         try:
             # -- 阶段 A：基础落库（独立短写事务，写锁 < 1s）
             if use_production_sessions:
@@ -1002,6 +1116,25 @@ class BookImportService:
             project_character_count = getattr(project, "character_count", None) or 0
             task.imported_project_id = project_id
             task.applied = True
+
+            # 生产模式：阶段 A 提交后立即后台抽取文笔画像（独立短会话，抽完即关）
+            if use_production_sessions and (
+                task.create_new_project or task.import_mode == "overwrite"
+            ):
+                async def _extract_style_in_isolated_session() -> dict[str, Any]:
+                    async with self._open_step_session(user_id) as style_db:
+                        style_project = await self._load_step_project(style_db, project_id)
+                        return await self._extract_style_profile(
+                            db=style_db,
+                            user_id=user_id,
+                            project=style_project,
+                            chapters=chapters_to_import,
+                            ai_service=ai_service,
+                            content_language=task.content_language,
+                            extract_mode=task.extract_mode,
+                        )
+
+                style_task = asyncio.create_task(_extract_style_in_isolated_session())
 
             # -- 阶段 B：AI 抽取步骤（LLM 锁外、写库短事务）
             failed_steps: list[_StepFailure] = []
@@ -1031,6 +1164,7 @@ class BookImportService:
                         content_language=task.content_language,
                         extraction_mode=True,
                         merge_existing=(payload.import_mode == "append"),
+                        advance_watermark_if_full=(payload.import_mode != "append"),
                         use_write_lock=isolated,
                         commit_writes=True,
                     )
@@ -1152,54 +1286,70 @@ class BookImportService:
             if task.create_new_project or task.import_mode == "overwrite":
                 await _notify("🖊️ 正在从原文抽取文笔画像...", 95, code="import.progress.extractingStyleProfile")
                 try:
-                    async with _step_scope() as (style_db, isolated):
-                        style_project = (
-                            await self._load_step_project(style_db, project_id)
-                            if isolated
-                            else project
+                    if style_task is not None:
+                        style_profile = await style_task
+                    else:
+                        async with _step_scope() as (extract_db, extract_isolated):
+                            extract_project = (
+                                await self._load_step_project(extract_db, project_id)
+                                if extract_isolated
+                                else project
+                            )
+                            style_profile = await self._extract_style_profile(
+                                db=extract_db,
+                                user_id=user_id,
+                                project=extract_project,
+                                chapters=chapters_to_import,
+                                ai_service=ai_service,
+                                content_language=task.content_language,
+                                extract_mode=task.extract_mode,
+                            )
+                    if style_profile.get("skipped"):
+                        statistics["style_profile"] = "skipped"
+                        await _notify(
+                            "🖊️ 原文样本不足，已跳过文笔画像抽取", 97, "warning",
+                            code="import.progress.styleProfileSkipped",
                         )
-                        style_profile = await self._extract_style_profile(
-                            db=style_db,
-                            user_id=user_id,
-                            project=style_project,
-                            chapters=chapters_to_import,
-                            ai_service=ai_service,
-                            content_language=task.content_language,
-                            extract_mode=task.extract_mode,
-                        )
-                        if style_profile.get("skipped"):
+                    else:
+                        if style_task is not None:
+                            async with self._open_step_session(user_id) as style_db:
+                                style_project = await self._load_step_project(style_db, project_id)
+                                style_id = await _persist_style_profile(
+                                    style_profile, style_db, style_project, use_lock=True
+                                )
+                        else:
+                            async with _step_scope() as (style_db, isolated):
+                                style_project = (
+                                    await self._load_step_project(style_db, project_id)
+                                    if isolated
+                                    else project
+                                )
+                                style_id = await _persist_style_profile(
+                                    style_profile, style_db, style_project, use_lock=isolated
+                                )
+                        if style_id is None:
+                            # 用户已手改画像（profile_edited），本次不覆盖
                             statistics["style_profile"] = "skipped"
                             await _notify(
-                                "🖊️ 原文样本不足，已跳过文笔画像抽取", 97, "warning",
-                                code="import.progress.styleProfileSkipped",
+                                "✋ 检测到用户已编辑画像，本次未覆盖", 97, "warning",
+                                code="import.progress.styleProfileEditedKept",
                             )
                         else:
-                            style_id = await _persist_style_profile(
-                                style_profile, style_db, style_project, use_lock=isolated
+                            # 模型失败但本地统计兜底成功：行已写入，标记降级便于诊断
+                            statistics["style_profile"] = (
+                                "degraded" if style_profile.get("degraded") else "created"
                             )
-                            if style_id is None:
-                                # 用户已手改画像（profile_edited），本次不覆盖
-                                statistics["style_profile"] = "skipped"
-                                await _notify(
-                                    "✋ 检测到用户已编辑画像，本次未覆盖", 97, "warning",
-                                    code="import.progress.styleProfileEditedKept",
-                                )
-                            else:
-                                # 模型失败但本地统计兜底成功：行已写入，标记降级便于诊断
-                                statistics["style_profile"] = (
-                                    "degraded" if style_profile.get("degraded") else "created"
-                                )
-                                confidence = style_profile.get("confidence")
-                                confidence_text = (
-                                    f"{float(confidence):.2f}"
-                                    if isinstance(confidence, (int, float))
-                                    else "-"
-                                )
-                                await _notify(
-                                    f"🖊️ 文笔画像抽取完成（置信度 {confidence_text}）", 97,
-                                    code="import.progress.styleProfileDone",
-                                    params={"confidence": confidence_text},
-                                )
+                            confidence = style_profile.get("confidence")
+                            confidence_text = (
+                                f"{float(confidence):.2f}"
+                                if isinstance(confidence, (int, float))
+                                else "-"
+                            )
+                            await _notify(
+                                f"🖊️ 文笔画像抽取完成（置信度 {confidence_text}）", 97,
+                                code="import.progress.styleProfileDone",
+                                params={"confidence": confidence_text},
+                            )
                 except Exception as exc:
                     if not use_production_sessions and db is not None:
                         await db.rollback()
@@ -1225,10 +1375,25 @@ class BookImportService:
 
             # -- 步骤6: 提交数据库 (97-98%)
             # 各步骤均已通过独立短事务提交，这里仅保留进度码与兼容单测注入会话的收尾提交。
+            if not use_production_sessions:
+                project.import_failed_steps_json = _serialize_failed_steps(failed_steps)
             await _notify("正在保存到数据库...", 97, code="import.progress.savingDb")
             if not use_production_sessions and db is not None:
                 await db.commit()
             await _notify("数据保存完成", 98, code="import.progress.savedDb")
+
+            if use_production_sessions:
+                try:
+                    await self._persist_project_failed_steps(
+                        user_id=user_id,
+                        project_id=project_id,
+                        failed_steps=failed_steps,
+                    )
+                except Exception as persist_exc:
+                    logger.warning(
+                        "拆书导入：失败步骤持久化回项目列失败（不影响导入终态，异常类型 %s）",
+                        type(persist_exc).__name__,
+                    )
 
             # issue #174/#175：导入成功后异步刷新档案与世界设定（失败不影响导入终态）
             _schedule_profile_sync(user_id, project_id)
@@ -1237,10 +1402,13 @@ class BookImportService:
             task.imported_project_id = project_id
             task.failed_steps = failed_steps
             task.applied = True
+            task.updated_at = datetime.utcnow()
 
             # issue #168：内容审核跳过章节——统计、响应、任务态三处如实上报
             skipped_report = _finalize_skipped_chapters(skipped)
             statistics["skipped_chapters"] = skipped_report
+            statistics["skipped_empty_headings"] = task.skipped_empty_headings
+            statistics["degraded_outline_batches"] = task.degraded_outline_batches
             task.skipped_chapters = skipped_report
             # issue #172/#173：生成后体检统计（增量键，statistics 已是 dict[str, Any]）
             if profile_stats:
@@ -1291,6 +1459,11 @@ class BookImportService:
             detail = f"导入失败: {exc}"
             raise ApiError(code=DYNAMIC_DETAIL_CODE, detail=detail, status=500, raw=detail)
         finally:
+            if style_task is not None:
+                if not style_task.done():
+                    style_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await style_task
             # 仅在阶段 A 已成功应用后清空预览正文；阶段 A 失败保留预览供重试
             if task.applied:
                 task.preview = None
@@ -1315,8 +1488,29 @@ class BookImportService:
         if not project_id:
             raise ApiError(code="task.not_completed", detail="该任务尚未完成导入，无法重试")
 
-        # 验证 steps_to_retry 都是合法的失败步骤
-        failed_step_names = {f.step_name for f in task.failed_steps}
+        base_failed_steps = list(task.failed_steps)
+        self._validate_retry_steps(base_failed_steps, steps_to_retry)
+
+        return await self._retry_failed_steps_core(
+            user_id=user_id,
+            project_id=project_id,
+            steps_to_retry=steps_to_retry,
+            base_failed_steps=base_failed_steps,
+            base_skipped_chapters=list(task.skipped_chapters),
+            content_language=task.content_language,
+            extract_mode=task.extract_mode,
+            db=db,
+            progress_callback=progress_callback,
+            ai_service=ai_service,
+            allow_overwrite_edited=allow_overwrite_edited,
+            task=task,
+        )
+
+    @staticmethod
+    def _validate_retry_steps(
+        base_failed_steps: list[_StepFailure], steps_to_retry: list[str]
+    ) -> None:
+        failed_step_names = {f.step_name for f in base_failed_steps}
         invalid_steps = [s for s in steps_to_retry if s not in failed_step_names]
         if invalid_steps:
             raise ApiError(
@@ -1325,6 +1519,117 @@ class BookImportService:
                 params={"steps": ", ".join(invalid_steps)},
             )
 
+    async def get_project_failed_steps(
+        self,
+        *,
+        project_id: str,
+        user_id: str,
+        db: Optional[AsyncSession] = None,
+    ) -> dict:
+        """读取项目持久化的失败待重试步骤（重启后无内存任务也能恢复）。"""
+        from app.api.common import verify_project_access
+
+        if db is not None:
+            project = await verify_project_access(project_id, user_id, db)
+            raw = getattr(project, "import_failed_steps_json", None)
+        else:
+            async with self._open_step_session(user_id) as read_db:
+                project = await verify_project_access(project_id, user_id, read_db)
+                raw = getattr(project, "import_failed_steps_json", None)
+
+        steps = _deserialize_failed_steps(raw)
+        return {
+            "project_id": project_id,
+            "failed_steps": [
+                BookImportFailedStep(
+                    step_name=f.step_name,
+                    step_label=f.step_label,
+                    error=f.error_message,
+                    retry_count=f.retry_count,
+                    error_code=f.error_code,
+                    error_params=f.error_params,
+                )
+                for f in steps
+            ],
+        }
+
+    async def retry_project_failed_steps_stream(
+        self,
+        *,
+        project_id: str,
+        user_id: str,
+        steps_to_retry: list[str],
+        db: Optional[AsyncSession] = None,
+        progress_callback: Any = None,
+        ai_service: Optional[AIService] = None,
+        allow_overwrite_edited: bool = False,
+    ) -> dict:
+        """项目级重试：重启无内存 task 时按固定语义恢复并重试失败步骤。"""
+        from app.api.common import verify_project_access
+
+        if db is not None:
+            project = await verify_project_access(project_id, user_id, db)
+            base_failed_steps = _deserialize_failed_steps(
+                getattr(project, "import_failed_steps_json", None)
+            )
+        else:
+            async with self._open_step_session(user_id) as read_db:
+                project = await verify_project_access(project_id, user_id, read_db)
+                base_failed_steps = _deserialize_failed_steps(
+                    getattr(project, "import_failed_steps_json", None)
+                )
+
+        self._validate_retry_steps(base_failed_steps, steps_to_retry)
+
+        result = await self._retry_failed_steps_core(
+            user_id=user_id,
+            project_id=project_id,
+            steps_to_retry=steps_to_retry,
+            base_failed_steps=base_failed_steps,
+            base_skipped_chapters=[],
+            content_language=None,
+            extract_mode="full",
+            db=db,
+            progress_callback=progress_callback,
+            ai_service=ai_service,
+            allow_overwrite_edited=allow_overwrite_edited,
+            task=None,
+        )
+
+        remaining = [
+            _StepFailure(
+                step_name=item["step_name"],
+                step_label=item["step_label"],
+                error_message=item["error"],
+                retry_count=int(item.get("retry_count") or 0),
+                error_code=item.get("error_code"),
+                error_params=item.get("error_params"),
+            )
+            for item in (result.get("still_failed") or [])
+        ]
+        async with self._tasks_lock:
+            for task in self._tasks.values():
+                if task.user_id == user_id and task.imported_project_id == project_id:
+                    task.failed_steps = list(remaining)
+                    task.updated_at = datetime.utcnow()
+        return result
+
+    async def _retry_failed_steps_core(
+        self,
+        *,
+        user_id: str,
+        project_id: str,
+        steps_to_retry: list[str],
+        base_failed_steps: list[_StepFailure],
+        base_skipped_chapters: list[dict[str, Any]],
+        content_language: Optional[str],
+        extract_mode: BookImportExtractMode,
+        db: Optional[AsyncSession] = None,
+        progress_callback: Any = None,
+        ai_service: Optional[AIService] = None,
+        allow_overwrite_edited: bool = False,
+        task: Optional[_BookImportTask] = None,
+    ) -> dict:
         async def _notify(
             message: str,
             progress: int,
@@ -1390,7 +1695,9 @@ class BookImportService:
                 step_end_pct = int(5 + ((step_idx + 1) / total_steps) * 85)
 
                 # 查找原来的失败记录
-                original_failure = next((f for f in task.failed_steps if f.step_name == step_name), None)
+                original_failure = next(
+                    (f for f in base_failed_steps if f.step_name == step_name), None
+                )
                 retry_count = (original_failure.retry_count if original_failure else 0) + 1
 
                 if step_name == "world_building":
@@ -1427,9 +1734,10 @@ class BookImportService:
                                 progress_range=(step_start_pct, step_end_pct),
                                 raise_on_error=True,
                                 chapters=chapters_for_retry,
-                                content_language=task.content_language,
+                                content_language=content_language,
                                 extraction_mode=True,
                                 merge_existing=retry_merge_existing_world,
+                                advance_watermark_if_full=True,
                                 use_write_lock=isolated,
                                 commit_writes=True,
                             )
@@ -1477,7 +1785,7 @@ class BookImportService:
                                 ai_service=ai_service,
                                 progress_callback=progress_callback,
                                 progress_range=(step_start_pct, step_end_pct),
-                                content_language=task.content_language,
+                                content_language=content_language,
                                 skipped_chapters=retry_skipped,
                                 profile_stats=retry_profile_stats,
                                 use_write_lock=isolated,
@@ -1539,7 +1847,7 @@ class BookImportService:
                                 project=step_project,
                                 chapters=chapters_for_retry,
                                 ai_service=ai_service,
-                                content_language=task.content_language,
+                                content_language=content_language,
                                 isolate_batch_sessions=(db is None and ai_service is None),
                                 use_write_lock=use_production_sessions,
                                 commit_writes=True,
@@ -1598,8 +1906,8 @@ class BookImportService:
                                 project=style_project,
                                 chapters=chapters_for_retry,
                                 ai_service=ai_service,
-                                content_language=task.content_language,
-                                extract_mode=task.extract_mode,
+                                content_language=content_language,
+                                extract_mode=extract_mode,
                             )
                             if style_profile.get("skipped"):
                                 # 样本不足：不写画像，视为已处理（避免永远挂在失败列表）
@@ -1613,6 +1921,7 @@ class BookImportService:
                                     try:
                                         # 重试也按主流程同一判定：新建项目必替换；overwrite 仅在
                                         # 原本无默认或已指向画像行时替换，用户手选的风格保留。
+                                        # 重启无 task 语义：仅当无默认或默认指向画像行时替换。
                                         current_default_id = (
                                             await style_db.execute(
                                                 select(ProjectDefaultStyle.style_id).where(
@@ -1628,11 +1937,17 @@ class BookImportService:
                                                 )
                                             )
                                         ).scalar_one_or_none()
-                                        replace_default = (
-                                            task.create_new_project
-                                            or task.default_style_was_missing
-                                            or current_default_id == existing_profile_id
-                                        )
+                                        if task is not None:
+                                            replace_default = (
+                                                task.create_new_project
+                                                or task.default_style_was_missing
+                                                or current_default_id == existing_profile_id
+                                            )
+                                        else:
+                                            replace_default = (
+                                                current_default_id is None
+                                                or current_default_id == existing_profile_id
+                                            )
                                         style_id = await self._upsert_project_profile_style(
                                             db=style_db,
                                             project=style_project,
@@ -1697,6 +2012,26 @@ class BookImportService:
                             params={"error": str(exc)[:80]},
                         )
 
+            # 按 scope 合并内容审核跳过记录与档案体检统计
+            preserved_skipped = [
+                entry
+                for entry in base_skipped_chapters
+                if isinstance(entry, dict) and entry.get("scope") not in retried_scopes
+            ]
+            merged_skipped = _finalize_skipped_chapters(preserved_skipped + retry_skipped)
+            if retry_profile_stats:
+                retry_results["profile_stats"] = retry_profile_stats
+
+            # 更新任务的失败步骤记录：保留未选中的失败项
+            retried_step_set = set(steps_to_retry)
+            remaining_failed = [
+                f for f in base_failed_steps if f.step_name not in retried_step_set
+            ] + still_failed
+
+            # 单测注入会话模式：持久化列需在本次提交前写入
+            if not use_production_sessions:
+                project.import_failed_steps_json = _serialize_failed_steps(remaining_failed)
+
             # 提交数据库（生产模式各步骤已通过独立短事务提交）
             await _notify("正在保存到数据库...", 93, code="import.progress.savingDb")
             if not use_production_sessions and db is not None:
@@ -1705,22 +2040,24 @@ class BookImportService:
                 _schedule_profile_sync(user_id, project_id)
             await _notify("数据保存完成", 96, code="import.progress.savedDb")
 
-            # 按 scope 合并内容审核跳过记录与档案体检统计
-            preserved_skipped = [
-                entry
-                for entry in task.skipped_chapters
-                if isinstance(entry, dict) and entry.get("scope") not in retried_scopes
-            ]
-            task.skipped_chapters = _finalize_skipped_chapters(preserved_skipped + retry_skipped)
-            if retry_profile_stats:
-                retry_results["profile_stats"] = retry_profile_stats
+            if task is not None:
+                task.skipped_chapters = merged_skipped
+                task.failed_steps = remaining_failed
+                task.updated_at = datetime.utcnow()
 
-            # 更新任务的失败步骤记录：保留未选中的失败项
-            retried_step_set = set(steps_to_retry)
-            remaining_failed = [
-                f for f in task.failed_steps if f.step_name not in retried_step_set
-            ] + still_failed
-            task.failed_steps = remaining_failed
+            # 写回项目持久化列（生产模式锁内短事务，失败不影响已提交的重试结果）
+            if use_production_sessions:
+                try:
+                    await self._persist_project_failed_steps(
+                        user_id=user_id,
+                        project_id=project_id,
+                        failed_steps=remaining_failed,
+                    )
+                except Exception as persist_exc:
+                    logger.warning(
+                        "拆书重试：失败步骤持久化回项目列失败（异常类型 %s）",
+                        type(persist_exc).__name__,
+                    )
 
             if remaining_failed:
                 failed_info = [
@@ -1735,7 +2072,7 @@ class BookImportService:
                         json.dumps(
                             {
                                 "failed_steps": failed_info,
-                                "skipped_chapters": task.skipped_chapters,
+                                "skipped_chapters": merged_skipped,
                             },
                             ensure_ascii=False,
                         ),
@@ -1892,6 +2229,7 @@ class BookImportService:
             project.world_rules = None
             project.ai_world_profile_snapshot = None
             project.world_facts = None
+            project.import_failed_steps_json = None
 
         await self._ensure_project_default_style(db=db, project_id=project.id)
         return project
@@ -2385,6 +2723,7 @@ class BookImportService:
                         prompt=prompt,
                         max_retries=3,
                         expected_type="object",
+                        reasoning_effort="low",
                     )
                 finally:
                     ai_done.set()
@@ -2429,7 +2768,7 @@ class BookImportService:
     ) -> list[BookImportOutline]:
         """
         基于导入章节反向生成对应大纲，严格对齐现有 OUTLINE_CREATE 结构。
-        采用单批次5章分批生成，避免一次性上下文过大。
+        采用单批次5章分批生成，受控并发 Map（默认并发 2，上限 3）。
         """
         if not chapters:
             return []
@@ -2448,28 +2787,33 @@ class BookImportService:
             if task:
                 self._set_task_state(task, status="running", progress=95, message="正在反向生成章节大纲（分批5章）...", code="import.task.reverseOutlinesStart")
 
-            engine = await get_engine(user_id)
-            session_factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
-            async with session_factory() as db:
-                ai_service = await self._build_user_ai_service(db=db, user_id=user_id)
-                # 解析最终生成语言：任务级 per-gen override > 用户偏好 > UI 语言 > zh（todo 17）
+            # 准备阶段：读取模板与生成语言后立刻关闭短会话（不在并发批次间共享 Session/AIService）
+            async with self._open_step_session(user_id) as prep_db:
                 generation_language = await resolve_user_generation_language(
-                    db, user_id, getattr(task, "content_language", None)
+                    prep_db, user_id, getattr(task, "content_language", None)
                 )
-                template = await PromptService.get_template("BOOK_IMPORT_REVERSE_OUTLINES", user_id, db)
+                template = await PromptService.get_template(
+                    "BOOK_IMPORT_REVERSE_OUTLINES", user_id, prep_db
+                )
 
-                batch_size = 5
-                total_batches = (len(chapters) + batch_size - 1) // batch_size
-                all_structures: list[dict[str, Any]] = []
-                degraded_batches = 0
+            batch_size = 5
+            total_batches = (len(chapters) + batch_size - 1) // batch_size
+            concurrency = _resolve_import_llm_concurrency()
+            semaphore = asyncio.Semaphore(concurrency)
 
-                for batch_idx, start in enumerate(range(0, len(chapters), batch_size), start=1):
+            snapshot = {
+                "title": suggestion.title or "拆书导入项目",
+                "genre": suggestion.genre or "通用",
+                "theme": suggestion.theme or "未设定",
+                "narrative_perspective": suggestion.narrative_perspective or "第三人称",
+            }
+
+            async def _run_batch(
+                batch_idx: int, batch: list[BookImportChapter]
+            ) -> tuple[list[dict[str, Any]], int]:
+                async with semaphore:
                     if task:
                         self._check_cancelled(task)
-                    batch = chapters[start: start + batch_size]
-                    if not batch:
-                        continue
-
                     start_chapter = batch[0].chapter_number
                     end_chapter = batch[-1].chapter_number
                     chapters_text = self._build_reverse_outline_chapters_text(batch)
@@ -2480,7 +2824,7 @@ class BookImportService:
                         self._set_task_state(
                             task,
                             status="running",
-                            progress=progress,
+                            progress=max(task.progress, progress),
                             message=f"正在生成大纲批次 {batch_idx}/{total_batches}（第{start_chapter}-{end_chapter}章）...",
                             code="import.task.outlineBatch",
                             params={"batch": batch_idx, "total": total_batches, "start": start_chapter, "end": end_chapter},
@@ -2488,10 +2832,10 @@ class BookImportService:
 
                     prompt = PromptService.format_prompt(
                         template,
-                        title=suggestion.title or "拆书导入项目",
-                        genre=suggestion.genre or "通用",
-                        theme=suggestion.theme or "未设定",
-                        narrative_perspective=suggestion.narrative_perspective or "第三人称",
+                        title=snapshot["title"],
+                        genre=snapshot["genre"],
+                        theme=snapshot["theme"],
+                        narrative_perspective=snapshot["narrative_perspective"],
                         start_chapter=start_chapter,
                         end_chapter=end_chapter,
                         expected_count=expected_count,
@@ -2499,62 +2843,91 @@ class BookImportService:
                         content_language=generation_language,
                     )
 
-                    try:
-                        ai_data = await ai_service.call_with_json_retry(
-                            prompt=prompt,
-                            max_retries=3,
-                            expected_type="array",
+                    async with self._open_step_session(user_id) as batch_db:
+                        batch_ai = await self._build_user_ai_service(
+                            db=batch_db, user_id=user_id
                         )
-                        normalized_batch = self._normalize_reverse_outline_batch(ai_data, batch)
-                    except Exception as exc:
-                        logger.warning(
-                            f"反向大纲批次 {batch_idx}/{total_batches} 生成失败，回退该批规则大纲: {exc}"
-                        )
-                        normalized_batch = [
-                            self._build_fallback_outline_structure(chapter)
-                            for chapter in batch
-                        ]
-                        degraded_batches += 1
-                    all_structures.extend(normalized_batch)
+                        try:
+                            ai_data = await batch_ai.call_with_json_retry(
+                                prompt=prompt,
+                                max_retries=3,
+                                expected_type="array",
+                                reasoning_effort="low",
+                            )
+                            normalized_batch = self._normalize_reverse_outline_batch(ai_data, batch)
+                            return normalized_batch, 0
+                        except Exception as exc:
+                            logger.warning(
+                                f"反向大纲批次 {batch_idx}/{total_batches} 生成失败，回退该批规则大纲: {exc}"
+                            )
+                            fallback_batch = [
+                                self._build_fallback_outline_structure(chapter)
+                                for chapter in batch
+                            ]
+                            return fallback_batch, 1
 
-                if task:
-                    task.degraded_outline_batches = degraded_batches
-                if degraded_batches > 0 and warnings is not None:
-                    warnings.append(
-                        BookImportWarning(
-                            code="import.warning.reverseOutlineBatchFallback",
-                            message=(
-                                f"AI 反向大纲有 {degraded_batches}/{total_batches} 个批次失败，"
-                                "已对失败批次自动回退规则大纲"
-                            ),
-                            level="warning",
-                            params={"degraded": degraded_batches, "total": total_batches},
-                        )
-                    )
+            batch_tasks: list[asyncio.Task] = []
+            for batch_idx, start in enumerate(range(0, len(chapters), batch_size), start=1):
+                batch = chapters[start: start + batch_size]
+                if not batch:
+                    continue
+                batch_tasks.append(
+                    asyncio.create_task(_run_batch(batch_idx, batch))
+                )
 
-                if len(all_structures) != len(chapters):
-                    logger.warning(
-                        f"反向大纲数量与章节数量不一致，回退校正: outlines={len(all_structures)}, chapters={len(chapters)}"
-                    )
-                    all_structures = [
-                        self._build_fallback_outline_structure(chapter)
-                        for chapter in chapters
-                    ]
+            all_structures: list[dict[str, Any]] = []
+            degraded_batches = 0
+            try:
+                results = await asyncio.gather(*batch_tasks)
+            except BaseException:
+                for batch_task in batch_tasks:
+                    if not batch_task.done():
+                        batch_task.cancel()
+                await asyncio.gather(*batch_tasks, return_exceptions=True)
+                raise
 
-                outlines = [
-                    BookImportOutline(
-                        title=chapter.title,
-                        content=str((structure.get("summary") or structure.get("content") or "")).strip(),
-                        order_index=chapter.chapter_number,
-                        structure=structure,
+            for normalized_batch, degraded_flag in results:
+                all_structures.extend(normalized_batch)
+                degraded_batches += degraded_flag
+
+            if task:
+                task.degraded_outline_batches = degraded_batches
+            if degraded_batches > 0 and warnings is not None:
+                warnings.append(
+                    BookImportWarning(
+                        code="import.warning.reverseOutlineBatchFallback",
+                        message=(
+                            f"AI 反向大纲有 {degraded_batches}/{total_batches} 个批次失败，"
+                            "已对失败批次自动回退规则大纲"
+                        ),
+                        level="warning",
+                        params={"degraded": degraded_batches, "total": total_batches},
                     )
-                    for chapter, structure in zip(chapters, all_structures)
+                )
+
+            if len(all_structures) != len(chapters):
+                logger.warning(
+                    f"反向大纲数量与章节数量不一致，回退校正: outlines={len(all_structures)}, chapters={len(chapters)}"
+                )
+                all_structures = [
+                    self._build_fallback_outline_structure(chapter)
+                    for chapter in chapters
                 ]
 
-                if task:
-                    self._set_task_state(task, status="running", progress=99, message="大纲反向生成完成，正在整理预览...", code="import.task.outlinesReady")
+            outlines = [
+                BookImportOutline(
+                    title=chapter.title,
+                    content=str((structure.get("summary") or structure.get("content") or "")).strip(),
+                    order_index=chapter.chapter_number,
+                    structure=structure,
+                )
+                for chapter, structure in zip(chapters, all_structures)
+            ]
 
-                return outlines
+            if task:
+                self._set_task_state(task, status="running", progress=99, message="大纲反向生成完成，正在整理预览...", code="import.task.outlinesReady")
+
+            return outlines
         except Exception as exc:
             logger.warning(f"反向生成章节大纲失败，回退规则大纲: {exc}")
             if task:
@@ -2670,7 +3043,20 @@ class BookImportService:
         *,
         budget_chars: int,
     ) -> str:
-        """构建拆书全文本注入（Tier3 拆分优先，无单章硬截断）。
+        """构建拆书全文本注入（签名不变；委托带元信息版本取文本）。"""
+        return self._build_import_fulltext_with_meta(chapters, budget_chars=budget_chars)[0]
+
+    def _build_import_fulltext_with_meta(
+        self,
+        chapters: list[Any],
+        *,
+        budget_chars: int,
+    ) -> tuple[str, bool]:
+        """构建拆书全文本注入并返回 (text, is_untruncated)。
+
+        is_untruncated 仅当 chapters 非空且全量文本长度 <= budget_chars 时为 True。
+
+        构建拆书全文本注入（Tier3 拆分优先，无单章硬截断）。
 
         与 chapter_context_service._build_full_book_context 语义对齐
         （BookImportChapter 无 expansion_plan，摘要链用 summary / _build_summary）：
@@ -2696,7 +3082,7 @@ class BookImportService:
         if budget_chars <= 0:
             raise ValueError(f"拆书全文注入预算必须为正数，收到 {budget_chars}")
         if not chapters:
-            return ""
+            return "", False
 
         def _render(c: Any) -> str:
             return f"【第{c.chapter_number}章 {c.title}】\n{(c.content or '')}"
@@ -2704,7 +3090,7 @@ class BookImportService:
         ordered = sorted(chapters, key=lambda c: c.chapter_number)
         full_text = "\n\n".join(_render(c) for c in ordered)
         if len(full_text) <= budget_chars:
-            return full_text
+            return full_text, True
 
         # 超预算：head 全文 + 尾部加权全文，其余章节进摘要链
         head = ordered[0]
@@ -2759,7 +3145,7 @@ class BookImportService:
             key=lambda c: c.chapter_number,
         )
         parts.extend(_render(c) for c in tail_full)
-        return "\n\n".join(parts)
+        return "\n\n".join(parts), False
 
     @staticmethod
     def _split_character_batches(total: int, batch_size: int = 6) -> list[int]:
@@ -3026,6 +3412,7 @@ class BookImportService:
         content_language: Optional[str] = None,
         extraction_mode: bool = False,
         merge_existing: bool = False,
+        advance_watermark_if_full: bool = False,
         use_write_lock: bool = False,
         commit_writes: bool = False,
     ) -> int:
@@ -3059,10 +3446,11 @@ class BookImportService:
             template_key = "WORLD_BUILDING_EXTRACTION" if extraction_mode else "WORLD_BUILDING"
             template = await PromptService.get_template(template_key, user_id, db)
             full_book_context = ""
+            is_untruncated = False
             if chapters:
                 if not model_name:
                     model_name = getattr(ai_service, "default_model", None)
-                full_book_context = self._build_import_fulltext(
+                full_book_context, is_untruncated = self._build_import_fulltext_with_meta(
                     chapters,
                     budget_chars=await ai_service.resolve_full_book_budget_chars(model_name),
                 )
@@ -3175,8 +3563,23 @@ class BookImportService:
                         target_project.ai_world_profile_snapshot = world_snapshot
                 return updated_local
 
+            def _advance_world_watermark(target_project: Any, updated_local: int) -> None:
+                if not (
+                    extraction_mode
+                    and advance_watermark_if_full
+                    and is_untruncated
+                    and updated_local > 0
+                    and chapters
+                ):
+                    return
+                target_project.world_profile_synced_through_chapter = max(
+                    getattr(target_project, "world_profile_synced_through_chapter", 0) or 0,
+                    max(c.chapter_number for c in chapters),
+                )
+
             if db is None:
                 updated = _apply_world_values(project)
+                _advance_world_watermark(project, updated)
             else:
                 async with self._step_write_guard(user_id, use_lock=use_write_lock):
                     try:
@@ -3189,6 +3592,7 @@ class BookImportService:
                             )
                             target_project = result.scalar_one()
                         updated = _apply_world_values(target_project)
+                        _advance_world_watermark(target_project, updated)
                         if use_write_lock or commit_writes:
                             await db.commit()
                     except Exception:
@@ -3370,6 +3774,7 @@ class BookImportService:
                         max_retries=3,
                         expected_type="array",
                         validator=validate_characters_batch,
+                        reasoning_effort="low",
                     )
                 except Exception as exc:
                     if not _is_content_filtered(exc):
@@ -3578,6 +3983,7 @@ class BookImportService:
                     max_retries=1,
                     expected_type="array",
                     validator=_validate_membership_repair_batch,
+                    reasoning_effort="low",
                 )
             except Exception as exc:
                 # 补全调用是「可选增补」：主生成结果此时已拿到，不能因为一次补全失败
@@ -3689,6 +4095,7 @@ class BookImportService:
                     max_retries=1,
                     expected_type="array",
                     validator=_validate_profile_repair_batch,
+                    reasoning_effort="low",
                 )
             except Exception as exc:
                 # 同上：档案补全只是增补，失败不得让整批实体落空。
@@ -4055,7 +4462,7 @@ class BookImportService:
         *,
         batch: list[Any],
         template: str,
-        project: Project,
+        project: Any,
         ai_service: AIService,
         generation_language: Optional[str],
         skipped: list[dict[str, Any]],
@@ -4087,6 +4494,7 @@ class BookImportService:
                 max_retries=2,
                 expected_type="array",
                 validator=validate_relationships,
+                reasoning_effort="low",
             )
         except Exception as exc:
             if not _is_content_filtered(exc):
@@ -4212,37 +4620,68 @@ class BookImportService:
                 _mention_chapter_cache[name] = cached
             return cached
 
-        # ---- Map 段（锁外）：逐批 LLM 抽取，零 DB 写 ----
-        all_batch_items: list[Any] = []
-        for start in range(0, len(chapters), batch_size):
-            batch = chapters[start:start + batch_size]
-            batch_skipped: list[dict[str, Any]] = []
-            if isolate_batch_sessions:
-                async with self._open_step_session(user_id) as batch_db:
-                    batch_ai = ai_service or await self._build_user_ai_service(
-                        db=batch_db, user_id=user_id
-                    )
+        # ---- Map 段（锁外）：受控并发逐批 LLM 抽取，零 DB 写 ----
+        # 每个并发批使用不可变项目快照与独立 skipped_local，按原始批次顺序合并，
+        # 保证乱序返回时 Reduce 结果与串行一致。
+        project_snapshot = _ProjectSnapshot(
+            id=str(getattr(project, "id", "") or ""),
+            title=str(getattr(project, "title", "") or ""),
+            genre=str(getattr(project, "genre", "") or ""),
+            theme=str(getattr(project, "theme", "") or ""),
+            narrative_perspective=str(getattr(project, "narrative_perspective", "") or ""),
+        )
+        concurrency = _resolve_import_llm_concurrency()
+        semaphore = asyncio.Semaphore(concurrency)
+        batch_slices = [
+            chapters[start:start + batch_size]
+            for start in range(0, len(chapters), batch_size)
+        ]
+
+        async def _run_batch(batch: list[Any]) -> tuple[list[Any], list[dict[str, Any]]]:
+            async with semaphore:
+                batch_skipped_local: list[dict[str, Any]] = []
+                if isolate_batch_sessions:
+                    async with self._open_step_session(user_id) as batch_db:
+                        batch_ai = ai_service or await self._build_user_ai_service(
+                            db=batch_db, user_id=user_id
+                        )
+                        items = await self._extract_relationship_batch(
+                            batch=batch,
+                            template=template,
+                            project=project_snapshot,
+                            ai_service=batch_ai,
+                            generation_language=generation_language,
+                            skipped=batch_skipped_local,
+                            known_characters=known_characters_text,
+                        )
+                else:
                     items = await self._extract_relationship_batch(
                         batch=batch,
                         template=template,
-                        project=project,
-                        ai_service=batch_ai,
+                        project=project_snapshot,
+                        ai_service=ai_service,
                         generation_language=generation_language,
-                        skipped=batch_skipped,
+                        skipped=batch_skipped_local,
                         known_characters=known_characters_text,
                     )
-            else:
-                items = await self._extract_relationship_batch(
-                    batch=batch,
-                    template=template,
-                    project=project,
-                    ai_service=ai_service,
-                    generation_language=generation_language,
-                    skipped=batch_skipped,
-                    known_characters=known_characters_text,
-                )
-            all_batch_items.extend(items if isinstance(items, list) else [])
-            skipped.extend(batch_skipped)
+                return (items if isinstance(items, list) else []), batch_skipped_local
+
+        batch_tasks = [
+            asyncio.create_task(_run_batch(batch)) for batch in batch_slices
+        ]
+        try:
+            batch_results = await asyncio.gather(*batch_tasks)
+        except BaseException:
+            for batch_task in batch_tasks:
+                if not batch_task.done():
+                    batch_task.cancel()
+            await asyncio.gather(*batch_tasks, return_exceptions=True)
+            raise
+
+        all_batch_items: list[Any] = []
+        for items, batch_skipped_local in batch_results:
+            all_batch_items.extend(items)
+            skipped.extend(batch_skipped_local)
 
         # ---- Reduce 段（锁内）：按原始批次顺序串行写库并提交 ----
         async with self._step_write_guard(user_id, use_lock=use_write_lock):
