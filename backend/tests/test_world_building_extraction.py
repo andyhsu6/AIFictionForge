@@ -12,6 +12,9 @@ from app.services.book_import_service import (
 )
 from app.services.import_validators import (
     WORLD_EXTRACTION_NOT_MENTIONED,
+    sanitize_characters_batch,
+    sanitize_relationships,
+    sanitize_world_building_extraction,
     validate_world_building_extraction,
 )
 from app.services.prompt_service import PromptService
@@ -256,7 +259,8 @@ def test_world_building_extraction_uses_low_reasoning_and_no_hardcoded_max_token
     assert kwargs.get("validator_max_retries") == 0
 
 
-def test_world_building_validation_failure_uses_lightweight_json_repair_instead_of_resending_fulltext(monkeypatch):
+def test_world_building_sanitization_drops_single_bad_quote_and_keeps_field(monkeypatch):
+    """单条引文改写/未命中时仅丢弃该条引文，保留同字段其他有效引文与其余字段，不触发二次无原文修复。"""
     async def fake_get_template(name, user_id=None, db=None):
         return PromptService.WORLD_BUILDING_EXTRACTION
 
@@ -266,23 +270,15 @@ def test_world_building_validation_failure_uses_lightweight_json_repair_instead_
     monkeypatch.setattr(PromptService, "get_template", staticmethod(fake_get_template))
     monkeypatch.setattr(bis, "resolve_user_generation_language", fake_generation_language)
 
-    long_content = CHAPTER_TEXT + ("占" * 50000)
     chapters = [
-        SimpleNamespace(
-            chapter_number=1,
-            title="第1章 占位",
-            content=long_content,
-            summary=None,
-        )
+        SimpleNamespace(chapter_number=1, title="第1章 占位", content=CHAPTER_TEXT, summary=None),
+        SimpleNamespace(chapter_number=2, title="第2章 占位", content="占位城重建已满七年，街面商铺陆续重开。", summary=None),
     ]
-    bad_candidate = {
-        "time_period": "过短",
-        "location": WORLD_EXTRACTION_NOT_MENTIONED,
-        "atmosphere": WORLD_EXTRACTION_NOT_MENTIONED,
-        "rules": WORLD_EXTRACTION_NOT_MENTIONED,
-        "evidence": {},
-    }
-    fixed_payload = _valid_payload()
+    payload = _valid_payload()
+    payload["evidence"]["time_period"].extend([
+        {"chapter": 2, "quote": "占位城重建已满七年"},
+        {"chapter": 2, "quote": "这是一句模型自己拼凑改写的引文"},
+    ])
     calls: list[dict] = []
 
     class _FakeAI:
@@ -294,15 +290,9 @@ def test_world_building_validation_failure_uses_lightweight_json_repair_instead_
         async def call_with_json_retry(self, **kwargs):
             calls.append(kwargs)
             validator = kwargs.get("validator")
-            if len(calls) == 1:
-                try:
-                    validator(bad_candidate)
-                except ValueError as exc:
-                    raise ValueError(f"校验失败: {exc}") from exc
-                raise AssertionError("首个候选应当校验失败")
             if validator:
-                validator(fixed_payload)
-            return fixed_payload
+                validator(payload)
+            return payload
 
     project = SimpleNamespace(
         title="占位书名",
@@ -325,15 +315,109 @@ def test_world_building_validation_failure_uses_lightweight_json_repair_instead_
             ai_service=_FakeAI(),
             chapters=chapters,
             extraction_mode=True,
+            raise_on_error=True,
         )
 
     updated = asyncio.run(run())
 
     assert updated == 1
-    assert len(calls) == 2
-    assert len(calls[0]["prompt"]) > 40000
-    assert len(calls[1]["prompt"]) < 5000
-    assert calls[1].get("reasoning_effort") == "low"
+    assert len(calls) == 1
+    assert "占位纪元第七年" in project.world_time_period
+    assert "占位城" in project.world_location
+    assert "铁锈味" in project.world_atmosphere
+    assert "必须登记" in project.world_rules
+    assert len(payload["evidence"]["time_period"]) == 2
+
+
+def test_world_building_sanitization_remaps_cross_chapter_and_normalizes_quotes():
+    chapters = [
+        SimpleNamespace(chapter_number=1, title="第1章", content="占位开篇铺垫段落。"),
+        SimpleNamespace(chapter_number=2, title="第2章", content="占位第二章正文。"),
+        SimpleNamespace(chapter_number=3, title="第3章", content="占位议会宣布：“所有外来者必须登记。”"),
+    ]
+    payload = {
+        "time_period": WORLD_EXTRACTION_NOT_MENTIONED,
+        "location": WORLD_EXTRACTION_NOT_MENTIONED,
+        "atmosphere": WORLD_EXTRACTION_NOT_MENTIONED,
+        "rules": "占位议会规定所有外来者必须登记，未登记者不得进入占位城核心区。",
+        "evidence": {
+            "rules": [{"chapter": 2, "quote": '占位议会宣布: "所有外来者必须登记。"'}],
+        },
+    }
+    stats = sanitize_world_building_extraction(payload, chapters)
+    assert stats["kept_fields"] == ["rules"]
+    assert stats["chapter_remapped"] == 1
+    assert payload["evidence"]["rules"][0]["chapter"] == 3
+
+
+def test_world_building_sanitization_degrades_single_invalid_field_without_killing_others():
+    payload = _valid_payload()
+    payload["time_period"] = "过短"
+    payload["evidence"]["time_period"] = [{"chapter": 1, "quote": "完全不存在的幻觉引文"}]
+    stats = sanitize_world_building_extraction(payload, _chapters())
+    assert payload["time_period"] == WORLD_EXTRACTION_NOT_MENTIONED
+    assert "time_period" in stats["degraded_fields"]
+    assert set(stats["kept_fields"]) == {"location", "atmosphere", "rules"}
+
+
+def test_world_building_sanitization_raises_when_all_candidate_fields_fail(monkeypatch):
+    async def fake_get_template(name, user_id=None, db=None):
+        return PromptService.WORLD_BUILDING_EXTRACTION
+
+    async def fake_generation_language(db, user_id, content_language=None):
+        return "zh"
+
+    monkeypatch.setattr(PromptService, "get_template", staticmethod(fake_get_template))
+    monkeypatch.setattr(bis, "resolve_user_generation_language", fake_generation_language)
+
+    payload = _valid_payload()
+    for field in ("time_period", "location", "atmosphere", "rules"):
+        payload["evidence"][field] = [{"chapter": 1, "quote": "全书绝对不存在的编造引文内容"}]
+
+    class _FakeAI:
+        default_model = "stub-model"
+
+        async def resolve_full_book_budget_chars(self, model_name=None):
+            return 200000
+
+        async def call_with_json_retry(self, **kwargs):
+            return payload
+
+    project = SimpleNamespace(
+        title="占位书名", genre="占位类型", theme="占位主题", description="占位简介",
+        world_time_period="", world_location="", world_atmosphere="", world_rules="",
+        ai_world_profile_snapshot=None, world_facts=None,
+    )
+
+    async def run():
+        return await BookImportService()._generate_world_building_from_project(
+            db=None, user_id="user-1", project=project, ai_service=_FakeAI(),
+            chapters=[SimpleNamespace(chapter_number=1, title="第1章", content=CHAPTER_TEXT, summary=None)],
+            extraction_mode=True, raise_on_error=True,
+        )
+
+    with pytest.raises(ValueError, match="均未通过原文引文校验"):
+        asyncio.run(run())
+
+
+def test_sanitize_characters_and_relationships_drop_only_malformed_items():
+    chars = sanitize_characters_batch([
+        {"name": "占位角色甲", "role_type": "invalid_enum", "age": "二十岁", "is_organization": False},
+        {"name": "", "role_type": "supporting"},
+        "not-a-dict",
+        {"name": "占位组织乙", "is_organization": True, "power_level": 999},
+    ])
+    assert len(chars) == 2
+    assert chars[0]["name"] == "占位角色甲" and chars[0]["role_type"] == "supporting" and chars[0]["age"] is None
+    assert chars[1]["name"] == "占位组织乙" and chars[1]["power_level"] == 100
+
+    rels = sanitize_relationships([
+        {"character_a": "占位角色甲", "character_b": "占位角色乙", "relationship_types": ["盟友"], "intimacy_level": 150, "status": "weird"},
+        {"character_a": "占位角色甲", "character_b": "占位角色甲", "relationship_types": ["自己"]},
+        {"character_a": "占位角色甲", "character_b": "占位角色丙", "relationship_types": []},
+    ])
+    assert len(rels) == 1
+    assert rels[0]["intimacy_level"] == 100 and rels[0]["status"] == "active"
 
 
 def _watermark_extraction_stub(monkeypatch, *, budget_chars: int):

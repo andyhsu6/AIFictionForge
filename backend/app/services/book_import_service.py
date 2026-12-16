@@ -54,10 +54,10 @@ from app.services.ai_service import (
 from app.services.import_validators import (
     WORLD_EXTRACTION_NOT_MENTIONED,
     looks_like_profile_narration,
-    validate_characters_batch,
-    validate_relationships,
+    sanitize_characters_batch,
+    sanitize_relationships,
+    sanitize_world_building_extraction,
     validate_world_building,
-    validate_world_building_extraction,
 )
 from app.services.prompt_service import PromptService
 from app.services.world_facts import (
@@ -148,6 +148,37 @@ def _resolve_import_llm_concurrency() -> int:
     except (TypeError, ValueError):
         return 2
     return max(1, min(3, value))
+
+
+def _extract_api_error_meta(exc: Exception) -> tuple[Optional[str], Optional[dict[str, Any]]]:
+    """仅从显式业务 ApiError 提取 i18n error_code / error_params。
+
+    防止 SQLAlchemy IntegrityError.code（如 "gkpj"）等第三方异常的 .code 属性
+    被误当成前端 errors.json 的错误码，导致前端丢弃真实 detail 而显示「未知错误」。
+    """
+    if isinstance(exc, ApiError):
+        return exc.code, (exc.params or None)
+    return None, None
+
+
+def _format_step_error_message(exc: Exception) -> str:
+    """生成适合前端展示的单行诊断信息，剥离 SQLAlchemy 多行 SQL 与帮助链接噪声。"""
+    if isinstance(exc, ApiError):
+        return exc.detail or str(exc)
+    orig = getattr(exc, "orig", None)
+    if orig is not None and str(orig).strip():
+        first_line = str(orig).splitlines()[0].strip()
+        return f"{type(exc).__name__}: {first_line}"[:300]
+    raw = str(exc).strip()
+    if not raw:
+        return type(exc).__name__
+    return raw.splitlines()[0].strip()[:300]
+
+
+def _ensure_json_list(data: Any, field_name: str) -> None:
+    """顶层 JSON 类型校验：仅校验最外层必须是数组，单条字段由项级清洗处理。"""
+    if not isinstance(data, list):
+        raise ValueError(f"字段 {field_name} 必须是数组（JSON array），实际为 {type(data).__name__}")
 
 
 @dataclass(frozen=True)
@@ -1173,18 +1204,20 @@ class BookImportService:
             except Exception as exc:
                 if not use_production_sessions and db is not None:
                     await db.rollback()
+                err_code, err_params = _extract_api_error_meta(exc)
+                err_msg = _format_step_error_message(exc)
                 logger.warning(f"拆书导入：世界观生成失败（将继续后续步骤）: {exc}")
                 failed_steps.append(_StepFailure(
                     step_name="world_building",
                     step_label="世界观生成",
-                    error_message=str(exc),
-                    error_code=getattr(exc, "code", None),
-                    error_params=getattr(exc, "params", None) or None,
+                    error_message=err_msg,
+                    error_code=err_code,
+                    error_params=err_params,
                 ))
                 await _notify(
-                    f"⚠️ 世界观生成失败：{str(exc)[:80]}，将继续后续步骤", 40, "warning",
+                    f"⚠️ 世界观生成失败：{err_msg[:80]}，将继续后续步骤", 40, "warning",
                     code="import.progress.worldFailed",
-                    params={"error": str(exc)[:80]},
+                    params={"error": err_msg[:80]},
                 )
 
             # -- 步骤5: 生成角色/组织 (65-92%)
@@ -1220,18 +1253,20 @@ class BookImportService:
             except Exception as exc:
                 if not use_production_sessions and db is not None:
                     await db.rollback()
+                err_code, err_params = _extract_api_error_meta(exc)
+                err_msg = _format_step_error_message(exc)
                 logger.warning(f"拆书导入：角色/组织生成失败: {exc}")
                 failed_steps.append(_StepFailure(
                     step_name="characters",
                     step_label="角色与组织生成",
-                    error_message=str(exc),
-                    error_code=getattr(exc, "code", None),
-                    error_params=getattr(exc, "params", None) or None,
+                    error_message=err_msg,
+                    error_code=err_code,
+                    error_params=err_params,
                 ))
                 await _notify(
-                    f"⚠️ 角色/组织生成失败：{str(exc)[:80]}", 92, "warning",
+                    f"⚠️ 角色/组织生成失败：{err_msg[:80]}", 92, "warning",
                     code="import.progress.charactersFailed",
-                    params={"error": str(exc)[:80]},
+                    params={"error": err_msg[:80]},
                 )
 
             # -- 步骤5.5: 原文关系抽取 (92-95%)
@@ -1267,18 +1302,20 @@ class BookImportService:
             except Exception as exc:
                 if not use_production_sessions and db is not None:
                     await db.rollback()
+                err_code, err_params = _extract_api_error_meta(exc)
+                err_msg = _format_step_error_message(exc)
                 logger.warning(f"拆书导入：原文关系抽取失败（将继续后续步骤）: {exc}")
                 failed_steps.append(_StepFailure(
                     step_name="relationship_extraction",
                     step_label="原文关系抽取",
-                    error_message=str(exc),
-                    error_code=getattr(exc, "code", None),
-                    error_params=getattr(exc, "params", None) or None,
+                    error_message=err_msg,
+                    error_code=err_code,
+                    error_params=err_params,
                 ))
                 await _notify(
-                    f"⚠️ 原文关系抽取失败：{str(exc)[:80]}，将继续后续步骤", 95, "warning",
+                    f"⚠️ 原文关系抽取失败：{err_msg[:80]}，将继续后续步骤", 95, "warning",
                     code="import.progress.relationshipsFailed",
-                    params={"error": str(exc)[:80]},
+                    params={"error": err_msg[:80]},
                 )
 
             # -- 步骤5.6: 文笔画像抽取 (95-97%) issue #254
@@ -1357,18 +1394,20 @@ class BookImportService:
                     logger.warning(
                         f"拆书导入：文笔画像抽取失败（将继续后续步骤，异常类型 {type(exc).__name__}）"
                     )
+                    err_code, err_params = _extract_api_error_meta(exc)
+                    err_msg = _format_step_error_message(exc)
                     statistics["style_profile"] = "failed"
                     failed_steps.append(_StepFailure(
                         step_name="style_profile",
                         step_label="文笔画像抽取",
-                        error_message=str(exc),
-                        error_code=getattr(exc, "code", None),
-                        error_params=getattr(exc, "params", None) or None,
+                        error_message=err_msg,
+                        error_code=err_code,
+                        error_params=err_params,
                     ))
                     await _notify(
-                        f"⚠️ 文笔画像抽取失败：{str(exc)[:80]}，将继续后续步骤", 97, "warning",
+                        f"⚠️ 文笔画像抽取失败：{err_msg[:80]}，将继续后续步骤", 97, "warning",
                         code="import.progress.styleProfileFailed",
-                        params={"error": str(exc)[:80]},
+                        params={"error": err_msg[:80]},
                     )
             else:
                 statistics["style_profile"] = "skipped"
@@ -1746,19 +1785,21 @@ class BookImportService:
                     except Exception as exc:
                         if not use_production_sessions and db is not None:
                             await db.rollback()
+                        err_code, err_params = _extract_api_error_meta(exc)
+                        err_msg = _format_step_error_message(exc)
                         logger.warning(f"世界观重试失败 (第{retry_count}次): {exc}")
                         still_failed.append(_StepFailure(
                             step_name="world_building",
                             step_label="世界观生成",
-                            error_message=str(exc),
+                            error_message=err_msg,
                             retry_count=retry_count,
-                            error_code=getattr(exc, "code", None),
-                            error_params=getattr(exc, "params", None) or None,
+                            error_code=err_code,
+                            error_params=err_params,
                         ))
                         await _notify(
-                            f"⚠️ 世界观重试失败：{str(exc)[:80]}", step_end_pct, "warning",
+                            f"⚠️ 世界观重试失败：{err_msg[:80]}", step_end_pct, "warning",
                             code="import.progress.retryWorldFailed",
-                            params={"error": str(exc)[:80]},
+                            params={"error": err_msg[:80]},
                         )
 
                 elif step_name == "career_system":
@@ -1801,19 +1842,21 @@ class BookImportService:
                     except Exception as exc:
                         if not use_production_sessions and db is not None:
                             await db.rollback()
+                        err_code, err_params = _extract_api_error_meta(exc)
+                        err_msg = _format_step_error_message(exc)
                         logger.warning(f"角色/组织重试失败 (第{retry_count}次): {exc}")
                         still_failed.append(_StepFailure(
                             step_name="characters",
                             step_label="角色与组织生成",
-                            error_message=str(exc),
+                            error_message=err_msg,
                             retry_count=retry_count,
-                            error_code=getattr(exc, "code", None),
-                            error_params=getattr(exc, "params", None) or None,
+                            error_code=err_code,
+                            error_params=err_params,
                         ))
                         await _notify(
-                            f"⚠️ 角色/组织重试失败：{str(exc)[:80]}", step_end_pct, "warning",
+                            f"⚠️ 角色/组织重试失败：{err_msg[:80]}", step_end_pct, "warning",
                             code="import.progress.retryCharactersFailed",
-                            params={"error": str(exc)[:80]},
+                            params={"error": err_msg[:80]},
                         )
 
                 elif step_name == "relationship_extraction":
@@ -1859,19 +1902,21 @@ class BookImportService:
                     except Exception as exc:
                         if not use_production_sessions and db is not None:
                             await db.rollback()
+                        err_code, err_params = _extract_api_error_meta(exc)
+                        err_msg = _format_step_error_message(exc)
                         logger.warning(f"原文关系抽取重试失败 (第{retry_count}次): {exc}")
                         still_failed.append(_StepFailure(
                             step_name="relationship_extraction",
                             step_label="原文关系抽取",
-                            error_message=str(exc),
+                            error_message=err_msg,
                             retry_count=retry_count,
-                            error_code=getattr(exc, "code", None),
-                            error_params=getattr(exc, "params", None) or None,
+                            error_code=err_code,
+                            error_params=err_params,
                         ))
                         await _notify(
-                            f"⚠️ 原文关系抽取重试失败：{str(exc)[:80]}", step_end_pct, "warning",
+                            f"⚠️ 原文关系抽取重试失败：{err_msg[:80]}", step_end_pct, "warning",
                             code="import.progress.retryRelationshipsFailed",
-                            params={"error": str(exc)[:80]},
+                            params={"error": err_msg[:80]},
                         )
 
                 # issue #254：文笔画像重试；默认替换与显式覆盖语义同主流程。
@@ -1998,18 +2043,20 @@ class BookImportService:
                         logger.warning(
                             f"文笔画像重试失败 (第{retry_count}次，异常类型 {type(exc).__name__})"
                         )
+                        err_code, err_params = _extract_api_error_meta(exc)
+                        err_msg = _format_step_error_message(exc)
                         still_failed.append(_StepFailure(
                             step_name="style_profile",
                             step_label="文笔画像抽取",
-                            error_message=str(exc),
+                            error_message=err_msg,
                             retry_count=retry_count,
-                            error_code=getattr(exc, "code", None),
-                            error_params=getattr(exc, "params", None) or None,
+                            error_code=err_code,
+                            error_params=err_params,
                         ))
                         await _notify(
-                            f"⚠️ 文笔画像重试失败：{str(exc)[:80]}", step_end_pct, "warning",
+                            f"⚠️ 文笔画像重试失败：{err_msg[:80]}", step_end_pct, "warning",
                             code="import.progress.retryStyleProfileFailed",
-                            params={"error": str(exc)[:80]},
+                            params={"error": err_msg[:80]},
                         )
 
             # 按 scope 合并内容审核跳过记录与档案体检统计
@@ -2150,16 +2197,17 @@ class BookImportService:
         except asyncio.CancelledError:
             self._set_task_state(task, status="cancelled", progress=task.progress, message="任务已取消", code="task.cancelled")
         except Exception as exc:
+            err_code, err_params = _extract_api_error_meta(exc)
             logger.error(f"拆书任务失败 task_id={task_id}: {exc}", exc_info=True)
             self._set_task_state(
                 task,
                 status="failed",
                 progress=task.progress,
                 message="解析失败",
-                error=getattr(exc, "detail", None) or str(exc),
+                error=_format_step_error_message(exc),
                 code="import.task.parseFailed",
-                error_code=getattr(exc, "code", None),
-                error_params=getattr(exc, "params", None) or None,
+                error_code=err_code,
+                error_params=err_params,
             )
 
     async def _prepare_project(
@@ -3371,32 +3419,6 @@ class BookImportService:
             system_prompt=user_settings.system_prompt,
         )
 
-    async def _repair_world_building_json(
-        self,
-        *,
-        ai_service: AIService,
-        candidate: dict[str, Any],
-        error_message: str,
-        chapters: list[Any],
-    ) -> dict[str, Any]:
-        """基于候选 JSON 与校验报错做轻量局部修复（不重发全书正文）。"""
-        repair_prompt = (
-            "以下小说世界观抽取 JSON 未通过校验，请只修正报错指出的问题并返回完整 JSON 对象，"
-            "不要输出 markdown 或解释文字，不得编造原文未出现的信息。\n"
-            f"校验错误：{error_message}\n"
-            f"候选 JSON：\n{json.dumps(candidate, ensure_ascii=False)}"
-        )
-        repaired = await ai_service.call_with_json_retry(
-            prompt=repair_prompt,
-            max_retries=1,
-            temperature=0.1,
-            expected_type="object",
-            validator=lambda data: validate_world_building_extraction(data, chapters or []),
-            validator_max_retries=0,
-            reasoning_effort="low",
-        )
-        return repaired if isinstance(repaired, dict) else {}
-
     async def _generate_world_building_from_project(
         self,
         *,
@@ -3472,42 +3494,47 @@ class BookImportService:
 
             await _notify("🌍 AI正在生成世界观...", 0.3, code="import.progress.worldAiGenerating")
             call_kwargs: dict[str, Any] = {}
-            validator = validate_world_building
+            validator: Any = validate_world_building
             max_retries = 3
-            last_candidate: dict[str, Any] = {}
             if extraction_mode:
-                def _validate_extraction(data: Any) -> None:
-                    last_candidate["data"] = data
-                    validate_world_building_extraction(data, chapters or [])
+                def _validate_extraction_shape(data: Any) -> None:
+                    if not isinstance(data, dict):
+                        raise ValueError("字段 world_data 必须是对象（JSON object）")
 
-                validator = _validate_extraction
-                # 抽取要稳定复述原文：低温度 + 低思考预算，由轻量 JSON 修复兜底。
+                validator = _validate_extraction_shape
+                # 抽取要稳定复述原文：低温度 + 低思考预算；字段与引文采用条级清洗而非整批一票否决。
                 call_kwargs = {
                     "temperature": 0.2,
                     "reasoning_effort": "low",
                     "validator_max_retries": 0,
                 }
                 max_retries = 2
-            try:
-                world_data = await ai_service.call_with_json_retry(
-                    prompt=prompt,
-                    max_retries=max_retries,
-                    expected_type="object",
-                    validator=validator,
-                    **call_kwargs,
-                )
-            except ValueError as exc:
-                if extraction_mode and isinstance(last_candidate.get("data"), dict):
-                    world_data = await self._repair_world_building_json(
-                        ai_service=ai_service,
-                        candidate=last_candidate["data"],
-                        error_message=str(exc),
-                        chapters=chapters or [],
-                    )
-                else:
-                    raise
+            world_data = await ai_service.call_with_json_retry(
+                prompt=prompt,
+                max_retries=max_retries,
+                expected_type="object",
+                validator=validator,
+                **call_kwargs,
+            )
             if not isinstance(world_data, dict):
                 return 0
+            if extraction_mode:
+                sanitize_stats = sanitize_world_building_extraction(world_data, chapters or [])
+                if (
+                    sanitize_stats["quotes_dropped"]
+                    or sanitize_stats["degraded_fields"]
+                    or sanitize_stats["chapter_remapped"]
+                ):
+                    logger.info(
+                        "拆书导入：世界观条级引文清洗完成 kept=%s degraded=%s quotes_kept=%d quotes_dropped=%d remapped=%d",
+                        sanitize_stats["kept_fields"],
+                        sanitize_stats["degraded_fields"],
+                        sanitize_stats["quotes_kept"],
+                        sanitize_stats["quotes_dropped"],
+                        sanitize_stats["chapter_remapped"],
+                    )
+                if not sanitize_stats["kept_fields"] and sanitize_stats["degraded_fields"]:
+                    raise ValueError("世界观抽取的所有候选字段均未通过原文引文校验，请重试")
 
             await _notify("🌍 正在解析世界观数据...", 0.8, code="import.progress.worldParsing")
             values = _clean_extracted_world_values(world_data)
@@ -3773,7 +3800,7 @@ class BookImportService:
                         prompt=batch_prompt,
                         max_retries=3,
                         expected_type="array",
-                        validator=validate_characters_batch,
+                        validator=lambda data: _ensure_json_list(data, "characters_data"),
                         reasoning_effort="low",
                     )
                 except Exception as exc:
@@ -3782,10 +3809,15 @@ class BookImportService:
                     logger.warning("拆书导入：角色/组织生成批次触发内容审核，将降级重试")
                     blocked = True
                     continue
-                if isinstance(batch_data, dict):
-                    round_entities.append(batch_data)
-                elif isinstance(batch_data, list):
-                    round_entities.extend(batch_data)
+                raw_items = [batch_data] if isinstance(batch_data, dict) else (batch_data if isinstance(batch_data, list) else [])
+                cleaned_items = sanitize_characters_batch(raw_items)
+                if len(cleaned_items) < len(raw_items):
+                    logger.info(
+                        "拆书导入：角色/组织批次项级清洗丢弃 %d/%d 条畸形记录",
+                        len(raw_items) - len(cleaned_items),
+                        len(raw_items),
+                    )
+                round_entities.extend(cleaned_items)
             return round_entities, blocked
 
         skipped: list[dict[str, Any]] = (
@@ -4493,7 +4525,7 @@ class BookImportService:
                 prompt=prompt,
                 max_retries=2,
                 expected_type="array",
-                validator=validate_relationships,
+                validator=lambda data: _ensure_json_list(data, "relationships_data"),
                 reasoning_effort="low",
             )
         except Exception as exc:
@@ -4529,7 +4561,16 @@ class BookImportService:
                 per_chapter_chars=per_chapter_chars,
             )
             return left + right
-        return ai_data if isinstance(ai_data, list) else []
+        if not isinstance(ai_data, list):
+            return []
+        cleaned = sanitize_relationships(ai_data)
+        if len(cleaned) < len(ai_data):
+            logger.info(
+                "拆书导入：原文关系批次项级清洗丢弃 %d/%d 条畸形记录",
+                len(ai_data) - len(cleaned),
+                len(ai_data),
+            )
+        return cleaned
 
     async def _extract_relationships_from_chapters(
         self,
@@ -4776,10 +4817,9 @@ class BookImportService:
                             break
 
                     if matched:
-                        # relationship_type_id 可能为 None（该关系尚未解析出类型），
-                        # 不能直接塞进 int() 链路（issue #180）。
-                        merged_type_ids = [tid for tid in {matched.relationship_type_id, *type_ids} if tid is not None]
-                        await sync_relationship_links(db, matched, merged_type_ids)
+                        # 使用 merge=True 增量并集已存在的全部类型链接，并由 sync_relationship_links
+                        # 内部即时 flush 避免 autoflush=False 下同事务多次命中同一关系对触发 UNIQUE 冲突。
+                        await sync_relationship_links(db, matched, type_ids, merge=True)
                         if matched.source != "manual":
                             matched.description = _merge_chapter_relationship_note(
                                 matched.description,
