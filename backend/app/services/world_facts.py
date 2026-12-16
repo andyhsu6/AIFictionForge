@@ -31,6 +31,8 @@ EVIDENCE_KEYS = {
 QUOTE_MIN_LEN = 8
 QUOTE_MAX_LEN = 60
 FACT_TEXT_MAX_LEN = 400
+MAX_WORLD_FACTS_PER_FIELD = 80
+MAX_WORLD_FACTS_TOTAL = 320
 RENDER_SEPARATOR = "；"
 SENTENCE_ENDINGS = ("。", "！", "？", "；", "…", "!", "?", ";")
 # 按句末标点拆分（保留标点），用于把整段抽取文归一化为原子 claim
@@ -127,27 +129,47 @@ def load_world_facts(raw: Optional[str]) -> list[dict[str, Any]]:
     return [item for item in data if isinstance(item, dict)]
 
 
+def _world_fact_dedupe_key(field: Any, text: Any) -> tuple[Any, str]:
+    """构建归一化去重键：去除首尾空白及句末标点变体，避免仅标点不同的重复条目。"""
+    if not isinstance(text, str):
+        return (field, "")
+    normalized = text.strip().rstrip("。！？；!?;…., ").strip()
+    return (field, normalized)
+
+
+def _fact_priority_key(fact: dict[str, Any], original_idx: int) -> tuple[int, int, int]:
+    """容量裁剪排序键：(有效佐证章数, 最新有效章号, 原始位置)，防御性忽略脏证据。"""
+    raw_evidence = fact.get("evidence")
+    valid_chapters: set[int] = set()
+    if isinstance(raw_evidence, list):
+        for entry in raw_evidence:
+            if not isinstance(entry, dict):
+                continue
+            chapter = entry.get("chapter")
+            if isinstance(chapter, int) and not isinstance(chapter, bool) and chapter > 0:
+                valid_chapters.add(chapter)
+    max_chapter = max(valid_chapters) if valid_chapters else 0
+    return (len(valid_chapters), max_chapter, original_idx)
+
+
 def merge_world_facts(
-    existing: list[dict[str, Any]], new: list[dict[str, Any]]
+    existing: list[dict[str, Any]],
+    new: list[dict[str, Any]],
+    *,
+    max_per_field: int = MAX_WORLD_FACTS_PER_FIELD,
+    max_total: int = MAX_WORLD_FACTS_TOTAL,
 ) -> list[dict[str, Any]]:
-    """按 (field, text) 合并事实：同一条事实追加新证据，不整条丢弃。"""
+    """按归一化 (field, text) 合并事实并施加单字段/总量上限，保留多章佐证与最新事实。"""
     existing = normalize_world_facts(existing)
     new = normalize_world_facts(new)
     merged: list[dict[str, Any]] = []
-    index: dict[tuple[Any, Any], int] = {}
-    for item in existing:
+    index: dict[tuple[Any, str], int] = {}
+    for item in (*existing, *new):
         fact = dict(item)
         fact["evidence"] = [
             dict(entry) for entry in item.get("evidence") or [] if isinstance(entry, dict)
         ]
-        index[(fact.get("field"), fact.get("text"))] = len(merged)
-        merged.append(fact)
-    for item in new:
-        fact = dict(item)
-        fact["evidence"] = [
-            dict(entry) for entry in item.get("evidence") or [] if isinstance(entry, dict)
-        ]
-        key = (fact.get("field"), fact.get("text"))
+        key = _world_fact_dedupe_key(fact.get("field"), fact.get("text"))
         if key in index:
             target = merged[index[key]]
             seen = {(entry.get("chapter"), entry.get("quote")) for entry in target["evidence"]}
@@ -160,6 +182,33 @@ def merge_world_facts(
             continue
         index[key] = len(merged)
         merged.append(fact)
+
+    if max_per_field > 0:
+        by_field: dict[Any, list[int]] = {}
+        for idx, fact in enumerate(merged):
+            by_field.setdefault(fact.get("field"), []).append(idx)
+        keep_indices: set[int] = set()
+        for indices in by_field.values():
+            if len(indices) <= max_per_field:
+                keep_indices.update(indices)
+            else:
+                top = sorted(
+                    indices,
+                    key=lambda idx: _fact_priority_key(merged[idx], idx),
+                    reverse=True,
+                )[:max_per_field]
+                keep_indices.update(top)
+        if len(keep_indices) < len(merged):
+            merged = [merged[idx] for idx in sorted(keep_indices)]
+
+    if max_total > 0 and len(merged) > max_total:
+        top_indices = sorted(
+            range(len(merged)),
+            key=lambda idx: _fact_priority_key(merged[idx], idx),
+            reverse=True,
+        )[:max_total]
+        merged = [merged[idx] for idx in sorted(top_indices)]
+
     return merged
 
 
