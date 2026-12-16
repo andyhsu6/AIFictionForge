@@ -41,4 +41,20 @@ describe('healthCheckApi timeout handling', () => {
     ).toBe(false);
     expect(isRequestTimeoutError(null)).toBe(false);
   });
+
+  it('sends cleanup action with dry_run defaulting to true', async () => {
+    await healthCheckApi.cleanup('p1', 'compact_world_facts');
+    expect(postMock).toHaveBeenNthCalledWith(
+      1,
+      '/projects/p1/health-check/cleanup',
+      { action: 'compact_world_facts', dry_run: true },
+    );
+
+    await healthCheckApi.cleanup('p1', 'compact_world_facts', true);
+    expect(postMock).toHaveBeenNthCalledWith(
+      2,
+      '/projects/p1/health-check/cleanup',
+      { action: 'compact_world_facts', dry_run: true },
+    );
+  });
 });
