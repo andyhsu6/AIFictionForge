@@ -298,3 +298,23 @@ def render_world_facts(
             parts.append(text)
         rendered[field] = "".join(parts)
     return rendered
+
+
+_WORLD_PLOT_LOG_PATTERNS = (
+    re.compile(r"第\s*(?:\d+|[一二三四五六七八九十百千零〇两]+)\s*章\s*[:：]"),
+    re.compile(r"保留第\s*\d+\s*[—–\-~～至到]+\s*\d+\s*章"),
+    re.compile(
+        r"第\s*(?:\d+|[一二三四五六七八九十百千零〇两]+)\s*章\s*"
+        r"(?:紧接|承接|接续|细化|新增|补充|更新|延续|为(?!止|界|分界))"
+    ),
+    re.compile(
+        r"(?:^|\n)\s*第\s*(?:\d+|[一二三四五六七八九十百千零〇两]+)\s*章(?![前以内后之])"
+    ),
+)
+
+
+def looks_like_world_plot_log(text: Any) -> bool:
+    """判定世界设定候选文本是否为分章剧情流水账。"""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    return any(pattern.search(text) for pattern in _WORLD_PLOT_LOG_PATTERNS)
