@@ -1,6 +1,7 @@
 """关系多类型与项目级类型 helper 测试。"""
 from app.services.relationship_service import (
     is_probably_proper_noun_type,
+    is_symmetric_relationship_type,
     normalize_relationship_type_name,
 )
 
@@ -22,3 +23,20 @@ def test_proper_noun_types_are_rejected_but_generic_accepted():
     assert not is_probably_proper_noun_type("宗门记名弟子")
     assert not is_probably_proper_noun_type("主仆")
     assert not is_probably_proper_noun_type("契约")
+
+
+def test_is_symmetric_relationship_type_handles_synonyms_and_asymmetric_types():
+    assert is_symmetric_relationship_type("朋友") is True
+    assert is_symmetric_relationship_type("情侣") is True
+    assert is_symmetric_relationship_type("恋人") is True
+    assert is_symmetric_relationship_type("夫妻") is True
+    assert is_symmetric_relationship_type("宿敌") is True
+    assert is_symmetric_relationship_type(" 好友 ") is True
+    assert is_symmetric_relationship_type("上司") is False
+    assert is_symmetric_relationship_type("下属") is False
+    assert is_symmetric_relationship_type("父子") is False
+    assert is_symmetric_relationship_type("母女") is False
+    assert is_symmetric_relationship_type("师父") is False
+    assert is_symmetric_relationship_type("徒弟") is False
+    assert is_symmetric_relationship_type("暗恋") is False
+    assert is_symmetric_relationship_type("") is False
