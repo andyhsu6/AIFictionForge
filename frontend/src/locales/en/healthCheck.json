@@ -45,6 +45,21 @@
     "world_context": "World rules",
     "world_hard_limits": "Hard limits"
   },
+  "cleanup": {
+    "actions": {
+      "compact_world_facts": "Compact setting entries",
+      "dedup_symmetric_relationships": "Merge duplicate relationships"
+    },
+    "confirmCancel": "Cancel",
+    "confirmContent": {
+      "compact_world_facts": "This will compact world setting entries from {{before}} down to {{after}} (removing {{removed}} duplicate or redundant entries) while keeping multi-chapter and latest records. Continue?",
+      "dedup_symmetric_relationships": "This will merge duplicate two-way relationships from {{before}} down to {{after}} (removing {{removed}} redundant entries). Manually edited relationships will not be deleted. Continue?"
+    },
+    "confirmOk": "Clean up",
+    "confirmTitle": "Confirm automatic cleanup",
+    "nothingToClean": "No redundant entries need cleanup right now",
+    "success": "Cleanup complete: trimmed {{before}} entries to {{after}} (removed {{removed}})"
+  },
   "error": {
     "deepTimeout": "This deep check took too long and disconnected; try trimming your rules and running it again",
     "requestFailed": "Request failed, please try again",
@@ -74,6 +89,7 @@
     "worldField": {
       "world_atmosphere": "Atmosphere",
       "world_location": "Location",
+      "world_rules": "World rules",
       "world_time_period": "Time period"
     }
   },
@@ -169,6 +185,12 @@
         "title": "Some setup never reaches the prompt"
       }
     },
+    "relationships": {
+      "symmetric_duplicates": {
+        "hint": "The same two-way relationship was recorded more than once; merge them in one click to reduce clutter",
+        "title": "{{pairs}} character pairs have duplicate two-way relationships ({{redundant}} extra)"
+      }
+    },
     "setup": {
       "ban_zone_missing": {
         "hint": "List the hard no-go items and they will be reminded every chapter",
@@ -199,6 +221,18 @@
       "profile_stale": {
         "hint": "Your style profile only sampled up to chapter {{sampled_max_chapter}}, while you have drafted through chapter {{max_written_chapter}} ({{written_chapters}} written); consider re-extracting it to match your recent voice",
         "title": "Writing-style profile lags behind recent chapters"
+      }
+    },
+    "world": {
+      "plot_log_detected": {
+        "hint": "These fields record single-chapter plot events instead of stable world rules; trim them to long-term settings",
+        "title": "{{total}} world setting fields contain chapter-by-chapter plot logs"
+      }
+    },
+    "world_facts": {
+      "bloated": {
+        "hint": "Compact them in one click down to {{after_compact}} entries to keep background notes tidy",
+        "title": "Too many world setting entries: {{total}} stored (limit {{per_field_limit}} per field, {{limit}} total)"
       }
     },
     "world_fields": {

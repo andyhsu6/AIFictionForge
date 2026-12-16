@@ -45,6 +45,21 @@
     "world_context": "世界观规则",
     "world_hard_limits": "绝对不能写的红线"
   },
+  "cleanup": {
+    "actions": {
+      "compact_world_facts": "一键精简设定条目",
+      "dedup_symmetric_relationships": "一键合并重复关系"
+    },
+    "confirmCancel": "取消",
+    "confirmContent": {
+      "compact_world_facts": "整理后将把世界设定事实从 {{before}} 条精简为 {{after}} 条（去重并清理 {{removed}} 条冗余记录），保留多章佐证与最新条目。确认执行吗？",
+      "dedup_symmetric_relationships": "整理后将把重复的双向人物关系从 {{before}} 条合并为 {{after}} 条（清理 {{removed}} 条冗余记录），不会删除你手动维护的关系。确认执行吗？"
+    },
+    "confirmOk": "确认清理",
+    "confirmTitle": "确认执行自动整理",
+    "nothingToClean": "当前没有需要整理的多余记录",
+    "success": "整理完成：已从 {{before}} 条精简为 {{after}} 条（清理 {{removed}} 条）"
+  },
   "error": {
     "deepTimeout": "这次深度检查花的时间太长，连接断开了；建议先精简规则后再试",
     "requestFailed": "请求失败，请稍后再试",
@@ -74,6 +89,7 @@
     "worldField": {
       "world_atmosphere": "氛围基调",
       "world_location": "地理位置",
+      "world_rules": "世界规则",
       "world_time_period": "时间背景"
     }
   },
@@ -169,6 +185,12 @@
         "title": "有设定没真正进入提示词"
       }
     },
+    "relationships": {
+      "symmetric_duplicates": {
+        "hint": "同一对双向关系被记了多条，建议一键合并以减少设定冗余",
+        "title": "有 {{pairs}} 对人物存在重复的双向关系（多余 {{redundant}} 条）"
+      }
+    },
     "setup": {
       "ban_zone_missing": {
         "hint": "把「绝不能写」的几条列进去，每章都会提醒",
@@ -199,6 +221,18 @@
       "profile_stale": {
         "hint": "当前画像只采样到第 {{sampled_max_chapter}} 章，目前已写到第 {{max_written_chapter}} 章（共 {{written_chapters}} 章），建议重抽以贴合近期写法",
         "title": "文笔画像采样已落后于近期进度"
+      }
+    },
+    "world": {
+      "plot_log_detected": {
+        "hint": "这些字段写进了分章剧情经过，会影响后续写作参考，建议精简为跨章稳定的长期设定",
+        "title": "部分世界观设定混入了单章剧情流水账（共 {{total}} 项）"
+      }
+    },
+    "world_facts": {
+      "bloated": {
+        "hint": "可一键去重并精简至 {{after_compact}} 条，保持背景资料清爽",
+        "title": "世界设定事实条目过多：当前 {{total}} 条（单项上限 {{per_field_limit}} 条，总上限 {{limit}} 条）"
       }
     },
     "world_fields": {
