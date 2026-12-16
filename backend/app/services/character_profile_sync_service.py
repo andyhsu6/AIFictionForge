@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
@@ -204,7 +205,7 @@ _WORLD_PROMPT_TEMPLATE = """请根据下列章节正文，归纳并更新这本�
     "world_time_period": "具体时代/时间线：写明年代、纪元或阶段，以及推动它的具体事件",
     "world_location": "具体地理：地名、区域、城邦、势力所在，必要时点出空间结构",
     "world_atmosphere": "基调：这本书特有的氛围与张力来源，结合具体场景与冲突",
-    "world_rules": "规则约束：力量体系/技术/制度/禁忌等硬性规则，写清代价与限制"
+    "world_rules": "跨章稳定的长期规则/制度/禁忌/力量体系边界（严禁写分章剧情流水账；若无新长期规则可留空或保持现有设定）"
   }},
   "facts": [
     {{
@@ -216,15 +217,79 @@ _WORLD_PROMPT_TEMPLATE = """请根据下列章节正文，归纳并更新这本�
 }}
 
 规则：
-1. 四个字段都必须给出非空值，每段 40 字以上，要写这本书**具体的专名、势力、地点、事件、规则**。
+1. world_time_period/world_location/world_atmosphere 须给出具体非空值（建议 40 字以上），写这本书**具体的专名、势力、地点、事件**；world_rules 仅记录跨章稳定的长期规则、制度或禁忌，**严禁写「第N章：发生了……」式分章剧情流水账**，无新长期规则时允许留空或保持现有值。
 2. 严禁类型标签式空话（如「古代架空时代」「一个充满冒险的世界」「氛围紧张」），
    宁可写正文里出现的具体名词。
 3. 如果正文提供了比现有设定更具体的信息，就把它合并进来；不要退回到更笼统的表述。
-4. 正文没有涉及的方面，保留现有设定里已有的内容，不要清空。
+4. 正文没有涉及的方面，保留现有设定里已有的内容，不要清空；若现有 world_rules 包含「【硬红线】」小节，必须原样完整保留。
 5. facts 只写正文有依据的事实：field 取 world_time_period/world_location/world_atmosphere/world_rules，
    text 一条只表达一个事实，evidence 的 chapter 必须是【章节正文】里出现的章号，
    quote 必须从该章正文逐字复制（8-60 字，不得改写、拼接、补字或加省略号）。
 6. 正文找不到逐字依据的事实不要输出；没有新事实时 facts 输出空数组。"""
+
+
+_WORLD_RULES_PLOT_LOG_CHAPTER_RE = re.compile(
+    r"第\s*(?:\d+|[一二三四五六七八九十百千]+)\s*章\s*[:：]"
+)
+_WORLD_RULES_PLOT_LOG_RETAIN_RE = re.compile(
+    r"保留第\s*\d+\s*[—\-~至到]\s*\d+\s*章"
+)
+
+
+def _looks_like_world_rules_plot_log(text: str) -> bool:
+    """判定 world_rules 候选文本是否为分章剧情流水账（如「第32章：……」「保留第15—33章……」）。"""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return False
+    return bool(
+        _WORLD_RULES_PLOT_LOG_CHAPTER_RE.search(cleaned)
+        or _WORLD_RULES_PLOT_LOG_RETAIN_RE.search(cleaned)
+    )
+
+
+def _preserve_ban_zone_in_world_rules(
+    previous_rules: Optional[str],
+    incoming_rules: str,
+    *,
+    max_chars: Optional[int] = None,
+) -> str:
+    """合并 world_rules 时完整保留原有【硬红线】小节，超限时仅裁切非红线正文。"""
+    from app.services.chapter_context_service import WORLD_HARD_LIMITS_HEADER
+    from app.services.health_check_service import (
+        WORLD_RULES_FRONT_LIMIT,
+        _raw_ban_zone_body,
+        merge_ban_zone,
+    )
+
+    limit = max_chars if max_chars is not None else WORLD_RULES_FRONT_LIMIT
+    incoming = (incoming_rules or "").strip()
+    prev_ban_body = _raw_ban_zone_body(previous_rules)
+    if not prev_ban_body:
+        return incoming
+
+    prev_lines = [line.strip() for line in prev_ban_body.splitlines() if line.strip()]
+    if not prev_lines:
+        return incoming
+
+    merged = merge_ban_zone(incoming, prev_lines)
+    if len(merged) <= limit:
+        return merged
+
+    merged_ban_body = _raw_ban_zone_body(merged)
+    if not merged_ban_body:
+        return merged[:limit].rstrip()
+
+    marker_idx = merged.find(WORLD_HARD_LIMITS_HEADER)
+    prefix = merged[:marker_idx].rstrip() if marker_idx >= 0 else ""
+    ban_block = f"{WORLD_HARD_LIMITS_HEADER}\n{merged_ban_body}"
+    if not prefix:
+        return ban_block
+
+    separator = "\n\n"
+    prefix_budget = limit - len(separator) - len(ban_block)
+    if prefix_budget <= 0:
+        return ban_block
+    return f"{prefix[:prefix_budget].rstrip()}{separator}{ban_block}"
 
 
 @dataclass(frozen=True)
@@ -2111,9 +2176,22 @@ class CharacterProfileSyncService:
                 # 返回 False 让水位停在这里、下一轮补写（否则字段更新会永久丢失）。
                 logger.warning("世界设定返回结构异常，跳过该批次")
                 return False
+            effective_payload = dict(payload)
+            raw_world_rules = effective_payload.get("world_rules")
+            if isinstance(raw_world_rules, str) and raw_world_rules.strip():
+                cleaned_rules = raw_world_rules.strip()
+                if _looks_like_world_rules_plot_log(cleaned_rules):
+                    effective_payload.pop("world_rules", None)
+                    stats["fields_rejected"] = stats.get("fields_rejected", 0) + 1
+                    logger.info("丢弃疑似剧情流水账的 world_rules 更新: project=%s", project_id)
+                else:
+                    effective_payload["world_rules"] = _preserve_ban_zone_in_world_rules(
+                        project.world_rules,
+                        cleaned_rules,
+                    )
             _apply_profile_values(
                 project,
-                payload,
+                effective_payload,
                 snapshot,
                 WORLD_FIELDS,
                 stats,
