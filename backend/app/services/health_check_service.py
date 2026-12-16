@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Sequence
 
@@ -34,6 +35,7 @@ from app.models.project import Project
 from app.models.project_default_style import ProjectDefaultStyle
 from app.models.project_prompt_overlay import ProjectPromptOverlay
 from app.models.regeneration_task import RegenerationTask
+from app.models.relationship import CharacterRelationship, RelationshipTypeLink
 from app.models.writing_style import WritingStyle
 from app.schemas.health_check import (
     DeepHealthCheckResponse,
@@ -44,6 +46,9 @@ from app.schemas.health_check import (
     HealthCheckEvidence,
     HealthCheckItem,
     HealthCheckStats,
+    HealthCleanupAction,
+    HealthCleanupRequest,
+    HealthCleanupResponse,
     HealthTriggerItem,
     HealthTriggersResponse,
     OverallHealthStatus,
@@ -54,6 +59,7 @@ from app.schemas.health_check import (
     TuningApplyResult,
     TuningProposal,
     HealthSeverity,
+    WorldFieldKey,
 )
 from app.schemas.prompt_inspector import PromptInspectRequest
 from app.services.chapter_context_service import (
@@ -68,6 +74,21 @@ from app.services.lexicon_service import (
 )
 from app.services.prompt_inspector_service import inspect_prompt
 from app.services.style_profile import is_profile_preset_id
+from app.services.world_facts import (
+    MAX_WORLD_FACTS_PER_FIELD,
+    MAX_WORLD_FACTS_TOTAL,
+    WORLD_FACT_FIELDS,
+    load_world_facts,
+    looks_like_world_plot_log,
+    merge_world_facts,
+)
+from app.services.relationship_service import (
+    is_symmetric_relationship_type,
+    normalize_relationship_type_set,
+    relationship_display_names_batch,
+    resolve_relationship_type_ids,
+    sync_relationship_links,
+)
 from app.services.chapter_heading_detector import (
     detect_duplicate_paragraphs,
     detect_forum_noise_lines,
@@ -142,6 +163,7 @@ def _item(
     evidence: Optional[HealthCheckEvidence] = None,
     action_code: Optional[str] = None,
     action_path: Optional[str] = None,
+    cleanup_action: Optional[HealthCleanupAction] = None,
     **params: Any,
 ) -> HealthCheckItem:
     return HealthCheckItem(
@@ -151,6 +173,7 @@ def _item(
         evidence=evidence,
         action_code=action_code,
         action_path=action_path,
+        cleanup_action=cleanup_action,
     )
 
 
@@ -935,6 +958,195 @@ def _ban_zone_items(project: Project) -> list[HealthCheckItem]:
     return items
 
 
+@dataclass(frozen=True)
+class _SymmetricDuplicateGroup:
+    pair: tuple[str, str]
+    rows: list[CharacterRelationship]
+    types_by_id: dict[str, list[str]]
+    primary: CharacterRelationship
+    redundant: list[CharacterRelationship]
+
+
+async def _collect_symmetric_duplicate_groups(
+    db: AsyncSession,
+    project_id: str,
+    *,
+    fresh: bool = False,
+) -> list[_SymmetricDuplicateGroup]:
+    """收集同角色对内可合并的纯对称重复关系组（隔离非对称行与全 manual 组）。"""
+    stmt = select(CharacterRelationship).where(
+        CharacterRelationship.project_id == project_id
+    )
+    if fresh:
+        stmt = stmt.execution_options(populate_existing=True)
+    rels = list((await db.execute(stmt)).scalars().all())
+    if not rels:
+        return []
+    raw_types = await relationship_display_names_batch(db, rels)
+    grouped: dict[tuple[str, str], list[tuple[CharacterRelationship, list[str]]]] = {}
+    for rel in rels:
+        from_id = str(rel.character_from_id)
+        to_id = str(rel.character_to_id)
+        if from_id == to_id:
+            continue
+        names = raw_types.get(rel.id) or []
+        if not names and rel.relationship_name:
+            names = [
+                n.strip()
+                for n in rel.relationship_name.split("、")
+                if n.strip()
+            ]
+        types = normalize_relationship_type_set(names)
+        if not (
+            types and all(is_symmetric_relationship_type(t) for t in types)
+        ):
+            continue
+        pair = tuple(sorted((from_id, to_id)))
+        grouped.setdefault(pair, []).append((rel, types))
+
+    groups: list[_SymmetricDuplicateGroup] = []
+    for pair in sorted(grouped):
+        entries = grouped[pair]
+        sym_rows = [rel for rel, _ in entries]
+        if len(sym_rows) < 2:
+            continue
+        if not any(rel.source != "manual" for rel in sym_rows):
+            continue
+        types_by_id = {rel.id: types for rel, types in entries}
+        manual_rows = [rel for rel in sym_rows if rel.source == "manual"]
+        if manual_rows:
+            primary = min(
+                manual_rows,
+                key=lambda rel: (rel.created_at or datetime.max, rel.id),
+            )
+            redundant = [rel for rel in sym_rows if rel.source != "manual"]
+        else:
+            sorted_rows = sorted(
+                sym_rows,
+                key=lambda rel: (
+                    0 if (rel.description or "").strip() else 1,
+                    -len(types_by_id[rel.id]),
+                    0 if rel.intimacy_level is not None else 1,
+                    -(rel.intimacy_level or 0),
+                    rel.created_at or datetime.max,
+                    rel.id,
+                ),
+            )
+            primary = sorted_rows[0]
+            redundant = sorted_rows[1:]
+        groups.append(
+            _SymmetricDuplicateGroup(
+                pair=pair,
+                rows=sym_rows,
+                types_by_id=types_by_id,
+                primary=primary,
+                redundant=redundant,
+            )
+        )
+    return groups
+
+
+def _world_plot_log_item(project: Project) -> Optional[HealthCheckItem]:
+    hit_fields: list[str] = []
+    for field in WORLD_FACT_FIELDS:
+        value = getattr(project, field, None)
+        if looks_like_world_plot_log(value):
+            hit_fields.append(field)
+    if not hit_fields:
+        return None
+    return _item(
+        "world.plot_log_detected",
+        "yellow",
+        evidence=HealthCheckEvidence(world_fields=hit_fields),
+        action_code="actions.open_world_setting",
+        action_path="world-setting",
+        total=len(hit_fields),
+    )
+
+
+def _world_facts_bloated_item(project: Project) -> Optional[HealthCheckItem]:
+    existing = load_world_facts(project.world_facts)
+    if not existing:
+        return None
+    valid_counts = {field: 0 for field in WORLD_FACT_FIELDS}
+    for fact in existing:
+        field = fact.get("field")
+        if field in valid_counts:
+            valid_counts[field] += 1
+    if (
+        all(count <= MAX_WORLD_FACTS_PER_FIELD for count in valid_counts.values())
+        and len(existing) <= MAX_WORLD_FACTS_TOTAL
+    ):
+        return None
+    compacted = merge_world_facts(existing, [])
+    if len(compacted) >= len(existing):
+        return None
+    over_fields = [
+        field
+        for field in WORLD_FACT_FIELDS
+        if valid_counts.get(field, 0) > MAX_WORLD_FACTS_PER_FIELD
+    ]
+    if not over_fields:
+        over_fields = [
+            field
+            for field in sorted(
+                WORLD_FACT_FIELDS, key=lambda f: -valid_counts.get(f, 0)
+            )
+            if valid_counts.get(field, 0) > 0
+        ]
+    if not over_fields:
+        over_fields = list(WORLD_FACT_FIELDS)
+    return _item(
+        "world_facts.bloated",
+        "info",
+        evidence=HealthCheckEvidence(world_fields=over_fields),
+        cleanup_action="compact_world_facts",
+        total=len(existing),
+        per_field_limit=MAX_WORLD_FACTS_PER_FIELD,
+        limit=MAX_WORLD_FACTS_TOTAL,
+        after_compact=len(compacted),
+    )
+
+
+async def _symmetric_duplicate_relationships_item(
+    db: AsyncSession,
+    project_id: str,
+    characters: Sequence[Character],
+) -> Optional[HealthCheckItem]:
+    groups = await _collect_symmetric_duplicate_groups(db, project_id)
+    if not groups:
+        return None
+    char_name_map = {
+        str(character.id): (character.name or "").strip()
+        for character in characters
+    }
+    all_names: list[str] = []
+    seen_names: set[str] = set()
+    for group in groups:
+        for cid in group.pair:
+            name = char_name_map.get(cid) or cid[:8]
+            if name and name not in seen_names:
+                seen_names.add(name)
+                all_names.append(name)
+    if not all_names:
+        all_names = [group.pair[0][:8] for group in groups]
+    more_names = max(0, len(all_names) - 5)
+    redundant_total = sum(len(group.redundant) for group in groups)
+    return _item(
+        "relationships.symmetric_duplicates",
+        "yellow",
+        evidence=HealthCheckEvidence(
+            names=all_names[:5],
+            more_names=more_names,
+        ),
+        action_code="actions.open_characters",
+        action_path="characters",
+        cleanup_action="dedup_symmetric_relationships",
+        pairs=len(groups),
+        redundant=redundant_total,
+    )
+
+
 def _world_is_empty(project: Project) -> bool:
     return not any(
         (getattr(project, field, None) or "").strip()
@@ -1336,6 +1548,19 @@ async def build_quick_report(
 
     # 4. 写作禁区容量与世界规则总长。
     items.extend(_ban_zone_items(project))
+
+    # 4a. 零 LLM 存量结构巡检（流水账 / 膨胀事实 / 对称重复关系）。
+    plot_log_item = _world_plot_log_item(project)
+    if plot_log_item is not None:
+        items.append(plot_log_item)
+    bloated_item = _world_facts_bloated_item(project)
+    if bloated_item is not None:
+        items.append(bloated_item)
+    symmetric_item = await _symmetric_duplicate_relationships_item(
+        db, project.id, characters
+    )
+    if symmetric_item is not None:
+        items.append(symmetric_item)
 
     # 4b. 异常超长章节（按实时正文字数，不信任陈旧 word_count）。
     oversized = _oversized_chapter_item(written)

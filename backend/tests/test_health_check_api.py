@@ -39,6 +39,7 @@ from app.models.outline import Outline
 from app.models.project import Project
 from app.models.project_default_style import ProjectDefaultStyle
 from app.models.project_prompt_overlay import ProjectPromptOverlay
+from app.models.relationship import CharacterRelationship, RelationshipTypeLink
 from app.models.regeneration_task import RegenerationTask
 from app.models.writing_style import WritingStyle
 from app.schemas.health_check import (
@@ -1187,6 +1188,7 @@ def _severity_for(code: str) -> str:
         "setup.style_is_preset",
         "style.profile_stale",
         "characters.missing_traits",
+        "world_facts.bloated",
     ):
         return "info"
     if code == "characters.ok":
@@ -2585,3 +2587,164 @@ async def test_quick_missing_traits_info_handles_json_empty_and_keeps_green(harn
     assert "占位组织戊" not in names
     assert "占位配角庚" not in names
     assert "占位角色甲" not in names
+
+
+# ---------------------------------------------------------------------------
+# 7. 零 LLM 存量结构巡检（世界观流水账 / 对称重复关系 / 设定事实膨胀）
+# ---------------------------------------------------------------------------
+
+
+async def test_quick_world_plot_log_detected_emits_yellow_with_world_fields(harness):
+    await _seed_project(
+        harness.session_factory,
+        world_time_period="第1章：主角抵达城市并遇到旧友。",
+        world_location="占位地点，临海城市中心商务区。",
+        world_atmosphere="以第10章为分界点，此后进入新阶段。",
+        world_rules="第2章紧接上章，主角立下新规。",
+        chapters=[(1, "占位正文。")],
+    )
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "world.plot_log_detected")
+    assert item is not None
+    assert item["severity"] == "yellow"
+    assert item["evidence"]["world_fields"] == [
+        "world_time_period",
+        "world_rules",
+    ]
+    assert item["cleanup_action"] is None
+    assert item["params"]["total"] == 2
+    assert item["action_code"] == "actions.open_world_setting"
+    assert item["action_path"] == "world-setting"
+
+
+async def test_quick_symmetric_duplicates_isolates_asymmetric_and_manual(harness):
+    await _seed_project(harness.session_factory, chapters=[(1, "占位正文。")])
+    ids = {
+        "a": "aaaaaaaa-0000-0000-0000-000000000001",
+        "b": "aaaaaaaa-0000-0000-0000-000000000002",
+        "c": "aaaaaaaa-0000-0000-0000-000000000003",
+        "d": "aaaaaaaa-0000-0000-0000-000000000004",
+        "e": "aaaaaaaa-0000-0000-0000-000000000005",
+        "f": "aaaaaaaa-0000-0000-0000-000000000006",
+        "g": "aaaaaaaa-0000-0000-0000-000000000007",
+        "h": "aaaaaaaa-0000-0000-0000-000000000008",
+        "i": "aaaaaaaa-0000-0000-0000-000000000009",
+        "j": "aaaaaaaa-0000-0000-0000-000000000010",
+    }
+    names = ["占位甲", "占位乙", "占位丙", "占位丁", "占位戊", "占位己", "占位庚", "占位辛", "占位壬", "占位癸"]
+    orphan_id = "deadbeef-0000-0000-0000-000000000099"
+    async with harness.session_factory() as db:
+        for key, name in zip(ids, names):
+            db.add(Character(id=ids[key], project_id=PROJECT_ID, name=name))
+        rels = [
+            # A,B：2 对称 + 1 非对称
+            ("rel-ab-1", ids["a"], ids["b"], "朋友", "ai"),
+            ("rel-ab-2", ids["b"], ids["a"], "好友", "imported"),
+            ("rel-ab-3", ids["a"], ids["b"], "师徒", "imported"),
+            # C,D：legacy relationship_name-only
+            ("rel-cd-1", ids["c"], ids["d"], "朋友", "ai"),
+            ("rel-cd-2", ids["d"], ids["c"], "好友", "ai"),
+            # E：自环忽略
+            ("rel-ee-1", ids["e"], ids["e"], "朋友", "ai"),
+            ("rel-ee-2", ids["e"], ids["e"], "好友", "ai"),
+            # F,G：全 manual 组不告警
+            ("rel-fg-1", ids["f"], ids["g"], "朋友", "manual"),
+            ("rel-fg-2", ids["g"], ids["f"], "朋友", "manual"),
+            # H,I：2 manual + 1 ai -> 计 redundant=1
+            ("rel-hi-1", ids["h"], ids["i"], "朋友", "manual"),
+            ("rel-hi-2", ids["h"], ids["i"], "好友", "manual"),
+            ("rel-hi-3", ids["i"], ids["h"], "朋友", "ai"),
+            # J + 孤儿 character_id
+            ("rel-jo-1", ids["j"], orphan_id, "朋友", "ai"),
+            ("rel-jo-2", orphan_id, ids["j"], "好友", "ai"),
+        ]
+        for rel_id, from_id, to_id, rel_name, source in rels:
+            db.add(
+                CharacterRelationship(
+                    id=rel_id,
+                    project_id=PROJECT_ID,
+                    character_from_id=from_id,
+                    character_to_id=to_id,
+                    relationship_name=rel_name,
+                    source=source,
+                )
+            )
+        await db.commit()
+
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "relationships.symmetric_duplicates")
+    assert item is not None
+    assert item["severity"] == "yellow"
+    assert item["params"]["pairs"] == 4
+    assert item["params"]["redundant"] == 4
+    assert item["cleanup_action"] == "dedup_symmetric_relationships"
+    assert item["action_code"] == "actions.open_characters"
+    assert item["action_path"] == "characters"
+    assert len(item["evidence"]["names"]) == 5
+    assert item["evidence"]["more_names"] == 3
+
+
+def _fact_entries(field: str, count: int) -> list[dict[str, Any]]:
+    return [
+        {
+            "field": field,
+            "text": f"占位设定条目{index}。",
+            "evidence": [{"chapter": 1, "quote": "占位引文"}],
+            "source": "original",
+        }
+        for index in range(count)
+    ]
+
+
+async def test_quick_world_facts_bloated_emits_info_only_when_compactable(harness):
+    await _seed_all_clear_project(harness.session_factory)
+    await _bind_style(
+        harness.session_factory,
+        user_id=USER_ID,
+        style_type="custom",
+        preset_id=None,
+        profile_json=None,
+    )
+
+    async def _set_facts(facts: list[dict[str, Any]]) -> None:
+        async with harness.session_factory() as db:
+            project = await db.get(Project, PROJECT_ID)
+            project.world_facts = json.dumps(facts, ensure_ascii=False)
+            await db.commit()
+
+    await _set_facts(_fact_entries("world_rules", 85))
+    async with harness.client() as client:
+        payload = await _quick(client)
+
+    item = _find(payload, "world_facts.bloated")
+    assert item is not None
+    assert item["severity"] == "info"
+    assert item["params"]["total"] == 85
+    assert item["params"]["per_field_limit"] == 80
+    assert item["params"]["limit"] == 320
+    assert item["params"]["after_compact"] == 80
+    assert item["cleanup_action"] == "compact_world_facts"
+    assert "world_rules" in item["evidence"]["world_fields"]
+    assert payload["overall_status"] == "green"
+
+    await _set_facts(_fact_entries("world_rules", 80))
+    async with harness.client() as client:
+        payload80 = await _quick(client)
+    assert _find(payload80, "world_facts.bloated") is None
+
+    await _set_facts(_fact_entries("dirty_field", 330))
+    async with harness.client() as client:
+        resp = await client.post(_base_url("quick"))
+    assert resp.status_code == 200, resp.text
+    dirty_item = _find(resp.json(), "world_facts.bloated")
+    assert dirty_item is not None
+    assert set(dirty_item["evidence"]["world_fields"]) == {
+        "world_time_period",
+        "world_location",
+        "world_atmosphere",
+        "world_rules",
+    }
