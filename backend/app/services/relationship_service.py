@@ -57,6 +57,21 @@ RELATIONSHIP_TYPE_CONTAINED_BY: dict[str, str] = {
     "祖孙": "血亲",
 }
 
+SYMMETRIC_RELATIONSHIP_TYPES: frozenset[str] = frozenset({
+    "朋友", "好友", "熟人", "同学", "同事",
+    "夫妻", "恋人", "盟友", "对手", "宿敌",
+    "亲戚", "搭档", "同伴", "伙伴", "邻居", "仇敌",
+})
+
+
+def is_symmetric_relationship_type(name: Any) -> bool:
+    """判断关系类型是否语义对称（归一化并映射同义词后查表）。"""
+    cleaned = normalize_relationship_type_name(name)
+    if not cleaned:
+        return False
+    canonical = RELATIONSHIP_TYPE_SYNONYMS.get(cleaned, cleaned)
+    return canonical in SYMMETRIC_RELATIONSHIP_TYPES
+
 
 def normalize_relationship_type_set(type_names: Iterable[Any]) -> list[str]:
     """把关系类型集合归并为最小集：同义词折叠 → 层级冗余折叠 → 去重。

@@ -1,4 +1,5 @@
 """局部重写与尾块装配纯函数模块（供 API 与自愈服务共用）。"""
+import re
 from typing import Optional
 
 from app.logger import get_logger
@@ -34,6 +35,10 @@ __all__ = [
 logger = get_logger(__name__)
 
 STYLE_CORE_RULES_HEADER = "【核心文风】"
+
+_KNOWN_STYLE_SECTION_AFTER_ANCHOR_RE = re.compile(
+    r"(?:^|\n)[ \t]*【(?:核心文风|文笔画像|写作规格|写作禁区|世界规则硬红线|硬红线|篇幅引导|风格要求|叙事风格|语言风格|节奏控制|禁止事项)"
+)
 
 
 def strip_anchor_block(text: Optional[str]) -> str:
@@ -86,7 +91,7 @@ def _extract_anchor_block(text: str) -> str:
             )
         return ""
     block = body[index:].strip()
-    if "\n【" in block:
+    if _KNOWN_STYLE_SECTION_AFTER_ANCHOR_RE.search(block[len(ANCHOR_HEADER):]):
         logger.warning(
             "⚠️ 原文锚点段之后还有其它【…】小节，已被一并当作样本复制进尾块"
             "（锚点应为 style_content 的最后一块）"
