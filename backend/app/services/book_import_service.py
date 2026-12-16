@@ -746,6 +746,97 @@ class _BookImportTask:
     degraded_outline_batches: int = 0
 
 
+_CN_DIGIT_MAP: dict[str, int] = {
+    "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+    "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+}
+_CN_UNIT_MAP: dict[str, int] = {"十": 10, "百": 100, "千": 1000, "万": 10000}
+_LEADING_CN_CHAPTER_RE = re.compile(
+    r"^第\s*([0-9]+|[零〇一二两三四五六七八九十百千万]+)\s*[章节回卷集部篇]"
+)
+_LEADING_EN_CHAPTER_RE = re.compile(r"^(?:chapter|chap\.)\s*(\d+)", re.IGNORECASE)
+_LEADING_ARABIC_PREFIX_RE = re.compile(r"^(\d{1,4})(?!\.\d)")
+
+
+def _parse_cn_chapter_int(token: str) -> Optional[int]:
+    """将常见中文章节序号（如 十六、一百零五）解析为正整数，无法解析时返回 None。"""
+    if not token:
+        return None
+    if token.isdigit():
+        value = int(token)
+        return value if value > 0 else None
+    total = 0
+    section = 0
+    number = 0
+    for ch in token:
+        if ch in _CN_DIGIT_MAP:
+            number = _CN_DIGIT_MAP[ch]
+        elif ch in _CN_UNIT_MAP:
+            unit = _CN_UNIT_MAP[ch]
+            if unit == 10000:
+                section = (section + number) * unit
+                total += section
+                section = 0
+                number = 0
+            else:
+                if number == 0 and unit == 10 and section == 0 and total == 0:
+                    number = 1
+                section += number * unit
+                number = 0
+        else:
+            return None
+    result = total + section + number
+    return result if result > 0 else None
+
+
+def _extract_leading_chapter_number(raw_title: Optional[str]) -> Optional[int]:
+    """从章头标题中提取前导章号（支持阿拉伯数字与中文数字）。"""
+    cleaned = re.sub(r"^#{1,6}\s*", "", (raw_title or "").strip())
+    if not cleaned:
+        return None
+    m = _LEADING_CN_CHAPTER_RE.match(cleaned)
+    if m:
+        return _parse_cn_chapter_int(m.group(1))
+    m = _LEADING_EN_CHAPTER_RE.match(cleaned)
+    if m:
+        val = int(m.group(1))
+        return val if val > 0 else None
+    m = _LEADING_ARABIC_PREFIX_RE.match(cleaned)
+    if m:
+        val = int(m.group(1))
+        return val if val > 0 else None
+    return None
+
+
+def _should_strip_bare_number_prefix(
+    raw_title: str,
+    *,
+    idx: int,
+    orig_idx: Optional[int] = None,
+    prev_raw_title: Optional[str] = None,
+    next_raw_title: Optional[str] = None,
+) -> bool:
+    """判断裸数字前缀是否与章节序号一致，仅一致时允许剥离（避免误伤 1984 等标题）。"""
+    cleaned = re.sub(r"^#{1,6}\s*", "", (raw_title or "").strip())
+    m = _LEADING_ARABIC_PREFIX_RE.match(cleaned)
+    if not m:
+        return False
+    num = int(m.group(1))
+    if num <= 0:
+        return False
+    if num == idx:
+        return True
+    if orig_idx is not None and num == orig_idx:
+        return True
+    prev_num = _extract_leading_chapter_number(prev_raw_title)
+    if prev_num is not None and prev_num == num - 1:
+        return True
+    next_num = _extract_leading_chapter_number(next_raw_title)
+    if next_num is not None and next_num == num + 1:
+        return True
+    return False
+
+
 class BookImportService:
     """拆书导入服务（首版：内存任务 + 规则解析）"""
 
@@ -2545,9 +2636,27 @@ class BookImportService:
         is_full_book = self._is_full_book_broadcast(task.extract_mode, selected_total)
 
         title_counter: Counter[str] = Counter()
+        orig_offset = max(0, len(chapters_data) - selected_total)
         for idx, chapter in enumerate(selected_chapters_raw, start=1):
             raw_title = (chapter.get("title") or f"第{idx}章").strip()[:200]
-            title = self._strip_chapter_prefix(raw_title)[:200]
+            prev_raw_title = (
+                (selected_chapters_raw[idx - 2].get("title") or "").strip()
+                if idx > 1
+                else None
+            )
+            next_raw_title = (
+                (selected_chapters_raw[idx].get("title") or "").strip()
+                if idx < selected_total
+                else None
+            )
+            allow_bare = _should_strip_bare_number_prefix(
+                raw_title,
+                idx=idx,
+                orig_idx=orig_offset + idx,
+                prev_raw_title=prev_raw_title,
+                next_raw_title=next_raw_title,
+            )
+            title = self._strip_chapter_prefix(raw_title, allow_bare_number=allow_bare)[:200]
             content = (chapter.get("content") or "").strip()
             summary = self._build_summary(content)
 
