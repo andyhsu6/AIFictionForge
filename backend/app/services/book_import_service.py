@@ -758,15 +758,18 @@ _LEADING_CN_CHAPTER_RE = re.compile(
     r"^第\s*([0-9]+|[零〇一二两三四五六七八九十百千万]+)\s*[章节回卷集部篇]"
 )
 _LEADING_EN_CHAPTER_RE = re.compile(r"^(?:chapter|chap\.)\s*(\d+)", re.IGNORECASE)
-_LEADING_ARABIC_PREFIX_RE = re.compile(r"^(\d{1,4})(?!\.\d)")
+_LEADING_ARABIC_PREFIX_RE = re.compile(r"^(\d{1,4})(?!\d|\.\d)")
 
 
 def _parse_cn_chapter_int(token: str) -> Optional[int]:
-    """将常见中文章节序号（如 十六、一百零五）解析为正整数，无法解析时返回 None。"""
+    """将常见中文章节序号（如 十六、一百零五、一〇一）解析为正整数，无法解析时返回 None。"""
     if not token:
         return None
     if token.isdigit():
         value = int(token)
+        return value if value > 0 else None
+    if all(ch in _CN_DIGIT_MAP for ch in token):
+        value = int("".join(str(_CN_DIGIT_MAP[ch]) for ch in token))
         return value if value > 0 else None
     total = 0
     section = 0

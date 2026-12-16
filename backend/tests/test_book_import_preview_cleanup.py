@@ -70,6 +70,27 @@ def test_strip_chapter_prefix_keeps_quantifier_even_when_index_matches():
     assert strip_chapter_heading_prefix("17底线", allow_bare_number=True) == "底线"
 
 
+def test_bare_number_prefix_guards_against_decimals_five_digit_numbers_and_parses_positional_cn():
+    from app.services.book_import_service import _extract_leading_chapter_number
+
+    assert _extract_leading_chapter_number("12.5 番外") is None
+    assert _extract_leading_chapter_number("100.5 标题") is None
+    assert _extract_leading_chapter_number("10000 天") is None
+    assert _should_strip_bare_number_prefix("12.5 番外", idx=1, orig_idx=1) is False
+    assert _should_strip_bare_number_prefix("100.5 标题", idx=10, orig_idx=10) is False
+    assert _should_strip_bare_number_prefix("10000 天", idx=1000, orig_idx=1000) is False
+    assert _extract_leading_chapter_number("第一〇一章 余波") == 101
+    assert (
+        _should_strip_bare_number_prefix(
+            "102转折",
+            idx=2,
+            prev_raw_title="第一〇一章 余波",
+            next_raw_title="第一〇三章 终局",
+        )
+        is True
+    )
+
+
 def test_build_preview_strips_sequence_matched_bare_numbers_and_keeps_unrelated():
     async def scenario():
         service = BookImportService()

@@ -517,7 +517,7 @@ class DuplicateParagraphStats:
     duplicate_count: int
     total_long_paragraphs: int
     ratio_pct: int
-    samples: list[str]
+    samples: tuple[str, ...]
 
 
 def _is_pure_separator_paragraph(paragraph: str) -> bool:
@@ -553,5 +553,5 @@ def detect_duplicate_paragraphs(
         duplicate_count=duplicate_count,
         total_long_paragraphs=total_long,
         ratio_pct=ratio_pct,
-        samples=samples,
+        samples=tuple(samples),
     )
