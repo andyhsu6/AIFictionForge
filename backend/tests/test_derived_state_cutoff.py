@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime
 from types import SimpleNamespace
 
 from sqlalchemy import select
@@ -271,7 +272,8 @@ def test_clamp_cleans_status_relationships_foreshadows_and_rerenders_text():
             status="resolved",
             plant_chapter_number=7,
             actual_resolve_chapter_number=62,
-            resolution_notes="第62章回收",
+            resolution_text="[第62章] 伏笔揭示",
+            resolution_notes="作者规划回收方式",
             source_type="analysis",
         )
         fs_planted_future = Foreshadow(
@@ -317,8 +319,93 @@ def test_clamp_cleans_status_relationships_foreshadows_and_rerenders_text():
         fs1 = (await session.execute(select(Foreshadow).where(Foreshadow.id == "fs-1"))).scalar_one()
         assert fs1.status == "planted"
         assert fs1.actual_resolve_chapter_number is None
-        assert fs1.resolution_notes is None
+        assert fs1.resolution_text is None
+        assert fs1.resolution_notes == "作者规划回收方式"
         assert (await session.execute(select(Foreshadow).where(Foreshadow.id == "fs-2"))).scalar_one_or_none() is None
+
+    _run(scenario)
+
+
+def test_clamp_rolls_back_multi_chapter_foreshadow_to_partial():
+    from app.models.foreshadow import Foreshadow
+
+    async def scenario(session):
+        await _seed(session, max_chapter=60)
+        session.add(
+            Foreshadow(
+                id="fs-multi",
+                project_id=PROJECT_ID,
+                title="多章伏笔",
+                content="第10章埋下",
+                status="resolved",
+                plant_chapter_number=10,
+                actual_resolve_chapter_number=62,
+                actual_resolve_chapter_id="c-62",
+                resolved_at=datetime(2026, 1, 2, 3, 4, 5),
+                resolution_text="[第50章] 中段局部推进\n[第62章] 伏笔揭示",
+                resolution_notes="作者规划回收方式",
+                source_type="analysis",
+            )
+        )
+        await session.commit()
+
+        stats = await clamp_derived_state_after_delete(session, PROJECT_ID)
+        await session.commit()
+
+        assert stats["cutoff"] == 60
+        assert stats["rolled_back_foreshadows"] == 1
+        fs = (await session.execute(select(Foreshadow).where(Foreshadow.id == "fs-multi"))).scalar_one()
+        assert fs.status == "partially_resolved"
+        assert fs.actual_resolve_chapter_number == 50
+        assert fs.actual_resolve_chapter_id == "c-50"
+        assert fs.resolved_at is None
+        assert fs.resolution_text == "[第50章] 中段局部推进"
+        assert fs.resolution_notes == "作者规划回收方式"
+
+    _run(scenario)
+
+
+def test_clamp_middle_chapter_delete_keeps_later_resolved_status():
+    from app.models.foreshadow import Foreshadow
+
+    async def scenario(session):
+        await _seed(session, max_chapter=57)
+        resolved_at = datetime(2026, 2, 3, 4, 5, 6)
+        session.add(
+            Foreshadow(
+                id="fs-middle",
+                project_id=PROJECT_ID,
+                title="中间章伏笔",
+                content="第5章埋下",
+                status="resolved",
+                plant_chapter_number=5,
+                actual_resolve_chapter_number=50,
+                actual_resolve_chapter_id="c-50",
+                resolved_at=resolved_at,
+                resolution_text="[第20章] 早期推进\n[第50章] 彻底回收",
+                resolution_notes="作者规划回收方式",
+                source_type="analysis",
+            )
+        )
+        await session.commit()
+
+        ch20 = (await session.execute(select(Chapter).where(Chapter.id == "c-20"))).scalar_one()
+        await session.delete(ch20)
+        await session.commit()
+
+        stats = await clamp_derived_state_after_delete(
+            session, PROJECT_ID, deleted_chapter_number=20
+        )
+        await session.commit()
+
+        assert stats["rolled_back_foreshadows"] == 1
+        fs = (await session.execute(select(Foreshadow).where(Foreshadow.id == "fs-middle"))).scalar_one()
+        assert fs.status == "resolved"
+        assert fs.actual_resolve_chapter_number == 50
+        assert fs.actual_resolve_chapter_id == "c-50"
+        assert fs.resolved_at == resolved_at
+        assert fs.resolution_text == "[第50章] 彻底回收"
+        assert fs.resolution_notes == "作者规划回收方式"
 
     _run(scenario)
 

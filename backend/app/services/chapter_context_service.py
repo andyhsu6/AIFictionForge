@@ -169,6 +169,103 @@ def _select_memories_with_fallback(
     return fallback
 
 
+async def _build_foreshadow_reminders(
+    foreshadow_service: Any,
+    project_id: str,
+    chapter_number: int,
+    db: AsyncSession,
+) -> Optional[str]:
+    """
+    获取伏笔提醒信息（增强版，供 1-N 与 1-1 章节上下文共用）
+
+    策略：
+    1. 本章必须回收的伏笔（target_resolve_chapter_number == chapter_number）
+    2. 超期未回收的伏笔（target_resolve_chapter_number < chapter_number）
+    3. 即将到期的伏笔（target_resolve_chapter_number 在未来3章内）
+    """
+    if not foreshadow_service:
+        return None
+
+    def _partial_tag(f: Any) -> str:
+        return "[已部分推进]" if getattr(f, "status", None) == "partially_resolved" else ""
+
+    def _progress_line(f: Any) -> str:
+        resolution_text = getattr(f, "resolution_text", None)
+        if not resolution_text:
+            return ""
+        progress = " ".join(str(resolution_text).splitlines()).strip()
+        if not progress:
+            return ""
+        return f"已有进展：{progress[:60]}{'...' if len(progress) > 60 else ''}"
+
+    try:
+        lines = []
+
+        # 1. 本章必须回收的伏笔
+        must_resolve = await foreshadow_service.get_must_resolve_foreshadows(
+            db=db,
+            project_id=project_id,
+            chapter_number=chapter_number
+        )
+
+        if must_resolve:
+            lines.append("【🎯 本章必须回收的伏笔】")
+            for f in must_resolve:
+                lines.append(f"- {f.title}{_partial_tag(f)}")
+                lines.append(f"  埋入章节：第{f.plant_chapter_number}章")
+                lines.append(f"  伏笔内容：{f.content[:100]}{'...' if len(f.content) > 100 else ''}")
+                progress_line = _progress_line(f)
+                if progress_line:
+                    lines.append(f"  {progress_line}")
+                if f.resolution_notes:
+                    lines.append(f"  回收提示：{f.resolution_notes}")
+                lines.append("")
+
+        # 2. 超期未回收的伏笔
+        overdue = await foreshadow_service.get_overdue_foreshadows(
+            db=db,
+            project_id=project_id,
+            current_chapter=chapter_number
+        )
+
+        if overdue:
+            lines.append("【⚠️ 超期待回收伏笔】")
+            for f in overdue[:3]:  # 最多显示3个
+                overdue_chapters = chapter_number - (f.target_resolve_chapter_number or 0)
+                lines.append(f"- {f.title}{_partial_tag(f)} [已超期{overdue_chapters}章]")
+                lines.append(f"  埋入章节：第{f.plant_chapter_number}章，原计划第{f.target_resolve_chapter_number}章回收")
+                lines.append(f"  伏笔内容：{f.content[:80]}...")
+                progress_line = _progress_line(f)
+                if progress_line:
+                    lines.append(f"  {progress_line}")
+                lines.append("")
+
+        # 3. 即将到期的伏笔（未来3章内）
+        upcoming = await foreshadow_service.get_pending_resolve_foreshadows(
+            db=db,
+            project_id=project_id,
+            current_chapter=chapter_number,
+            lookahead=3
+        )
+
+        # 过滤：只保留未来章节的，排除本章和超期的
+        upcoming_filtered = [f for f in upcoming
+                           if (f.target_resolve_chapter_number or 0) > chapter_number]
+
+        if upcoming_filtered:
+            lines.append("【📋 即将到期的伏笔（仅供参考）】")
+            for f in upcoming_filtered[:3]:  # 最多显示3个
+                remaining = (f.target_resolve_chapter_number or 0) - chapter_number
+                lines.append(f"- {f.title}{_partial_tag(f)}（计划第{f.target_resolve_chapter_number}章回收，还有{remaining}章）")
+            lines.append("")
+
+        return "\n".join(lines) if lines else None
+
+    except Exception as e:
+        logger.error(f"❌ 获取伏笔提醒失败: {str(e)}")
+        return None
+
+
 @dataclass
 class OneToManyContext:
     """
@@ -1478,69 +1575,9 @@ class OneToManyContextBuilder:
         2. 超期未回收的伏笔（target_resolve_chapter_number < chapter_number）
         3. 即将到期的伏笔（target_resolve_chapter_number 在未来3章内）
         """
-        if not self.foreshadow_service:
-            return None
-        
-        try:
-            lines = []
-            
-            # 1. 本章必须回收的伏笔
-            must_resolve = await self.foreshadow_service.get_must_resolve_foreshadows(
-                db=db,
-                project_id=project_id,
-                chapter_number=chapter_number
-            )
-            
-            if must_resolve:
-                lines.append("【🎯 本章必须回收的伏笔】")
-                for f in must_resolve:
-                    lines.append(f"- {f.title}")
-                    lines.append(f"  埋入章节：第{f.plant_chapter_number}章")
-                    lines.append(f"  伏笔内容：{f.content[:100]}{'...' if len(f.content) > 100 else ''}")
-                    if f.resolution_notes:
-                        lines.append(f"  回收提示：{f.resolution_notes}")
-                    lines.append("")
-            
-            # 2. 超期未回收的伏笔
-            overdue = await self.foreshadow_service.get_overdue_foreshadows(
-                db=db,
-                project_id=project_id,
-                current_chapter=chapter_number
-            )
-            
-            if overdue:
-                lines.append("【⚠️ 超期待回收伏笔】")
-                for f in overdue[:3]:  # 最多显示3个
-                    overdue_chapters = chapter_number - (f.target_resolve_chapter_number or 0)
-                    lines.append(f"- {f.title} [已超期{overdue_chapters}章]")
-                    lines.append(f"  埋入章节：第{f.plant_chapter_number}章，原计划第{f.target_resolve_chapter_number}章回收")
-                    lines.append(f"  伏笔内容：{f.content[:80]}...")
-                    lines.append("")
-            
-            # 3. 即将到期的伏笔（未来3章内）
-            upcoming = await self.foreshadow_service.get_pending_resolve_foreshadows(
-                db=db,
-                project_id=project_id,
-                current_chapter=chapter_number,
-                lookahead=3
-            )
-            
-            # 过滤：只保留未来章节的，排除本章和超期的
-            upcoming_filtered = [f for f in upcoming
-                               if (f.target_resolve_chapter_number or 0) > chapter_number]
-            
-            if upcoming_filtered:
-                lines.append("【📋 即将到期的伏笔（仅供参考）】")
-                for f in upcoming_filtered[:3]:  # 最多显示3个
-                    remaining = (f.target_resolve_chapter_number or 0) - chapter_number
-                    lines.append(f"- {f.title}（计划第{f.target_resolve_chapter_number}章回收，还有{remaining}章）")
-                lines.append("")
-            
-            return "\n".join(lines) if lines else None
-            
-        except Exception as e:
-            logger.error(f"❌ 获取伏笔提醒失败: {str(e)}")
-            return None
+        return await _build_foreshadow_reminders(
+            self.foreshadow_service, project_id, chapter_number, db
+        )
     
     async def _build_story_skeleton(
         self,
@@ -2156,66 +2193,6 @@ class OneToOneContextBuilder:
         2. 超期未回收的伏笔（target_resolve_chapter_number < chapter_number）
         3. 即将到期的伏笔（target_resolve_chapter_number 在未来3章内）
         """
-        if not self.foreshadow_service:
-            return None
-        
-        try:
-            lines = []
-            
-            # 1. 本章必须回收的伏笔
-            must_resolve = await self.foreshadow_service.get_must_resolve_foreshadows(
-                db=db,
-                project_id=project_id,
-                chapter_number=chapter_number
-            )
-            
-            if must_resolve:
-                lines.append("【🎯 本章必须回收的伏笔】")
-                for f in must_resolve:
-                    lines.append(f"- {f.title}")
-                    lines.append(f"  埋入章节：第{f.plant_chapter_number}章")
-                    lines.append(f"  伏笔内容：{f.content[:100]}{'...' if len(f.content) > 100 else ''}")
-                    if f.resolution_notes:
-                        lines.append(f"  回收提示：{f.resolution_notes}")
-                    lines.append("")
-            
-            # 2. 超期未回收的伏笔
-            overdue = await self.foreshadow_service.get_overdue_foreshadows(
-                db=db,
-                project_id=project_id,
-                current_chapter=chapter_number
-            )
-            
-            if overdue:
-                lines.append("【⚠️ 超期待回收伏笔】")
-                for f in overdue[:3]:  # 最多显示3个
-                    overdue_chapters = chapter_number - (f.target_resolve_chapter_number or 0)
-                    lines.append(f"- {f.title} [已超期{overdue_chapters}章]")
-                    lines.append(f"  埋入章节：第{f.plant_chapter_number}章，原计划第{f.target_resolve_chapter_number}章回收")
-                    lines.append(f"  伏笔内容：{f.content[:80]}...")
-                    lines.append("")
-            
-            # 3. 即将到期的伏笔（未来3章内）
-            upcoming = await self.foreshadow_service.get_pending_resolve_foreshadows(
-                db=db,
-                project_id=project_id,
-                current_chapter=chapter_number,
-                lookahead=3
-            )
-            
-            # 过滤：只保留未来章节的，排除本章和超期的
-            upcoming_filtered = [f for f in upcoming
-                               if (f.target_resolve_chapter_number or 0) > chapter_number]
-            
-            if upcoming_filtered:
-                lines.append("【📋 即将到期的伏笔（仅供参考）】")
-                for f in upcoming_filtered[:3]:  # 最多显示3个
-                    remaining = (f.target_resolve_chapter_number or 0) - chapter_number
-                    lines.append(f"- {f.title}（计划第{f.target_resolve_chapter_number}章回收，还有{remaining}章）")
-                lines.append("")
-            
-            return "\n".join(lines) if lines else None
-            
-        except Exception as e:
-            logger.error(f"❌ 获取伏笔提醒失败: {str(e)}")
-            return None
+        return await _build_foreshadow_reminders(
+            self.foreshadow_service, project_id, chapter_number, db
+        )

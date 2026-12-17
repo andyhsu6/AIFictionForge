@@ -290,7 +290,12 @@ async def analyze_chapter(
                 logger.error(f"⚠️ 更新组织自身状态失败（不影响分析结果）: {str(org_state_error)}", exc_info=True)
 
         # 【新增】自动更新伏笔状态
-        foreshadow_stats = {"planted_count": 0, "resolved_count": 0, "created_count": 0}
+        foreshadow_stats = {
+            "planted_count": 0,
+            "partially_resolved_count": 0,
+            "resolved_count": 0,
+            "created_count": 0,
+        }
         analysis_foreshadows = analysis_result.get('foreshadows', [])
 
         if analysis_foreshadows:
@@ -302,7 +307,11 @@ async def analyze_chapter(
                     chapter_number=chapter.chapter_number,
                     analysis_foreshadows=analysis_foreshadows
                 )
-                logger.info(f"📊 伏笔自动更新: 埋入{foreshadow_stats['planted_count']}个, 回收{foreshadow_stats['resolved_count']}个")
+                logger.info(
+                    f"📊 伏笔自动更新: 埋入{foreshadow_stats['planted_count']}个, "
+                    f"推进{foreshadow_stats.get('partially_resolved_count', 0)}个, "
+                    f"回收{foreshadow_stats['resolved_count']}个"
+                )
             except Exception as fs_error:
                 logger.error(f"⚠️ 伏笔自动更新失败（不影响分析结果）: {str(fs_error)}")
 

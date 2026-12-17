@@ -163,7 +163,7 @@ class Foreshadow(Base):
         Returns:
             0=不紧急, 1=需关注, 2=急需回收, 3=已超期
         """
-        if self.status != 'planted' or not self.target_resolve_chapter_number:
+        if self.status not in ('planted', 'partially_resolved') or not self.target_resolve_chapter_number:
             return 0
         
         chapters_remaining = self.target_resolve_chapter_number - current_chapter

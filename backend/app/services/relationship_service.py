@@ -416,6 +416,108 @@ def extract_latest_relationship_note(
     return note
 
 
+def _parse_positive_chapter_number(raw: Any) -> Optional[int]:
+    """把章号安全转为正整数；bool、非数字、<=0 一律返回 None。"""
+    if isinstance(raw, bool):
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def merge_chapter_note(existing_text: Optional[str], chapter_number: Any, note_text: str) -> str:
+    """幂等合并 `[第N章] ...` 笔记：同章覆盖、按章号升序排列、保留非章号总述。"""
+    existing_norm = (existing_text or "").strip()
+    raw_note = str(note_text or "").strip()
+    if not raw_note:
+        return existing_norm
+
+    body = _CHAPTER_NOTE_RE.sub("", raw_note)
+    clean_body = " ".join(part.strip() for part in body.splitlines() if part.strip())
+    if not clean_body:
+        return existing_norm
+
+    chapter_map: dict[int, str] = {}
+    non_chapter_lines: list[str] = []
+    for line in (existing_text or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        match = _CHAPTER_NOTE_RE.match(stripped)
+        if match:
+            ch = int(match.group(1))
+            line_body = stripped[match.end():].strip()
+            chapter_map[ch] = f"[第{ch}章] {line_body}".strip()
+        else:
+            non_chapter_lines.append(stripped)
+
+    target_ch = _parse_positive_chapter_number(chapter_number)
+    if target_ch is not None:
+        chapter_map[target_ch] = f"[第{target_ch}章] {clean_body}"
+        ordered = [chapter_map[k] for k in sorted(chapter_map)]
+        return "\n".join(non_chapter_lines + ordered)
+
+    if chapter_number in (None, "", 0) or isinstance(chapter_number, bool):
+        label = "?"
+    else:
+        label = str(chapter_number).strip()
+    fallback_line = f"[第{label}章] {clean_body}"
+    if fallback_line not in non_chapter_lines:
+        non_chapter_lines.append(fallback_line)
+    ordered = [chapter_map[k] for k in sorted(chapter_map)]
+    return "\n".join(non_chapter_lines + ordered)
+
+
+def has_chapter_note(text: Optional[str], chapter_number: int) -> bool:
+    """判断文本中是否已存在指定章号的 `[第N章]` 笔记。"""
+    if isinstance(chapter_number, bool) or chapter_number is None:
+        return False
+    try:
+        target = int(chapter_number)
+    except (TypeError, ValueError):
+        return False
+    if target <= 0:
+        return False
+    for line in (text or "").splitlines():
+        match = _CHAPTER_NOTE_RE.match(line.strip())
+        if match and int(match.group(1)) == target:
+            return True
+    return False
+
+
+def strip_chapter_notes(
+    text: Optional[str],
+    *,
+    target_chapter: Optional[int] = None,
+    after_chapter: Optional[int] = None,
+) -> tuple[str, list[int]]:
+    """剔除指定章或被删尾段之后的笔记，返回 (规范化文本, 剩余升序章号列表)。"""
+    non_chapter_lines: list[str] = []
+    chapter_map: dict[int, str] = {}
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        match = _CHAPTER_NOTE_RE.match(stripped)
+        if not match:
+            non_chapter_lines.append(stripped)
+            continue
+        ch = int(match.group(1))
+        if target_chapter is not None and ch == target_chapter:
+            continue
+        if after_chapter is not None and ch > after_chapter:
+            continue
+        line_body = stripped[match.end():].strip()
+        chapter_map[ch] = f"[第{ch}章] {line_body}".strip()
+    remaining_chapters = sorted(chapter_map.keys())
+    return (
+        "\n".join(non_chapter_lines + [chapter_map[k] for k in remaining_chapters]),
+        remaining_chapters,
+    )
+
+
 async def load_and_format_character_relationships(
     db: AsyncSession,
     *,

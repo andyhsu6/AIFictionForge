@@ -11,6 +11,11 @@ from app.models.chapter import Chapter
 from app.models.memory import PlotAnalysis, StoryMemory
 from app.models.project import Project
 from app.services.memory_service import memory_service
+from app.services.relationship_service import (
+    has_chapter_note,
+    merge_chapter_note,
+    strip_chapter_notes,
+)
 from app.schemas.foreshadow import (
     ForeshadowCreate, ForeshadowUpdate,
     PlantForeshadowRequest, ResolveForeshadowRequest,
@@ -19,6 +24,8 @@ from app.schemas.foreshadow import (
 from app.logger import get_logger
 
 logger = get_logger(__name__)
+
+ACTIVE_FORESHADOW_STATUSES = ("planted", "partially_resolved")
 
 
 def generate_stable_foreshadow_id(chapter_id: str, content: str, foreshadow_type: str = "planted") -> str:
@@ -507,28 +514,25 @@ class ForeshadowService:
                 "synced_count": 0,
                 "skipped_count": 0,
                 "resolved_count": 0,
+                "partially_resolved_count": 0,
                 "new_foreshadows": [],
                 "skipped_reasons": []
             }
             
-            # 获取分析结果
-            query = select(PlotAnalysis).where(PlotAnalysis.project_id == project_id)
+            # 获取分析结果：联表按章号升序重放，确保 planted → partially_resolved → resolved 严格有序
+            query = (
+                select(PlotAnalysis, Chapter)
+                .join(Chapter, PlotAnalysis.chapter_id == Chapter.id)
+                .where(PlotAnalysis.project_id == project_id)
+            )
             if data.chapter_ids:
                 query = query.where(PlotAnalysis.chapter_id.in_(data.chapter_ids))
+            query = query.order_by(Chapter.chapter_number.asc())
             
             result = await db.execute(query)
-            analyses = result.scalars().all()
             
-            for analysis in analyses:
+            for analysis, chapter in result.all():
                 if not analysis.foreshadows:
-                    continue
-                
-                # 获取章节信息
-                chapter_result = await db.execute(
-                    select(Chapter).where(Chapter.id == analysis.chapter_id)
-                )
-                chapter = chapter_result.scalar_one_or_none()
-                if not chapter:
                     continue
                 
                 # 委托给统一的处理方法
@@ -541,11 +545,20 @@ class ForeshadowService:
                 )
                 
                 # 汇总统计
-                total_stats["synced_count"] += chapter_stats.get("planted_count", 0) + chapter_stats.get("resolved_count", 0)
+                total_stats["synced_count"] += (
+                    chapter_stats.get("planted_count", 0)
+                    + chapter_stats.get("partially_resolved_count", 0)
+                    + chapter_stats.get("resolved_count", 0)
+                )
+                total_stats["partially_resolved_count"] += chapter_stats.get("partially_resolved_count", 0)
                 total_stats["resolved_count"] += chapter_stats.get("resolved_count", 0)
                 total_stats["skipped_count"] += chapter_stats.get("skipped_resolve_count", 0)
             
-            logger.info(f"✅ 伏笔同步完成: 同步{total_stats['synced_count']}个（其中回收{total_stats['resolved_count']}个）, 跳过{total_stats['skipped_count']}个")
+            logger.info(
+                f"✅ 伏笔同步完成: 同步{total_stats['synced_count']}个"
+                f"（其中推进{total_stats['partially_resolved_count']}个、回收{total_stats['resolved_count']}个）, "
+                f"跳过{total_stats['skipped_count']}个"
+            )
             
             return total_stats
             
@@ -580,7 +593,7 @@ class ForeshadowService:
                 .where(
                     and_(
                         Foreshadow.project_id == project_id,
-                        Foreshadow.status == "planted",
+                        Foreshadow.status.in_(ACTIVE_FORESHADOW_STATUSES),
                         Foreshadow.target_resolve_chapter_number != None,
                         Foreshadow.target_resolve_chapter_number <= current_chapter + lookahead,
                         Foreshadow.auto_remind == True
@@ -619,7 +632,7 @@ class ForeshadowService:
                 .where(
                     and_(
                         Foreshadow.project_id == project_id,
-                        Foreshadow.status == "planted",
+                        Foreshadow.status.in_(ACTIVE_FORESHADOW_STATUSES),
                         Foreshadow.target_resolve_chapter_number != None,
                         Foreshadow.target_resolve_chapter_number < current_chapter
                     )
@@ -659,7 +672,7 @@ class ForeshadowService:
                 .where(
                     and_(
                         Foreshadow.project_id == project_id,
-                        Foreshadow.status == "planted",
+                        Foreshadow.status.in_(ACTIVE_FORESHADOW_STATUSES),
                         Foreshadow.target_resolve_chapter_number == chapter_number
                     )
                 )
@@ -746,14 +759,29 @@ class ForeshadowService:
             overdue = []       # 超期待回收
             upcoming = []      # 即将回收（仅参考）
             
+            def _partial_tag(f) -> str:
+                return "[已部分推进]" if f.status == "partially_resolved" else ""
+
+            def _progress(f) -> str:
+                resolution_text = getattr(f, "resolution_text", None)
+                if not resolution_text:
+                    return ""
+                progress = " ".join(str(resolution_text).splitlines()).strip()
+                if not progress:
+                    return ""
+                return f"已有进展：{progress[:60]}{'...' if len(progress) > 60 else ''}"
+
             # 1. 获取本章必须回收的伏笔（target_resolve_chapter_number == chapter_number）
             must_resolve = await self.get_must_resolve_foreshadows(db, project_id, chapter_number)
             if must_resolve:
                 lines.append("【🎯 本章必须回收的伏笔 - 请务必在本章完成回收】")
                 for f in must_resolve:
-                    lines.append(f"- ID:{f.id[:8]} | {f.title}")
+                    lines.append(f"- ID:{f.id[:8]} | {f.title}{_partial_tag(f)}")
                     lines.append(f"  埋入章节：第{f.plant_chapter_number}章")
                     lines.append(f"  伏笔内容：{f.content[:100]}{'...' if len(f.content) > 100 else ''}")
+                    progress_line = _progress(f)
+                    if progress_line:
+                        lines.append(f"  {progress_line}")
                     if f.resolution_notes:
                         lines.append(f"  回收提示：{f.resolution_notes}")
                     lines.append("")
@@ -765,9 +793,12 @@ class ForeshadowService:
                     lines.append("【⚠️ 超期待回收伏笔 - 请尽快回收】")
                     for f in overdue[:3]:
                         overdue_chapters = chapter_number - (f.target_resolve_chapter_number or 0)
-                        lines.append(f"- ID:{f.id[:8]} | {f.title} [已超期{overdue_chapters}章]")
+                        lines.append(f"- ID:{f.id[:8]} | {f.title}{_partial_tag(f)} [已超期{overdue_chapters}章]")
                         lines.append(f"  埋入章节：第{f.plant_chapter_number}章，原计划第{f.target_resolve_chapter_number}章回收")
                         lines.append(f"  伏笔内容：{f.content[:80]}...")
+                        progress_line = _progress(f)
+                        if progress_line:
+                            lines.append(f"  {progress_line}")
                     lines.append("")
             
             # 3. 即将需要回收的伏笔（仅作为背景参考，明确禁止提前回收）
@@ -783,7 +814,7 @@ class ForeshadowService:
                 lines.append("⚠️ 以下伏笔尚未到回收时机，本章请勿提前回收，仅作为剧情背景了解")
                 for f in upcoming[:5]:
                     remaining = (f.target_resolve_chapter_number or 0) - chapter_number
-                    lines.append(f"- {f.title}（计划第{f.target_resolve_chapter_number}章回收，还有{remaining}章）")
+                    lines.append(f"- {f.title}{_partial_tag(f)}（计划第{f.target_resolve_chapter_number}章回收，还有{remaining}章）")
                 lines.append("")
             
             # 4. 本章待埋入伏笔
@@ -928,7 +959,7 @@ class ForeshadowService:
                 .where(
                     and_(
                         Foreshadow.project_id == project_id,
-                        Foreshadow.status == "planted"
+                        Foreshadow.status.in_(ACTIVE_FORESHADOW_STATUSES)
                     )
                 )
                 .order_by(Foreshadow.plant_chapter_number)
@@ -948,7 +979,9 @@ class ForeshadowService:
                     "target_resolve_chapter_number": f.target_resolve_chapter_number,
                     "category": f.category,
                     "related_characters": f.related_characters or [],
-                    "is_long_term": f.is_long_term
+                    "is_long_term": f.is_long_term,
+                    "status": f.status,
+                    "resolution_text": f.resolution_text
                 }
                 
                 # 智能标记回收状态
@@ -1143,28 +1176,90 @@ class ForeshadowService:
             回退的伏笔数量
         """
         try:
-            update_query = (
-                update(Foreshadow)
-                .where(
-                    and_(
-                        Foreshadow.project_id == project_id,
-                        Foreshadow.actual_resolve_chapter_id == chapter_id,
-                        Foreshadow.status.in_(["resolved", "partially_resolved"])
+            chapter_number = (
+                await db.execute(
+                    select(Chapter.chapter_number).where(
+                        Chapter.id == chapter_id,
+                        Chapter.project_id == project_id,
                     )
                 )
-                .values(
-                    status="planted",
-                    actual_resolve_chapter_id=None,
-                    actual_resolve_chapter_number=None,
-                    resolved_at=None,
-                    resolution_text=None
+            ).scalar_one_or_none()
+            chapter_number = int(chapter_number) if chapter_number is not None else None
+
+            candidates = (
+                await db.execute(
+                    select(Foreshadow).where(
+                        and_(
+                            Foreshadow.project_id == project_id,
+                            Foreshadow.status.in_(("resolved", "partially_resolved")),
+                        )
+                    )
                 )
-            )
-            result = await db.execute(update_query)
-            reverted_count = result.rowcount
-            
+            ).scalars().all()
+
+            targets: list[tuple[Foreshadow, bool]] = []
+            for fs in candidates:
+                owns_resolution = fs.actual_resolve_chapter_id == chapter_id or (
+                    chapter_number is not None and fs.actual_resolve_chapter_number == chapter_number
+                )
+                has_notes_for_chapter = (
+                    chapter_number is not None
+                    and has_chapter_note(fs.resolution_text, chapter_number)
+                )
+                if owns_resolution or has_notes_for_chapter:
+                    targets.append((fs, owns_resolution))
+
+            if not targets:
+                return 0
+
+            chapter_id_map: dict[int, str] = {}
+            if chapter_number is not None:
+                chapter_rows = (
+                    await db.execute(
+                        select(Chapter.chapter_number, Chapter.id).where(
+                            Chapter.project_id == project_id
+                        )
+                    )
+                ).all()
+                chapter_id_map = {
+                    int(num): cid for num, cid in chapter_rows if num is not None
+                }
+
+            reverted_count = 0
+            for fs, owns_resolution in targets:
+                if chapter_number is not None:
+                    cleaned, remaining_chapters = strip_chapter_notes(
+                        fs.resolution_text, target_chapter=chapter_number
+                    )
+                else:
+                    cleaned, remaining_chapters = "", []
+
+                if not owns_resolution:
+                    # 中间推进章保护：仅剔除本笔记，保留后续章节已确立的 resolved 状态
+                    new_text = cleaned or None
+                    if fs.resolution_text != new_text:
+                        fs.resolution_text = new_text
+                        reverted_count += 1
+                    continue
+
+                if remaining_chapters:
+                    max_ch = remaining_chapters[-1]
+                    fs.status = "partially_resolved"
+                    fs.actual_resolve_chapter_number = max_ch
+                    fs.actual_resolve_chapter_id = chapter_id_map.get(max_ch)
+                    fs.resolved_at = None
+                    fs.resolution_text = cleaned or None
+                else:
+                    fs.status = "planted"
+                    fs.actual_resolve_chapter_id = None
+                    fs.actual_resolve_chapter_number = None
+                    fs.resolved_at = None
+                    fs.resolution_text = None
+                reverted_count += 1
+
             if reverted_count > 0:
-                logger.info(f"↩️ 回退了 {reverted_count} 个在章节 {chapter_id[:8]} 中被回收的伏笔")
+                await db.flush()
+                logger.info(f"↩️ 回退了 {reverted_count} 个在章节 {chapter_id[:8]} 中被回收/推进的伏笔")
             
             return reverted_count
             
@@ -1272,6 +1367,7 @@ class ForeshadowService:
         try:
             stats = {
                 "planted_count": 0,      # 新埋入的伏笔
+                "partially_resolved_count": 0,  # 部分推进的伏笔
                 "resolved_count": 0,     # 回收的伏笔
                 "created_count": 0,      # 新创建的伏笔记录
                 "updated_ids": [],       # 更新的伏笔ID
@@ -1290,9 +1386,10 @@ class ForeshadowService:
             for fs_data in analysis_foreshadows:
                 try:
                     fs_type = fs_data.get("type", "planted")
-                    reference_id = fs_data.get("reference_foreshadow_id")
+                    raw_ref = str(fs_data.get("reference_foreshadow_id") or "").strip()
+                    reference_id = None if raw_ref.lower() in ("", "null", "none") else raw_ref
                     
-                    if fs_type == "resolved":
+                    if fs_type in ("resolved", "partially_resolved"):
                         existing = None
                         matched_by_content = False
                         
@@ -1311,7 +1408,7 @@ class ForeshadowService:
                                 stats["errors"].append(f"reference_foreshadow_id 无效或已删除: {reference_id}")
                                 continue
                         
-                        # 策略2: 内容匹配备用机制（仅在 analysis 未提供 reference_id 时启用）
+                        # 策略2: 内容匹配备用机制（仅在 analysis 未提供有效 reference_id 时启用）
                         if not reference_id and not existing and planted_foreshadows:
                             matched = self._match_foreshadow_by_content(
                                 fs_data, planted_foreshadows
@@ -1322,49 +1419,87 @@ class ForeshadowService:
                                 # 重新获取完整的伏笔对象
                                 existing = await self.get_foreshadow(db, matched.get('id'))
                         
-                        # 检查伏笔是否已被回收（防止重复回收）
-                        if existing:
-                            if existing.status == "resolved" and existing.actual_resolve_chapter_number == chapter_number:
-                                logger.info(f"ℹ️ 伏笔已在本章回收过，跳过: {existing.title}")
+                        if fs_type == "resolved":
+                            # 检查伏笔是否已被回收（防止重复回收）
+                            if existing:
+                                if existing.status == "resolved" and existing.actual_resolve_chapter_number == chapter_number:
+                                    logger.info(f"ℹ️ 伏笔已在本章回收过，跳过: {existing.title}")
+                                    continue
+                                elif existing.status == "resolved":
+                                    logger.warning(f"⚠️ 伏笔已在第{existing.actual_resolve_chapter_number}章回收，跳过: {existing.title}")
+                                    continue
+                                if existing.status not in ACTIVE_FORESHADOW_STATUSES:
+                                    logger.warning(f"⚠️ 伏笔状态不是活跃状态，跳过回收: {existing.title} (status: {existing.status})")
+                                    continue
+                            
+                            # 执行回收
+                            if existing:
+                                existing.status = "resolved"
+                                existing.actual_resolve_chapter_id = chapter_id
+                                existing.actual_resolve_chapter_number = chapter_number
+                                existing.resolved_at = datetime.now()
+                                
+                                # 合并回收文本（按章号保序，不触碰 resolution_notes）
+                                merged_text = merge_chapter_note(
+                                    existing.resolution_text,
+                                    chapter_number,
+                                    fs_data.get("content") or ""
+                                )
+                                if merged_text:
+                                    existing.resolution_text = merged_text
+                                
+                                await db.flush()
+                                await db.refresh(existing)
+                                
+                                stats["resolved_count"] += 1
+                                stats["updated_ids"].append(existing.id)
+                                if matched_by_content:
+                                    stats["matched_by_content"] += 1
+                                logger.info(f"✅ 自动回收伏笔: {existing.title} (ID: {existing.id}, status: {existing.status})")
+                                
+                                # 从待匹配列表中移除已回收的伏笔
+                                planted_foreshadows = [f for f in planted_foreshadows if f['id'] != existing.id]
+                            else:
+                                # 找不到匹配的已埋入伏笔，跳过（不创建新记录！）
+                                # 核心原则：只有"埋入"操作会创建伏笔记录，"回收/推进"只是更新已有记录
+                                fs_title = fs_data.get("title", fs_data.get("content", "")[:30])
+                                logger.warning(f"⚠️ 未找到匹配的已埋入伏笔，跳过回收（不创建新记录）: {fs_title}")
+                                logger.warning(f"   提示：AI可能误识别了回收伏笔，或者 reference_foreshadow_id 未正确填写")
+                                stats["skipped_resolve_count"] = stats.get("skipped_resolve_count", 0) + 1
                                 continue
-                            elif existing.status == "resolved":
-                                logger.warning(f"⚠️ 伏笔已在第{existing.actual_resolve_chapter_number}章回收，跳过: {existing.title}")
+                        else:
+                            # partially_resolved：仅推进活跃伏笔，绝不新建记录、绝不降级已回收/已废弃伏笔
+                            if existing is None:
+                                fs_title = fs_data.get("title", fs_data.get("content", "")[:30])
+                                logger.warning(f"⚠️ 未找到匹配的已埋入伏笔，跳过推进（不创建新记录）: {fs_title}")
+                                stats["skipped_resolve_count"] = stats.get("skipped_resolve_count", 0) + 1
                                 continue
-                        
-                        # 执行回收
-                        if existing and existing.status == "planted":
-                            # 更新为已回收状态
-                            existing.status = "resolved"
+                            if existing.status not in ACTIVE_FORESHADOW_STATUSES:
+                                logger.info(f"ℹ️ 伏笔当前状态为 {existing.status}，跳过部分推进（不降级）: {existing.title}")
+                                continue
+                            
+                            existing.status = "partially_resolved"
                             existing.actual_resolve_chapter_id = chapter_id
                             existing.actual_resolve_chapter_number = chapter_number
-                            existing.resolved_at = datetime.now()
-                            
-                            # 更新回收文本
+                            # 不设置 resolved_at（保持 None，等待彻底回收）
                             if fs_data.get("content"):
-                                existing.resolution_text = fs_data.get("content")
+                                merged_text = merge_chapter_note(
+                                    existing.resolution_text,
+                                    chapter_number,
+                                    fs_data.get("content") or ""
+                                )
+                                if merged_text:
+                                    existing.resolution_text = merged_text
                             
                             await db.flush()
                             await db.refresh(existing)
                             
-                            stats["resolved_count"] += 1
+                            stats["partially_resolved_count"] += 1
                             stats["updated_ids"].append(existing.id)
                             if matched_by_content:
                                 stats["matched_by_content"] += 1
-                            logger.info(f"✅ 自动回收伏笔: {existing.title} (ID: {existing.id}, status: {existing.status})")
-                            
-                            # 从待匹配列表中移除已回收的伏笔
-                            planted_foreshadows = [f for f in planted_foreshadows if f['id'] != existing.id]
-                        elif existing:
-                            logger.warning(f"⚠️ 伏笔状态不是planted，跳过回收: {existing.title} (status: {existing.status})")
-                        else:
-                            # 找不到匹配的已埋入伏笔，跳过（不创建新记录！）
-                            # 核心原则：只有"埋入"操作会创建伏笔记录，"回收"只是更新已有记录
-                            # 如果没有埋入的伏笔，就不可能存在回收
-                            fs_title = fs_data.get("title", fs_data.get("content", "")[:30])
-                            logger.warning(f"⚠️ 未找到匹配的已埋入伏笔，跳过回收（不创建新记录）: {fs_title}")
-                            logger.warning(f"   提示：AI可能误识别了回收伏笔，或者 reference_foreshadow_id 未正确填写")
-                            stats["skipped_resolve_count"] = stats.get("skipped_resolve_count", 0) + 1
-                            continue
+                            logger.info(f"✅ 自动推进伏笔: {existing.title} (ID: {existing.id}, status: {existing.status})")
+                            # 不从待匹配列表移除：后续章/同批条目仍可继续匹配
                     
                     elif fs_type == "planted":
                         fs_content = fs_data.get("content", "")
@@ -1470,7 +1605,7 @@ class ForeshadowService:
             
             await db.commit()
             
-            logger.info(f"📊 伏笔自动更新完成: 埋入{stats['planted_count']}个, 回收{stats['resolved_count']}个, 创建{stats['created_count']}个")
+            logger.info(f"📊 伏笔自动更新完成: 埋入{stats['planted_count']}个, 推进{stats['partially_resolved_count']}个, 回收{stats['resolved_count']}个, 创建{stats['created_count']}个")
             return stats
             
         except Exception as e:
