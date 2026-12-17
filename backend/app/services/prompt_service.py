@@ -1189,9 +1189,9 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 - **content**：简洁概括伏笔内容与预期作用（1-2 句，不复述原文）
 - **type**：三态之一：
   - `planted`：新埋下
-  - `partially_resolved`：推进或局部揭示，但核心悬念/危机/约定仍未闭环
-  - `resolved`：核心疑问、危机或承诺已得到明确答案或彻底终结
-  - 🚫 防伪回收硬规则：仅再次提及、情绪延续、试探加深、计划推进或只揭开一角时，**严禁**标为 `resolved`，应标为 `partially_resolved`（若无实质新推进则不输出）；`partially_resolved` 同样需填 `reference_foreshadow_id` 且标题与原伏笔保持一致。
+  - `partially_resolved`：推进或局部揭示，但原伏笔的核心疑问/意图/危机仍未落地（若仅泛泛提及、无实质新进展则不输出）
+  - `resolved`：原伏笔自身的核心疑问、意图、行为前提或危机已明确兑现、揭晓或被彻底反转/证伪
+  - ⚖️ 三态判定边界：仅情绪延续、试探加深或只揭开一角时标 `partially_resolved`，不要误标 `resolved`；反之，只要**原伏笔自身的核心问题已落地**即应果断标 `resolved`，由此衍生出的新后果或新悬念另埋 `planted`，不要拿后续衍生风险把旧伏笔无限期拖在 `partially_resolved`；`partially_resolved` 同样需填 `reference_foreshadow_id` 且标题与原伏笔一致。
 - **strength**：强度1-10（对读者的吸引力）
 - **subtlety**：隐藏度1-10（越高越隐蔽）
 - **reference_chapter**：推进或回收时引用的原埋入章节号，埋下时为null
