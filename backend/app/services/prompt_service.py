@@ -1119,7 +1119,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 全面分析第{chapter_number}章《{title}》的剧情要素、钩子、伏笔、冲突和角色发展。
 
 【🔴 伏笔追踪任务（重要）】
-系统已提供【已埋入伏笔列表】，当你识别到章节中有回收伏笔时：
+系统已提供【已埋入伏笔列表】，当你识别到章节中有回收或推进伏笔时：
 1. 必须从列表中找出对应的伏笔ID
 2. 在 foreshadows 数组中使用 reference_foreshadow_id 字段关联
 3. 如果无法确定是哪个伏笔，reference_foreshadow_id 填 null
@@ -1137,7 +1137,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 
 <existing_foreshadows priority="P1">
 【已埋入伏笔列表 - 用于回收匹配】
-以下是本项目中已埋入但尚未回收的伏笔，分析时如发现章节内容回收了某个伏笔，请使用对应的ID：
+以下是本项目中已埋入但尚未彻底回收（含部分推进）的伏笔，分析时如发现章节内容回收或推进了某个伏笔，请使用对应的ID；尚未彻底回收的伏笔若本章有局部推进请标记 `partially_resolved`，彻底闭环再标记 `resolved`：
 
 {existing_foreshadows}
 </existing_foreshadows>
@@ -1176,30 +1176,34 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 - 出现位置(开头/中段/结尾)
 - **关键词**：【必填】从原文逐字复制8-25字的文本片段，用于精确定位
 
-**2. 伏笔分析 (Foreshadowing) - 🔴 支持ID追踪**
+**2. 伏笔分析 (Foreshadowing) - 🔴 支持ID追踪（三态）**
 - 埋下的新伏笔：内容、预期作用、隐藏程度(1-10)
-- 回收的旧伏笔：【必须】从已埋入伏笔列表中匹配ID
+- 推进或回收的旧伏笔：【必须】从已埋入伏笔列表中匹配ID
 - 伏笔质量：巧妙性和合理性
 - **关键词**：【必填】从原文逐字复制8-25字
 
 每个伏笔需要：
 - **title**：简洁标题（10-20字，概括伏笔核心）
-  - ⚠️ 回收伏笔时，标题应与原伏笔标题保持一致，不要添加"回收"等后缀
+  - ⚠️ 回收或推进伏笔时，标题应与原伏笔标题保持一致，不要添加"回收"等后缀
   - 例如：原伏笔标题是"绿头发的视觉符号"，回收时标题仍为"绿头发的视觉符号"，而非"绿头发的视觉符号回收"
 - **content**：简洁概括伏笔内容与预期作用（1-2 句，不复述原文）
-- **type**：planted（埋下）或 resolved（回收）
+- **type**：三态之一：
+  - `planted`：新埋下
+  - `partially_resolved`：推进或局部揭示，但核心悬念/危机/约定仍未闭环
+  - `resolved`：核心疑问、危机或承诺已得到明确答案或彻底终结
+  - 🚫 防伪回收硬规则：仅再次提及、情绪延续、试探加深、计划推进或只揭开一角时，**严禁**标为 `resolved`，应标为 `partially_resolved`（若无实质新推进则不输出）；`partially_resolved` 同样需填 `reference_foreshadow_id` 且标题与原伏笔保持一致。
 - **strength**：强度1-10（对读者的吸引力）
 - **subtlety**：隐藏度1-10（越高越隐蔽）
-- **reference_chapter**：回收时引用的原埋入章节号，埋下时为null
-- **reference_foreshadow_id**：【回收时必填】被回收伏笔的ID（从已埋入伏笔列表中选择），埋下时为null
-  - 🔴 重要：回收伏笔时，必须从【已埋入伏笔列表】中找到对应的伏笔ID并填写
-  - 如果列表中有标注【ID: xxx】的伏笔，回收时必须使用该ID
+- **reference_chapter**：推进或回收时引用的原埋入章节号，埋下时为null
+- **reference_foreshadow_id**：【推进或回收时必填】被推进/回收伏笔的ID（从已埋入伏笔列表中选择），埋下时为null
+  - 🔴 重要：推进或回收伏笔时，必须从【已埋入伏笔列表】中找到对应的伏笔ID并填写
+  - 如果列表中有标注【ID: xxx】的伏笔，推进或回收时必须使用该ID
   - 如果无法确定是哪个伏笔，才填写null（但应尽量避免）
 - **keyword**：【必填】从原文逐字复制8-25字的定位文本
 - **category**：分类（identity=身世/mystery=悬念/item=物品/relationship=关系/event=事件/ability=能力/prophecy=预言）
 - **is_long_term**：是否长线伏笔（跨10章以上回收为true）
 - **related_characters**：涉及的角色名列表
-- **estimated_resolve_chapter**：【必填】预估回收章节号（埋下时必须预估，回收时为当前章节）
+- **estimated_resolve_chapter**：【必填】预估回收章节号（埋下时必须预估，回收时为当前章节；`partially_resolved` 时保留预估彻底回收章号，不硬改成本章）
 
 **3. 冲突分析 (Conflict)**
 - 冲突类型：人与人/人与己/人与环境/人与社会
@@ -1334,6 +1338,20 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
       "estimated_resolve_chapter": 15
     }},
     {{
+      "title": "推进的伏笔标题",
+      "content": "伏笔在本章获得的局部进展描述",
+      "type": "partially_resolved",
+      "strength": 7,
+      "subtlety": 8,
+      "reference_chapter": 5,
+      "reference_foreshadow_id": "abc123-已埋入伏笔的ID",
+      "keyword": "从原文逐字复制的8-25字文本",
+      "category": "mystery",
+      "is_long_term": false,
+      "related_characters": ["角色A"],
+      "estimated_resolve_chapter": 15
+    }},
+    {{
       "title": "回收的伏笔标题",
       "content": "伏笔如何被回收的描述",
       "type": "resolved",
@@ -1444,7 +1462,7 @@ quote 必须是【正文摘录】里逐字存在的连续片段：不改写、�
 ✅ 组织状态可选：仅当章节明确描述组织势力/据点/目标变化时填写（organization_states顶级字段）
 ✅ 存活状态谨慎：survival_status仅当章节有明确死亡/失踪/退场描写时填写，默认null
 ✅ 组织覆灭谨慎：is_destroyed仅当组织被彻底消灭时设true，组织受损不算覆灭
-✅ 【伏笔ID追踪】回收伏笔时，必须从【已埋入伏笔列表】中查找匹配的ID填入 reference_foreshadow_id
+✅ 【伏笔ID追踪】回收或推进伏笔时，必须从【已埋入伏笔列表】中查找匹配的ID填入 reference_foreshadow_id
 ✅ 【suggestions严格格式】suggestions 必须是“字符串数组”，每个元素都必须是纯字符串
 ✅ suggestions 的正确格式示例："suggestions": ["【节奏问题】...", "【描写不足】..."]
 ✅ suggestions 中禁止返回对象、字典、键值对或嵌套结构，例如禁止 {{"suggestion": "..."}}、{{"content": "..."}}

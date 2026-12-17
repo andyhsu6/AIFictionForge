@@ -2331,9 +2331,14 @@ async def _analyze_chapter_background_impl(
                         analysis_foreshadows=analysis_result.get('foreshadows', [])
                     )
                 
-                if foreshadow_stats['planted_count'] > 0 or foreshadow_stats['resolved_count'] > 0:
+                if (
+                    foreshadow_stats['planted_count'] > 0
+                    or foreshadow_stats.get('partially_resolved_count', 0) > 0
+                    or foreshadow_stats['resolved_count'] > 0
+                ):
                     logger.info(
                         f"✅ 伏笔自动更新: 埋入{foreshadow_stats['planted_count']}个, "
+                        f"推进{foreshadow_stats.get('partially_resolved_count', 0)}个, "
                         f"回收{foreshadow_stats['resolved_count']}个"
                     )
                 else:

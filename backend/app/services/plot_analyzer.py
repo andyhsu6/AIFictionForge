@@ -525,10 +525,10 @@ def _merge_chunk_analyses(
         )
     merged["organization_states"] = organization_states
 
-    # ---- foreshadows：同键保留强度更高者 ----
+    # ---- foreshadows：同键保留优先级/强度更高者（resolved > partially_resolved > planted）----
     foreshadows: List[Dict[str, Any]] = []
     foreshadow_positions: Dict[tuple, int] = {}
-    foreshadow_strengths: Dict[tuple, float] = {}
+    foreshadow_scores: Dict[tuple, tuple] = {}
     for result, _ in entries:
         value = result.get("foreshadows")
         if not isinstance(value, list):
@@ -536,24 +536,30 @@ def _merge_chunk_analyses(
         for item in value:
             if not isinstance(item, dict):
                 continue
-            key = (
-                str(item.get("type") or ""),
-                str(
-                    item.get("reference_foreshadow_id")
-                    or item.get("title")
-                    or item.get("content")
-                    or ""
-                )[:30],
-            )
+            fs_type = str(item.get("type") or "")
+            raw_ref = str(item.get("reference_foreshadow_id") or "").strip()
+            ref_id = "" if raw_ref.lower() in ("", "null", "none") else raw_ref
+            if fs_type in ("resolved", "partially_resolved") and ref_id:
+                key = ("ref", ref_id)
+            else:
+                key = (
+                    fs_type,
+                    str(item.get("title") or item.get("content") or "")[:30],
+                )
             strength = _merge_number(item.get("strength")) or 0.0
+            priority = (
+                2 if fs_type == "resolved"
+                else (1 if fs_type == "partially_resolved" else 0)
+            )
+            score = (priority, strength)
             position = foreshadow_positions.get(key)
             if position is None:
                 foreshadow_positions[key] = len(foreshadows)
-                foreshadow_strengths[key] = strength
+                foreshadow_scores[key] = score
                 foreshadows.append(item)
                 continue
-            if strength > foreshadow_strengths[key]:
-                foreshadow_strengths[key] = strength
+            if score > foreshadow_scores[key]:
+                foreshadow_scores[key] = score
                 foreshadows[position] = item
     merged["foreshadows"] = foreshadows
 
@@ -894,6 +900,18 @@ class PlotAnalyzer:
         
         lines = []
         
+        def _partial_tag(fs: Dict[str, Any]) -> str:
+            return "（已部分推进，尚未彻底回收）" if fs.get("status") == "partially_resolved" else ""
+
+        def _progress_line(fs: Dict[str, Any]) -> str:
+            resolution_text = fs.get("resolution_text")
+            if not resolution_text:
+                return ""
+            progress = " ".join(str(resolution_text).splitlines()).strip()
+            if not progress:
+                return ""
+            return f"已有进展：{progress[:60]}{'...' if len(progress) > 60 else ''}"
+
         # === 第1层：本章必须回收的伏笔（最详细）===
         if must_resolve:
             lines.append("=" * 40)
@@ -906,12 +924,15 @@ class PlotAnalyzer:
                 plant_chapter = fs.get('plant_chapter_number', '?')
                 hint_text = fs.get('hint_text', '')
                 
-                lines.append(f"{i}. 【ID: {fs_id}】{fs_title}")
+                lines.append(f"{i}. 【ID: {fs_id}】{fs_title}{_partial_tag(fs)}")
                 lines.append(f"   埋入章节：第{plant_chapter}章")
                 lines.append(f"   伏笔内容：{fs_content}{'...' if len(fs.get('content', '')) > 200 else ''}")
                 if hint_text:
                     lines.append(f"   埋入暗示：{hint_text[:100]}")
-                lines.append(f"   ⚠️ 回收时 reference_foreshadow_id 填写: {fs_id}")
+                progress_line = _progress_line(fs)
+                if progress_line:
+                    lines.append(f"   {progress_line}")
+                lines.append(f"   ⚠️ 推进或回收时 reference_foreshadow_id 填写: {fs_id}")
                 lines.append("")
         
         # === 第2层：超期伏笔 ===
@@ -921,7 +942,12 @@ class PlotAnalyzer:
                 fs_id = fs.get('id', 'unknown')
                 fs_title = fs.get('title', '')
                 plant_chapter = fs.get('plant_chapter_number', '?')
-                lines.append(f"- 【ID: {fs_id}】{fs_title}（第{plant_chapter}章埋入）")
+                lines.append(
+                    f"- 【ID: {fs_id}】{fs_title}{_partial_tag(fs)}（第{plant_chapter}章埋入）"
+                )
+                progress_line = _progress_line(fs)
+                if progress_line:
+                    lines.append(f"  {progress_line}")
             lines.append("")
         
         # === 第3层：其他已埋入伏笔（精简）===
@@ -931,14 +957,20 @@ class PlotAnalyzer:
                 fs_id = fs.get('id', 'unknown')
                 fs_title = fs.get('title', '')
                 plant_chapter = fs.get('plant_chapter_number', '?')
-                lines.append(f"- 【ID: {fs_id}】{fs_title}（第{plant_chapter}章埋入）")
+                lines.append(
+                    f"- 【ID: {fs_id}】{fs_title}{_partial_tag(fs)}（第{plant_chapter}章埋入）"
+                )
+                progress_line = _progress_line(fs)
+                if progress_line:
+                    lines.append(f"  {progress_line}")
             if len(others) > 10:
                 lines.append(f"  ... 还有{len(others) - 10}个伏笔未列出")
             lines.append("")
         
         # 操作指引
-        lines.append("提示：如果章节内容回收了上述任一伏笔，请在 foreshadows 数组中")
-        lines.append("添加 type='resolved' 的记录，并在 reference_foreshadow_id 填写对应ID。")
+        lines.append("提示：如果章节内容回收或推进了上述任一伏笔，请在 foreshadows 数组中添加对应记录，")
+        lines.append("并在 reference_foreshadow_id 填写对应ID：")
+        lines.append("局部推进但核心悬念尚未闭环选 type='partially_resolved'；核心悬念彻底闭环选 type='resolved'。")
         
         return "\n".join(lines)
     
@@ -1375,7 +1407,17 @@ class PlotAnalyzer:
             
             # 2. 提取伏笔作为记忆
             for i, foreshadow in enumerate(analysis.get('foreshadows', [])):
-                is_planted = foreshadow.get('type') == 'planted'
+                fs_type = foreshadow.get('type', 'planted')
+                fs_title = str(foreshadow.get('title') or '').strip()
+                if fs_type == 'planted':
+                    prefix = "埋下伏笔"
+                    is_foreshadow = 1
+                elif fs_type == 'partially_resolved':
+                    prefix = "推进伏笔"
+                    is_foreshadow = 1
+                else:
+                    prefix = "回收伏笔"
+                    is_foreshadow = 2
                 keyword = foreshadow.get('keyword', '')
                 position, length = self._find_text_position(chapter_content, keyword)
                 
@@ -1384,18 +1426,18 @@ class PlotAnalyzer:
                 memories.append({
                     'type': 'foreshadow',
                     'content': foreshadow.get('content', ''),
-                    'title': f"{'埋下伏笔' if is_planted else '回收伏笔'}",
+                    'title': f"{prefix}：{fs_title}"[:200] if fs_title else prefix,
                     'metadata': {
                         'chapter_id': chapter_id,
                         'chapter_number': chapter_number,
                         'importance_score': min(foreshadow.get('strength', 5) / 10, 1.0),
-                        'tags': ['伏笔', foreshadow.get('type', 'planted')],
-                        'is_foreshadow': 1 if is_planted else 2,
+                        'tags': ['伏笔', fs_type],
+                        'is_foreshadow': is_foreshadow,
                         'reference_chapter': foreshadow.get('reference_chapter'),
                         'keyword': keyword,
                         'text_position': position,
                         'text_length': length,
-                        'foreshadow_type': foreshadow.get('type', 'planted'),
+                        'foreshadow_type': fs_type,
                         'strength': foreshadow.get('strength', 5)
                     }
                 })
@@ -1555,8 +1597,15 @@ class PlotAnalyzer:
             foreshadows = analysis.get('foreshadows', [])
             if foreshadows:
                 planted = sum(1 for f in foreshadows if f.get('type') == 'planted')
+                partially_resolved = sum(
+                    1 for f in foreshadows
+                    if isinstance(f, dict) and f.get('type') == 'partially_resolved'
+                )
                 resolved = sum(1 for f in foreshadows if f.get('type') == 'resolved')
-                lines.append(f"【伏笔分析】埋下{planted}个, 回收{resolved}个\n")
+                if partially_resolved > 0:
+                    lines.append(f"【伏笔分析】埋下{planted}个, 推进{partially_resolved}个, 回收{resolved}个\n")
+                else:
+                    lines.append(f"【伏笔分析】埋下{planted}个, 回收{resolved}个\n")
             
             # 冲突分析
             conflict = analysis.get('conflict', {})

@@ -101,6 +101,7 @@ from app.services.chapter_heading_detector import (
     strip_chapter_heading_prefix,
 )
 from app.services.relationship_service import (
+    merge_chapter_note,
     is_probably_proper_noun_type,
     is_symmetric_relationship_type,
     normalize_relationship_type_name,
@@ -334,23 +335,8 @@ def _slice_chapter_head_tail(content: str, max_chars: int) -> str:
 
 
 def _merge_chapter_relationship_note(existing: Optional[str], chapter_number: Any, description: str) -> str:
-    """幂等合并关系描述中的 `[第N章] ...` 行：同章号覆盖替换，不重复追加。"""
-    prefix = f"[第{chapter_number}章]"
-    desc_text = str(description or "").strip()
-    note = f"{prefix} {desc_text}".strip()
-    lines = [line for line in (existing or "").splitlines() if line.strip()]
-    replaced = False
-    new_lines: list[str] = []
-    for line in lines:
-        if line.strip().startswith(prefix):
-            if not replaced:
-                new_lines.append(note)
-                replaced = True
-        else:
-            new_lines.append(line)
-    if not replaced:
-        new_lines.append(note)
-    return "\n".join(new_lines).strip()
+    """幂等合并关系描述中的 `[第N章] ...` 行：同章号覆盖替换、按章号升序排列。"""
+    return merge_chapter_note(existing, chapter_number, description)
 
 
 def _format_known_characters(chars: Sequence[Character]) -> str:

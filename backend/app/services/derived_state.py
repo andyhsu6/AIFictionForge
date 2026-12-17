@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.chapter import Chapter
 from app.models.character import Character
 from app.models.project import Project
+from app.services.relationship_service import strip_chapter_notes
 
 logger = logging.getLogger(__name__)
 
@@ -328,10 +329,11 @@ async def clamp_derived_state_after_delete(
         await delete_relationship_links(db, rels_to_delete)
     stats["cleaned_relationships"] = len(cleaned_rel_ids)
 
-    # 回滚在已删章节被回收的伏笔，并删除分析来源的超前伏笔
+    # 回滚在已删章节被回收/推进的伏笔，并删除分析来源的超前伏笔
     foreshadows = (
         await db.execute(select(Foreshadow).where(Foreshadow.project_id == project_id))
     ).scalars().all()
+    surviving_chapter_map: Optional[dict[int, str]] = None
     for fs in foreshadows:
         plant_ch = fs.plant_chapter_number
         resolve_ch = fs.actual_resolve_chapter_number
@@ -339,13 +341,54 @@ async def clamp_derived_state_after_delete(
             await db.delete(fs)
             stats["rolled_back_foreshadows"] += 1
             continue
-        if resolve_ch is not None and int(resolve_ch) > cutoff:
+        if fs.status not in ("resolved", "partially_resolved"):
+            continue
+
+        cleaned, remaining_chapters = strip_chapter_notes(
+            fs.resolution_text,
+            target_chapter=deleted_ch,
+            after_chapter=cutoff,
+        )
+        resolve_ch_num = int(resolve_ch) if resolve_ch is not None else None
+        resolve_chapter_gone = resolve_ch_num is not None and (
+            resolve_ch_num > cutoff
+            or (deleted_ch is not None and resolve_ch_num == deleted_ch)
+        )
+        text_changed = cleaned != (fs.resolution_text or "").strip()
+        if not (resolve_chapter_gone or text_changed):
+            continue
+
+        if not resolve_chapter_gone and resolve_ch_num is not None:
+            # 中间章删除保护：记录归属的回收章仍存活，仅剔除早期已删章的笔记，绝不降级
+            fs.resolution_text = cleaned or None
+        elif remaining_chapters:
+            if surviving_chapter_map is None:
+                query = select(Chapter.chapter_number, Chapter.id).where(
+                    Chapter.project_id == project_id,
+                    Chapter.chapter_number <= cutoff,
+                    Chapter.content.is_not(None),
+                    func.trim(Chapter.content) != "",
+                )
+                if deleted_ch is not None:
+                    query = query.where(Chapter.chapter_number != deleted_ch)
+                rows = (await db.execute(query)).all()
+                surviving_chapter_map = {
+                    int(num): cid for num, cid in rows if num is not None
+                }
+            max_ch = remaining_chapters[-1]
+            fs.status = "partially_resolved"
+            fs.actual_resolve_chapter_number = max_ch
+            fs.actual_resolve_chapter_id = surviving_chapter_map.get(max_ch)
+            fs.resolved_at = None
+            fs.resolution_text = cleaned or None
+        else:
             fs.status = "planted"
             fs.actual_resolve_chapter_id = None
             fs.actual_resolve_chapter_number = None
             fs.resolved_at = None
-            fs.resolution_notes = None
-            stats["rolled_back_foreshadows"] += 1
+            fs.resolution_text = None
+        # 不触碰 fs.resolution_notes（保留作者回收方式规划说明）
+        stats["rolled_back_foreshadows"] += 1
 
     project = (
         await db.execute(select(Project).where(Project.id == project_id))

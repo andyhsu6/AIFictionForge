@@ -6,6 +6,7 @@ from app.models.character import Character
 from app.models.chapter import Chapter
 from app.models.memory import PlotAnalysis
 from app.models.relationship import CharacterRelationship, Organization, OrganizationMember
+from app.services.relationship_service import has_chapter_note, merge_chapter_note
 from app.logger import get_logger
 import uuid
 
@@ -563,19 +564,11 @@ class CharacterStateUpdateService:
                 intimacy_delta = CharacterStateUpdateService._calculate_intimacy_delta(change_desc)
 
                 if existing_rel:
-                    # 不覆盖原关系名称；按章号幂等替换，避免重跑分析时无限叠加同章记录
-                    chapter_prefix = f"[第{chapter_number}章]"
-                    chapter_note = f"{chapter_prefix} {change_desc}"
-                    lines = (existing_rel.description or "").splitlines()
-                    had_chapter_line = any(line.lstrip().startswith(chapter_prefix) for line in lines)
-                    if had_chapter_line:
-                        new_lines = [
-                            chapter_note if line.lstrip().startswith(chapter_prefix) else line
-                            for line in lines
-                        ]
-                    else:
-                        new_lines = lines + [chapter_note]
-                    existing_rel.description = "\n".join(line for line in new_lines if line)
+                    # 不覆盖原关系名称；按章号幂等替换并升序保序，避免重跑分析时无限叠加同章记录
+                    had_chapter_line = has_chapter_note(existing_rel.description, chapter_number)
+                    existing_rel.description = merge_chapter_note(
+                        existing_rel.description, chapter_number, change_desc
+                    )
 
                     # 仅在该章首次写入时调整亲密度，保证重跑分析幂等
                     if intimacy_delta != 0 and not had_chapter_line:
@@ -607,7 +600,7 @@ class CharacterStateUpdateService:
                         relationship_type_id=None,
                         intimacy_level=initial_intimacy,
                         status="active",
-                        description=f"[第{chapter_number}章] {change_desc}",
+                        description=merge_chapter_note(None, chapter_number, change_desc),
                         source="analysis"
                     )
                     db.add(new_relationship)

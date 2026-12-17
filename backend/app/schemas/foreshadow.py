@@ -175,6 +175,7 @@ class SyncFromAnalysisResponse(BaseModel):
     synced_count: int
     skipped_count: int
     resolved_count: int = 0
+    partially_resolved_count: int = 0
     new_foreshadows: List[ForeshadowResponse] = []
     skipped_reasons: List[dict] = []
 
