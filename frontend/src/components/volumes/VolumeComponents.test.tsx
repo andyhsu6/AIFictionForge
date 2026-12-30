@@ -6,6 +6,7 @@ import type { Volume } from '../../types';
 import { VolumeModal } from './VolumeModal';
 import { VolumeAssignModal } from './VolumeAssignModal';
 import { VolumeHeaderBar } from './VolumeHeaderBar';
+import { VolumeGroupedList } from './VolumeGroupedList';
 import { groupByVolume } from './utils';
 
 const baseVolume: Volume = {
@@ -165,5 +166,92 @@ describe('volume components', () => {
     expect(groups[1].total).toBe(2);
     expect(groups[1].pages).toHaveLength(1);
     expect(groups[2].total).toBe(1);
+  });
+
+  it('VolumeGroupedList keeps collapsed state across group recomputes and remounts', () => {
+    window.sessionStorage.clear();
+    const initialItems = [
+      { id: 'c1', volume_id: 'v1' },
+      { id: 'c2', volume_id: 'v2' },
+    ];
+    const renderProps = {
+      volumes: [baseVolume, secondVolume],
+      pageSize: 2,
+      persistenceKey: 'p1:chapters',
+      renderItem: (item: { id: string }) => <div>{`item-${item.id}`}</div>,
+      onEditVolume: () => {},
+      onDeleteVolume: () => {},
+      onMoveVolume: () => {},
+      onCreateInVolume: () => {},
+    };
+
+    const { rerender, unmount } = renderWithApp(
+      <VolumeGroupedList items={initialItems} {...renderProps} />,
+    );
+
+    expect(screen.getByText('item-c1')).toBeTruthy();
+    expect(screen.getByText('item-c2')).toBeTruthy();
+
+    fireEvent.click(screen.getByText(/卷一/));
+    expect(screen.queryByText('item-c1')).toBeNull();
+    expect(screen.getByText('item-c2')).toBeTruthy();
+
+    // groups 重新计算时不应反弹展开卷一
+    rerender(
+      <App>
+        <VolumeGroupedList
+          items={[...initialItems, { id: 'c3', volume_id: 'v2' }]}
+          {...renderProps}
+        />
+      </App>,
+    );
+    expect(screen.queryByText('item-c1')).toBeNull();
+    expect(screen.getByText('item-c3')).toBeTruthy();
+
+    // 卸载后重新挂载仍保持折叠
+    unmount();
+    renderWithApp(<VolumeGroupedList items={initialItems} {...renderProps} />);
+    expect(screen.queryByText('item-c1')).toBeNull();
+    expect(screen.getByText('item-c2')).toBeTruthy();
+  });
+
+  it('VolumeGroupedList persists per-volume page and clamps page safely when filtered', () => {
+    window.sessionStorage.clear();
+    const fullItems = [
+      { id: 'c1', volume_id: 'v1' },
+      { id: 'c2', volume_id: 'v1' },
+      { id: 'c3', volume_id: 'v1' },
+    ];
+    const renderProps = {
+      volumes: [baseVolume],
+      pageSize: 2,
+      persistenceKey: 'p1:outlines',
+      renderItem: (item: { id: string }) => <div>{`item-${item.id}`}</div>,
+      onEditVolume: () => {},
+      onDeleteVolume: () => {},
+      onMoveVolume: () => {},
+      onCreateInVolume: () => {},
+    };
+
+    const { rerender, unmount } = renderWithApp(
+      <VolumeGroupedList items={fullItems} {...renderProps} />,
+    );
+
+    fireEvent.click(screen.getByTitle('2'));
+    expect(screen.getByText('item-c3')).toBeTruthy();
+    expect(screen.queryByText('item-c1')).toBeNull();
+
+    // 筛选后只剩 1 页时应安全夹紧到第 1 页显示
+    rerender(
+      <App>
+        <VolumeGroupedList items={[{ id: 'c1', volume_id: 'v1' }]} {...renderProps} />
+      </App>,
+    );
+    expect(screen.getByText('item-c1')).toBeTruthy();
+
+    // 恢复完整列表并重挂载，仍保留之前的第 2 页存档
+    unmount();
+    renderWithApp(<VolumeGroupedList items={fullItems} {...renderProps} />);
+    expect(screen.getByText('item-c3')).toBeTruthy();
   });
 });

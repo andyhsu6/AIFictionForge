@@ -19,9 +19,43 @@ import type {
   ForeshadowStatus, ForeshadowCategory, Chapter, Character
 } from '../types';
 import { eventBus, EventNames } from '../store/eventBus';
+import { buildViewStorageKey } from '../utils/viewPositionStorage';
+import {
+  enumParam,
+  optionalEnumParam,
+  positiveIntParam,
+  usePersistentViewState,
+} from '../hooks/usePersistentViewState';
+import { useScrollPositionRestore } from '../hooks/useScrollPositionRestore';
 
 const { TextArea } = Input;
 const { Option } = Select;
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
+const STATUS_VALUES: readonly ForeshadowStatus[] = [
+  'pending',
+  'planted',
+  'resolved',
+  'partially_resolved',
+  'abandoned',
+];
+const CATEGORY_VALUES: readonly ForeshadowCategory[] = [
+  'identity',
+  'mystery',
+  'item',
+  'relationship',
+  'event',
+  'ability',
+  'prophecy',
+];
+const SOURCE_VALUES = ['analysis', 'manual'] as const;
+const FORESHADOWS_VIEW_SCHEMA = {
+  page: positiveIntParam(1),
+  pageSize: enumParam<number>(PAGE_SIZE_OPTIONS, 20),
+  status: optionalEnumParam(STATUS_VALUES),
+  category: optionalEnumParam(CATEGORY_VALUES),
+  source: optionalEnumParam(SOURCE_VALUES),
+};
 
 export default function Foreshadows() {
   const { message } = App.useApp();
@@ -34,13 +68,16 @@ export default function Foreshadows() {
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [characters, setCharacters] = useState<Character[]>([]);
   const [total, setTotal] = useState(0);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
-  
-  // 筛选条件
-  const [statusFilter, setStatusFilter] = useState<string | undefined>(undefined);
-  const [categoryFilter, setCategoryFilter] = useState<string | undefined>(undefined);
-  const [sourceFilter, setSourceFilter] = useState<string | undefined>(undefined);
+  const scopeKey = projectId ? `${projectId}:foreshadows` : null;
+  const { values: viewState, patchState: patchViewState } = usePersistentViewState(
+    scopeKey,
+    FORESHADOWS_VIEW_SCHEMA,
+  );
+  const currentPage = viewState.page;
+  const pageSize = viewState.pageSize;
+  const statusFilter = viewState.status;
+  const categoryFilter = viewState.category;
+  const sourceFilter = viewState.source;
   
   // 模态框状态
   const [editModalVisible, setEditModalVisible] = useState(false);
@@ -97,12 +134,16 @@ export default function Foreshadows() {
       if (response.stats) {
         setStats(response.stats);
       }
+      const maxPage = Math.max(1, Math.ceil(response.total / pageSize));
+      if (currentPage > maxPage) {
+        patchViewState({ page: maxPage });
+      }
     } catch (error) {
       console.error('加载伏笔列表失败:', error);
     } finally {
       setLoading(false);
     }
-  }, [projectId, statusFilter, categoryFilter, sourceFilter, currentPage, pageSize]);
+  }, [projectId, statusFilter, categoryFilter, sourceFilter, currentPage, pageSize, patchViewState]);
 
   // 加载章节列表（用于选择）
   const loadChapters = useCallback(async () => {
@@ -173,15 +214,32 @@ export default function Foreshadows() {
     
     calculateTableHeight();
     window.addEventListener('resize', calculateTableHeight);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && tableContainerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        calculateTableHeight();
+      });
+      resizeObserver.observe(tableContainerRef.current);
+    }
     
     // 延迟再计算一次，确保布局完成
     const timer = setTimeout(calculateTableHeight, 100);
     
     return () => {
       window.removeEventListener('resize', calculateTableHeight);
+      resizeObserver?.disconnect();
       clearTimeout(timer);
     };
   }, [stats]); // stats 变化时重新计算（因为统计卡片高度可能变化）
+
+  useScrollPositionRestore({
+    storageKey: scopeKey ? buildViewStorageKey(scopeKey, 'scroll') : null,
+    signature: `${statusFilter ?? ''}|${categoryFilter ?? ''}|${sourceFilter ?? ''}|${currentPage}|${pageSize}`,
+    ready: !loading && foreshadows.length > 0,
+    resolveElement: () =>
+      tableContainerRef.current?.querySelector<HTMLElement>('.ant-table-body') ?? null,
+  });
 
   useEffect(() => {
     if (chapters.length > 0) {
@@ -589,7 +647,7 @@ export default function Foreshadows() {
             allowClear
             style={{ width: 120 }}
             value={statusFilter}
-            onChange={setStatusFilter}
+            onChange={(value) => patchViewState({ status: value, page: 1 })}
           >
             {Object.entries(STATUS_CONFIG).map(([key, config]) => (
               <Option key={key} value={key}>{config.label}</Option>
@@ -600,7 +658,7 @@ export default function Foreshadows() {
             allowClear
             style={{ width: 100 }}
             value={categoryFilter}
-            onChange={setCategoryFilter}
+            onChange={(value) => patchViewState({ category: value, page: 1 })}
           >
             {Object.entries(CATEGORY_CONFIG).map(([key, config]) => (
               <Option key={key} value={key}>{config.label}</Option>
@@ -611,7 +669,7 @@ export default function Foreshadows() {
             allowClear
             style={{ width: 100 }}
             value={sourceFilter}
-            onChange={setSourceFilter}
+            onChange={(value) => patchViewState({ source: value, page: 1 })}
           >
             <Option value="analysis">{t('source.analysis')}</Option>
             <Option value="manual">{t('source.manual')}</Option>
@@ -688,9 +746,10 @@ export default function Foreshadows() {
           pageSize={pageSize}
           total={total}
           onChange={(page, size) => {
-            setCurrentPage(page);
             if (size !== pageSize) {
-              setPageSize(size);
+              patchViewState({ pageSize: size, page: 1 });
+            } else {
+              patchViewState({ page });
             }
           }}
           showSizeChanger

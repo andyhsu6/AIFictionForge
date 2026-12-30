@@ -43,6 +43,7 @@ export default function ProjectDetail() {
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState<boolean>(() => getStoredSidebarCollapsed());
+  const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
   const [drawerVisible, setDrawerVisible] = useState(false);
   const [mobile, setMobile] = useState(isMobile());
   const [agentDrawerVisible, setAgentDrawerVisible] = useState(false);
@@ -127,11 +128,15 @@ export default function ProjectDetail() {
   }, [projectId, refreshChapters, refreshCharacters, refreshOutlines, refreshVolumes, setCurrentProject]);
 
   useEffect(() => {
+    let cancelled = false;
+
     const loadProjectData = async (id: string) => {
       try {
         setLoading(true);
+        setLoadedProjectId(null);
         // 加载项目基本信息
         const project = await projectApi.getProject(id);
+        if (cancelled) return;
         setCurrentProject(project);
 
         // 并行加载其他数据
@@ -141,10 +146,15 @@ export default function ProjectDetail() {
           refreshChapters(id),
           refreshVolumes(id),
         ]);
+        if (!cancelled) {
+          setLoadedProjectId(id);
+        }
       } catch (error) {
         console.error('加载项目数据失败:', error);
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
@@ -153,6 +163,7 @@ export default function ProjectDetail() {
     }
 
     return () => {
+      cancelled = true;
       clearProjectData();
     };
   }, [projectId, clearProjectData, setLoading, setCurrentProject, refreshOutlines, refreshCharacters, refreshChapters, refreshVolumes]);
@@ -311,7 +322,7 @@ export default function ProjectDetail() {
     return 'world-setting'; // 默认选中世界设定
   }, [location.pathname]);
 
-  if (loading || !currentProject) {
+  if (loading || !currentProject || loadedProjectId !== projectId) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
         <Spin size="large" />

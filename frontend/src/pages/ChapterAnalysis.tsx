@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Card, List, Button, Space, Empty, Tag, Spin, Alert, Switch, Drawer, App, theme } from 'antd';
 import {
   EyeOutlined,
@@ -15,7 +15,14 @@ import AnnotatedText, { type MemoryAnnotation } from '../components/AnnotatedTex
 import MemorySidebar from '../components/MemorySidebar';
 import { ChapterLexiconAuditCard } from '../components/lexicons/ChapterLexiconAuditCard';
 import { eventBus, EventNames } from '../store/eventBus';
+import { buildViewStorageKey } from '../utils/viewPositionStorage';
+import { stringParam, usePersistentViewState } from '../hooks/usePersistentViewState';
+import { useScrollPositionRestore } from '../hooks/useScrollPositionRestore';
 import { useTranslation } from 'react-i18next';
+
+const CHAPTER_ANALYSIS_VIEW_SCHEMA = {
+  chapterId: stringParam(''),
+};
 
 interface ChapterItem {
   id: string;
@@ -68,6 +75,24 @@ const ChapterAnalysis: React.FC = () => {
   const { message } = App.useApp();
   const { t } = useTranslation('chapterAnalysis');
   const { projectId } = useParams<{ projectId: string }>();
+  const scopeKey = projectId ? `${projectId}:chapter-analysis` : null;
+  const { values: viewState, patchState: patchViewState } = usePersistentViewState(
+    scopeKey,
+    CHAPTER_ANALYSIS_VIEW_SCHEMA,
+  );
+  const patchViewStateRef = useRef(patchViewState);
+  patchViewStateRef.current = patchViewState;
+  const [chaptersLoaded, setChaptersLoaded] = useState(false);
+  const lastScopeKeyRef = useRef<string | null>(scopeKey);
+  const restoredChapterIdRef = useRef<string>(viewState.chapterId);
+  const lastLoadedChapterIdRef = useRef<string | null>(null);
+  if (lastScopeKeyRef.current !== scopeKey) {
+    lastScopeKeyRef.current = scopeKey;
+    restoredChapterIdRef.current = viewState.chapterId;
+    lastLoadedChapterIdRef.current = null;
+  }
+  const contentCardRef = useRef<HTMLDivElement>(null);
+  const chapterListCardRef = useRef<HTMLDivElement>(null);
   
   const [chapters, setChapters] = useState<ChapterItem[]>([]);
   const [selectedChapter, setSelectedChapter] = useState<ChapterItem | null>(null);
@@ -117,34 +142,98 @@ const ChapterAnalysis: React.FC = () => {
     }
   }, [message, t]);
 
-  // 加载章节列表
+  // 加载章节列表（仅随 projectId 触发，切章更新 URL 不得重拉项目列表）
   useEffect(() => {
+    let cancelled = false;
     const loadChapters = async () => {
       if (!projectId) return;
       
       try {
         setLoading(true);
+        setChaptersLoaded(false);
         const response = await api.get(`/chapters/project/${projectId}`);
+        if (cancelled) return;
         // API 拦截器已经解析了 response.data，所以直接使用
         const data = response.data || response;
         const chapterList = data.items || [];
         setChapters(chapterList);
-        
+        setChaptersLoaded(true);
+
+        const requestedId = restoredChapterIdRef.current;
+        const matched = requestedId
+          ? chapterList.find((ch: ChapterItem) => ch.id === requestedId)
+          : undefined;
+        if (matched) {
+          lastLoadedChapterIdRef.current = matched.id;
+          void loadChapterContent(matched.id);
+          return;
+        }
+        if (requestedId) {
+          restoredChapterIdRef.current = '';
+          patchViewStateRef.current({ chapterId: '' });
+        }
+
         // 自动选择第一个有内容的章节
         const firstChapterWithContent = chapterList.find((ch: ChapterItem) => ch.content && ch.content.trim() !== '');
         if (firstChapterWithContent) {
-          loadChapterContent(firstChapterWithContent.id);
+          lastLoadedChapterIdRef.current = firstChapterWithContent.id;
+          void loadChapterContent(firstChapterWithContent.id);
         }
       } catch (error) {
+        if (cancelled) return;
         console.error('加载章节列表失败:', error);
         message.error(t('toast.loadListFailed'));
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
     loadChapters();
+    return () => {
+      cancelled = true;
+    };
   }, [projectId, loadChapterContent, message, t]);
+
+  // 外部 URL 变化同步选中章节（仅在章节列表就绪后执行，避免无效 ID 触发 404）
+  useEffect(() => {
+    if (!chaptersLoaded) return;
+    const targetId = viewState.chapterId;
+    if (targetId) {
+      const matched = chapters.find((ch) => ch.id === targetId);
+      if (!matched) {
+        patchViewState({ chapterId: '' });
+        return;
+      }
+      if (lastLoadedChapterIdRef.current !== matched.id) {
+        lastLoadedChapterIdRef.current = matched.id;
+        void loadChapterContent(matched.id);
+      }
+      return;
+    }
+
+    const firstChapterWithContent = chapters.find((ch) => ch.content && ch.content.trim() !== '');
+    if (firstChapterWithContent && lastLoadedChapterIdRef.current !== firstChapterWithContent.id) {
+      lastLoadedChapterIdRef.current = firstChapterWithContent.id;
+      void loadChapterContent(firstChapterWithContent.id);
+    }
+  }, [chaptersLoaded, chapters, viewState.chapterId, loadChapterContent, patchViewState]);
+
+  useScrollPositionRestore({
+    storageKey: scopeKey ? buildViewStorageKey(scopeKey, 'content-scroll') : null,
+    signature: selectedChapter?.id ?? '',
+    ready: !loading && !contentLoading && Boolean(selectedChapter),
+    resolveElement: () => contentCardRef.current,
+  });
+
+  useScrollPositionRestore({
+    storageKey: scopeKey ? buildViewStorageKey(scopeKey, 'list-scroll') : null,
+    signature: `list:${chapters.length}`,
+    ready: !loading && !isMobile && chapters.length > 0,
+    resolveElement: () =>
+      chapterListCardRef.current?.querySelector<HTMLElement>('.ant-card-body') ?? null,
+  });
 
   useEffect(() => {
     const handleTaskSettled = (payload?: unknown) => {
@@ -160,6 +249,8 @@ const ChapterAnalysis: React.FC = () => {
   }, [projectId, selectedChapter?.id, loadChapterContent]);
 
   const handleChapterSelect = (chapterId: string) => {
+    lastLoadedChapterIdRef.current = chapterId;
+    patchViewState({ chapterId });
     loadChapterContent(chapterId);
     if (isMobile) {
       setChapterListVisible(false);
@@ -168,13 +259,19 @@ const ChapterAnalysis: React.FC = () => {
 
   const handlePreviousChapter = () => {
     if (navigation?.previous) {
-      loadChapterContent(navigation.previous.id);
+      const nextId = navigation.previous.id;
+      lastLoadedChapterIdRef.current = nextId;
+      patchViewState({ chapterId: nextId });
+      loadChapterContent(nextId);
     }
   };
 
   const handleNextChapter = () => {
     if (navigation?.next) {
-      loadChapterContent(navigation.next.id);
+      const nextId = navigation.next.id;
+      lastLoadedChapterIdRef.current = nextId;
+      patchViewState({ chapterId: nextId });
+      loadChapterContent(nextId);
     }
   };
 
@@ -234,6 +331,7 @@ const ChapterAnalysis: React.FC = () => {
         {/* 左侧章节列表 - 桌面端 */}
         {!isMobile && (
         <Card
+          ref={chapterListCardRef}
           title={t('list.title')}
           style={{ width: 280, height: '100%', overflow: 'hidden' }}
           styles={{ body: { padding: 0, height: 'calc(100% - 57px)', overflow: 'auto' } }}
@@ -490,6 +588,7 @@ const ChapterAnalysis: React.FC = () => {
             }}>
               {/* 章节内容 */}
               <Card
+                ref={contentCardRef}
                 style={{ flex: 1, overflow: 'auto' }}
                 styles={{ body: { padding: isMobile ? '12px' : '24px' } }}
                 loading={contentLoading}
