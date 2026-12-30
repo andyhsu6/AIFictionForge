@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect, useMemo, useRef } from 'react';
+import { useParams } from 'react-router-dom';
 import { Button, List, Modal, Form, Input, App, Empty, Space, Popconfirm, Card, Select, Radio, Tag, InputNumber, Tabs, Pagination, theme, Upload, Alert, Divider } from 'antd';
 import { EditOutlined, DeleteOutlined, ThunderboltOutlined, BranchesOutlined, AppstoreAddOutlined, CheckCircleOutlined, ExclamationCircleOutlined, PlusOutlined, FileTextOutlined, UploadOutlined, DownloadOutlined } from '@ant-design/icons';
 import { useStore } from '../store';
@@ -11,7 +12,42 @@ import type { ApiError, Character, ModelsProbeResponse, Outline, OutlineImportMo
 import { VolumeGroupedList } from '../components/volumes/VolumeGroupedList';
 import { VolumeModal } from '../components/volumes/VolumeModal';
 import { VolumeAssignModal } from '../components/volumes/VolumeAssignModal';
+import { buildViewStorageKey } from '../utils/viewPositionStorage';
+import {
+  enumParam,
+  positiveIntParam,
+  stringParam,
+  usePersistentViewState,
+} from '../hooks/usePersistentViewState';
+import { useSessionViewState } from '../hooks/useSessionViewState';
+import { useScrollPositionRestore } from '../hooks/useScrollPositionRestore';
 import { Trans, useTranslation } from 'react-i18next';
+
+const EMPTY_EXPAND_MAP: Record<string, boolean> = {};
+
+function sanitizeExpandMap(raw: unknown): Record<string, boolean> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return EMPTY_EXPAND_MAP;
+  }
+  const next: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (value === true) {
+      next[key] = true;
+    }
+  }
+  return next;
+}
+
+function isExpandMapEmpty(value: Record<string, boolean>): boolean {
+  return Object.keys(value).length === 0;
+}
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
+const OUTLINE_VIEW_SCHEMA = {
+  page: positiveIntParam(1),
+  pageSize: enumParam<number>(PAGE_SIZE_OPTIONS, 20),
+  vol: stringParam('all'),
+};
 
 // 大纲生成请求数据类型
 interface OutlineGenerateRequestData {
@@ -167,11 +203,24 @@ export default function Outline() {
   const alphaColor = (color: string, alpha: number) =>
     `color-mix(in srgb, ${color} ${(alpha * 100).toFixed(0)}%, transparent)`;
 
+  const { projectId: routeProjectId } = useParams<{ projectId: string }>();
+  const effectiveProjectId = routeProjectId ?? currentProject?.id ?? null;
+  const scopeKey = effectiveProjectId ? `${effectiveProjectId}:outline` : null;
+  const listScrollRef = useRef<HTMLDivElement>(null);
+
   // ✅ 新增：记录大纲卡片内容的展开/折叠状态（默认折叠）
-  const [outlineContentExpandStatus, setOutlineContentExpandStatus] = useState<Record<string, boolean>>({});
+  const [outlineContentExpandStatus, setOutlineContentExpandStatus] = useSessionViewState<Record<string, boolean>>(
+    scopeKey ? buildViewStorageKey(scopeKey, 'content-expand') : null,
+    EMPTY_EXPAND_MAP,
+    { sanitize: sanitizeExpandMap, isEmpty: isExpandMapEmpty },
+  );
 
   // ✅ 新增：记录场景区域的展开/折叠状态
-  const [scenesExpandStatus, setScenesExpandStatus] = useState<Record<string, boolean>>({});
+  const [scenesExpandStatus, setScenesExpandStatus] = useSessionViewState<Record<string, boolean>>(
+    scopeKey ? buildViewStorageKey(scopeKey, 'scenes-expand') : null,
+    EMPTY_EXPAND_MAP,
+    { sanitize: sanitizeExpandMap, isEmpty: isExpandMapEmpty },
+  );
 
   useEffect(() => {
     const handleResize = () => {
@@ -183,14 +232,32 @@ export default function Outline() {
   }, []);
 
   // 大纲查询与分页状态
-  const [outlineSearchKeyword, setOutlineSearchKeyword] = useState('');
-  const [volumeFilter, setVolumeFilter] = useState<string>('all');
+  const { values: viewState, patchState: patchViewState } = usePersistentViewState(
+    scopeKey,
+    OUTLINE_VIEW_SCHEMA,
+  );
+  const [outlineSearchKeyword, setOutlineSearchKeyword] = useSessionViewState<string>(
+    scopeKey ? buildViewStorageKey(scopeKey, 'search') : null,
+    '',
+    {
+      sanitize: (raw) => (typeof raw === 'string' ? raw : ''),
+      isEmpty: (value) => value === '',
+    },
+  );
+  const volumeFilter = viewState.vol;
+  const outlinePage = viewState.page;
+  const outlinePageSize = viewState.pageSize;
   const [volumeModalOpen, setVolumeModalOpen] = useState(false);
   const [editingVolume, setEditingVolume] = useState<Volume | null>(null);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [createTargetVolumeId, setCreateTargetVolumeId] = useState<string | null>(null);
-  const [outlinePage, setOutlinePage] = useState(1);
-  const [outlinePageSize, setOutlinePageSize] = useState(20);
+
+  useScrollPositionRestore({
+    storageKey: scopeKey ? buildViewStorageKey(scopeKey, 'scroll') : null,
+    signature: `${volumeFilter}|${outlinePage}|${outlinePageSize}|${outlineSearchKeyword}|${currentProject?.outline_mode ?? ''}`,
+    ready: Boolean(currentProject) && (outlines.length > 0 || volumes.length > 0),
+    resolveElement: () => listScrollRef.current,
+  });
 
   // 使用同步 hooks
   const {
@@ -386,18 +453,28 @@ export default function Outline() {
     return filteredOutlines.slice(start, start + outlinePageSize);
   }, [filteredOutlines, outlinePage, outlinePageSize]);
 
-  // 搜索词或页大小变化时，回到第一页
-  useEffect(() => {
-    setOutlinePage(1);
-  }, [outlineSearchKeyword, outlinePageSize]);
-
   // 数据变化导致页码越界时自动纠正
   useEffect(() => {
+    if (!(outlines.length > 0 && volumes.length === 0)) {
+      return;
+    }
     const maxPage = Math.max(1, Math.ceil(filteredOutlines.length / outlinePageSize));
     if (outlinePage > maxPage) {
-      setOutlinePage(maxPage);
+      patchViewState({ page: maxPage });
     }
-  }, [filteredOutlines.length, outlinePage, outlinePageSize]);
+  }, [outlines.length, volumes.length, filteredOutlines.length, outlinePage, outlinePageSize, patchViewState]);
+
+  // 失效分卷筛选兜底回退到全部
+  useEffect(() => {
+    if (!currentProject) return;
+    if (
+      volumeFilter !== 'all' &&
+      volumeFilter !== 'unassigned' &&
+      !volumes.some((v) => v.id === volumeFilter)
+    ) {
+      patchViewState({ vol: 'all', page: 1 });
+    }
+  }, [currentProject, volumeFilter, volumes, patchViewState]);
 
   // 单条目列表渲染（按卷分组与未分卷列表共用同一套卡片）
   const renderOutlineList = (items: Outline[]) => (
@@ -499,10 +576,15 @@ export default function Outline() {
                                   <Button
                                     type="link"
                                     size="small"
-                                    onClick={() => setOutlineContentExpandStatus(prev => ({
-                                      ...prev,
-                                      [item.id]: !isOutlineExpanded
-                                    }))}
+                                    onClick={() => setOutlineContentExpandStatus((prev) => {
+                                      const next = { ...prev };
+                                      if (isOutlineExpanded) {
+                                        delete next[item.id];
+                                      } else {
+                                        next[item.id] = true;
+                                      }
+                                      return next;
+                                    })}
                                     style={{
                                       padding: 0,
                                       height: 'auto',
@@ -716,10 +798,15 @@ export default function Outline() {
                                         <Button
                                           type="text"
                                           size="small"
-                                          onClick={() => setScenesExpandStatus(prev => ({
-                                            ...prev,
-                                            [item.id]: !isExpanded
-                                          }))}
+                                          onClick={() => setScenesExpandStatus((prev) => {
+                                            const next = { ...prev };
+                                            if (isExpanded) {
+                                              delete next[item.id];
+                                            } else {
+                                              next[item.id] = true;
+                                            }
+                                            return next;
+                                          })}
                                           style={{
                                             fontSize: isMobile ? 10 : 11,
                                             height: isMobile ? 20 : 22,
@@ -1229,6 +1316,9 @@ export default function Outline() {
       onOk: async () => {
         await volumeApi.deleteVolume(currentProject.id, volume.id);
         message.success(tVolumes('deleteSuccess'));
+        if (volumeFilter === volume.id) {
+          patchViewState({ vol: 'all', page: 1 });
+        }
         await Promise.all([refreshVolumes(currentProject.id), refreshOutlines()]);
       },
     });
@@ -2757,7 +2847,12 @@ export default function Outline() {
               allowClear
               placeholder={t('page.searchPlaceholder')}
               value={outlineSearchKeyword}
-              onChange={(e) => setOutlineSearchKeyword(e.target.value)}
+              onChange={(e) => {
+                setOutlineSearchKeyword(e.target.value);
+                if (outlinePage !== 1) {
+                  patchViewState({ page: 1 });
+                }
+              }}
               style={{ width: isMobile ? '100%' : 280 }}
             />
             <Button
@@ -2824,7 +2919,7 @@ export default function Outline() {
           <Space wrap>
             <Select
               value={volumeFilter}
-              onChange={setVolumeFilter}
+              onChange={(value) => patchViewState({ vol: value, page: 1 })}
               style={{ minWidth: 180 }}
               options={volumeFilterOptions}
               aria-label={tVolumes('filter.label')}
@@ -2842,7 +2937,7 @@ export default function Outline() {
         </div>
 
         {/* 可滚动内容区域 */}
-        <div style={{ flex: 1, overflowY: 'auto' }}>
+        <div ref={listScrollRef} style={{ flex: 1, overflowY: 'auto' }}>
           {outlines.length === 0 && volumes.length === 0 ? (
             <Empty description={t('page.emptyNone')} />
           ) : filteredOutlines.length === 0 && volumes.length === 0 ? (
@@ -2854,6 +2949,7 @@ export default function Outline() {
               items={filteredOutlines}
               volumes={volumes}
               pageSize={outlinePageSize}
+              persistenceKey={scopeKey ?? undefined}
               unassigned={{
                 outlines: filteredOutlines.filter((outline) => !outline.volume_id).length,
                 chapters: 0,
@@ -2916,10 +3012,10 @@ export default function Outline() {
               showSizeChanger
               pageSizeOptions={['10', '20', '50', '100']}
               onChange={(page, size) => {
-                setOutlinePage(page);
                 if (size !== outlinePageSize) {
-                  setOutlinePageSize(size);
-                  setOutlinePage(1);
+                  patchViewState({ pageSize: size, page: 1 });
+                } else {
+                  patchViewState({ page });
                 }
               }}
               showTotal={(total) => t('pagination.total', { total })}

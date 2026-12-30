@@ -1,14 +1,55 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Collapse, Empty, List, Pagination } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { Volume } from '../../types';
+import { useSessionViewState } from '../../hooks/useSessionViewState';
+import { buildViewStorageKey } from '../../utils/viewPositionStorage';
 import { VolumeHeaderBar } from './VolumeHeaderBar';
 import { groupByVolume } from './utils';
+
+interface VolumeViewState {
+  pages: Record<string, number>;
+  collapsedKeys: string[];
+}
+
+const DEFAULT_VOLUME_VIEW_STATE: VolumeViewState = {
+  pages: {},
+  collapsedKeys: [],
+};
+
+function sanitizeVolumeViewState(raw: unknown): VolumeViewState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return DEFAULT_VOLUME_VIEW_STATE;
+  }
+  const candidate = raw as { pages?: unknown; collapsedKeys?: unknown };
+  const pages: Record<string, number> = {};
+  if (candidate.pages && typeof candidate.pages === 'object' && !Array.isArray(candidate.pages)) {
+    for (const [key, value] of Object.entries(candidate.pages as Record<string, unknown>)) {
+      if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 2) {
+        pages[key] = value;
+      }
+    }
+  }
+  const collapsedSet = new Set<string>();
+  if (Array.isArray(candidate.collapsedKeys)) {
+    for (const item of candidate.collapsedKeys) {
+      if (typeof item === 'string' && item.length > 0) {
+        collapsedSet.add(item);
+      }
+    }
+  }
+  return { pages, collapsedKeys: Array.from(collapsedSet) };
+}
+
+function isVolumeViewStateEmpty(value: VolumeViewState): boolean {
+  return Object.keys(value.pages).length === 0 && value.collapsedKeys.length === 0;
+}
 
 export interface VolumeGroupedListProps<T extends { id: string; volume_id?: string | null }> {
   items: T[];
   volumes: Volume[];
   pageSize: number;
+  persistenceKey?: string;
   unassigned?: { outlines: number; chapters: number; words: number };
   /** 渲染单条条目（沿用各页面既有卡片渲染） */
   renderItem: (item: T) => ReactNode;
@@ -30,6 +71,7 @@ export function VolumeGroupedList<T extends { id: string; volume_id?: string | n
   items,
   volumes,
   pageSize,
+  persistenceKey,
   unassigned,
   renderItem,
   renderGroup,
@@ -41,17 +83,24 @@ export function VolumeGroupedList<T extends { id: string; volume_id?: string | n
 }: VolumeGroupedListProps<T>) {
   const { t } = useTranslation('volumes');
   const groups = useMemo(() => groupByVolume(items, volumes, pageSize), [items, volumes, pageSize]);
-  const [pages, setPages] = useState<Record<string, number>>({});
-  const [activeKeys, setActiveKeys] = useState<string[]>(() => groups.map((group) => group.key));
+  const storageKey = persistenceKey ? buildViewStorageKey(persistenceKey, 'volumes') : null;
+  const [viewState, setViewState] = useSessionViewState<VolumeViewState>(
+    storageKey,
+    DEFAULT_VOLUME_VIEW_STATE,
+    {
+      sanitize: sanitizeVolumeViewState,
+      isEmpty: isVolumeViewStateEmpty,
+    },
+  );
 
-  // 新出现的分组默认展开（保持与「全部展开」一致的初始体验）
-  useEffect(() => {
-    setActiveKeys((keys) => {
-      const known = new Set(keys);
-      const missing = groups.map((group) => group.key).filter((key) => !known.has(key));
-      return missing.length ? [...keys, ...missing] : keys;
-    });
-  }, [groups]);
+  const collapsedSet = useMemo(
+    () => new Set(viewState.collapsedKeys),
+    [viewState.collapsedKeys],
+  );
+  const activeKeys = useMemo(
+    () => groups.map((group) => group.key).filter((key) => !collapsedSet.has(key)),
+    [groups, collapsedSet],
+  );
 
   const sortedVolumes = useMemo(
     () => [...volumes].sort((a, b) => a.order_index - b.order_index),
@@ -59,7 +108,8 @@ export function VolumeGroupedList<T extends { id: string; volume_id?: string | n
   );
 
   const collapseItems = groups.map((group) => {
-    const page = pages[group.key] || 1;
+    const maxPage = Math.max(1, group.pages.length);
+    const page = Math.min(viewState.pages[group.key] || 1, maxPage);
     const pageItems = group.pages[page - 1] || [];
     const volumeIndex = group.volume
       ? sortedVolumes.findIndex((volume) => volume.id === group.volume?.id)
@@ -104,7 +154,15 @@ export function VolumeGroupedList<T extends { id: string; volume_id?: string | n
                   pageSize={pageSize}
                   total={group.total}
                   onChange={(nextPage) =>
-                    setPages((previous) => ({ ...previous, [group.key]: nextPage }))
+                    setViewState((previous) => {
+                      const nextPages = { ...previous.pages };
+                      if (nextPage <= 1) {
+                        delete nextPages[group.key];
+                      } else {
+                        nextPages[group.key] = nextPage;
+                      }
+                      return { ...previous, pages: nextPages };
+                    })
                   }
                 />
               )}
@@ -119,7 +177,21 @@ export function VolumeGroupedList<T extends { id: string; volume_id?: string | n
     <Collapse
       destroyInactivePanel
       activeKey={activeKeys}
-      onChange={(keys) => setActiveKeys(Array.isArray(keys) ? keys : [keys])}
+      onChange={(keys) => {
+        const nextActive = new Set(Array.isArray(keys) ? keys : [keys]);
+        const visibleKeys = groups.map((group) => group.key);
+        setViewState((previous) => {
+          const nextCollapsed = new Set(previous.collapsedKeys);
+          for (const key of visibleKeys) {
+            if (nextActive.has(key)) {
+              nextCollapsed.delete(key);
+            } else {
+              nextCollapsed.add(key);
+            }
+          }
+          return { ...previous, collapsedKeys: Array.from(nextCollapsed) };
+        });
+      }}
       items={collapseItems}
     />
   );

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { List, Button, Modal, Form, Input, Select, App, Empty, Space, Badge, Tag, Card, InputNumber, Alert, Radio, Descriptions, Collapse, Popconfirm, Pagination, Switch, theme } from 'antd';
 import { EditOutlined, FileTextOutlined, ThunderboltOutlined, LockOutlined, DownloadOutlined, SettingOutlined, FundOutlined, SyncOutlined, CheckCircleOutlined, CloseCircleOutlined, RocketOutlined, StopOutlined, InfoCircleOutlined, CaretRightOutlined, DeleteOutlined, BookOutlined, FormOutlined, PlusOutlined, ReadOutlined, FileSearchOutlined, SplitCellsOutlined } from '@ant-design/icons';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useStore } from '../store';
 import { eventBus, EventNames } from '../store/eventBus';
 import { useChapterSync, useVolumeSync } from '../store/hooks';
@@ -12,6 +12,22 @@ import type { Chapter, ChapterUpdate, ApiError, WritingStyle, AnalysisTask, Expa
 import { VolumeGroupedList } from '../components/volumes/VolumeGroupedList';
 import { VolumeModal } from '../components/volumes/VolumeModal';
 import { VolumeAssignModal } from '../components/volumes/VolumeAssignModal';
+import { buildViewStorageKey } from '../utils/viewPositionStorage';
+import {
+  enumParam,
+  positiveIntParam,
+  stringParam,
+  usePersistentViewState,
+} from '../hooks/usePersistentViewState';
+import { useSessionViewState } from '../hooks/useSessionViewState';
+import { useScrollPositionRestore } from '../hooks/useScrollPositionRestore';
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
+const CHAPTERS_VIEW_SCHEMA = {
+  page: positiveIntParam(1),
+  pageSize: enumParam<number>(PAGE_SIZE_OPTIONS, 20),
+  vol: stringParam('all'),
+};
 import type { ContentLanguage } from '../utils/languageSync';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import ChapterAnalysis from '../components/ChapterAnalysis';
@@ -60,7 +76,8 @@ const setCachedWordCount = (value: number): void => {
 
 export default function Chapters() {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { projectId: routeProjectId } = useParams<{ projectId: string }>();
+  const [searchParams] = useSearchParams();
   const { message } = App.useApp();
   const { currentProject, chapters, outlines, setCurrentChapter, setCurrentProject, volumes } = useStore();
   const { refreshVolumes } = useVolumeSync();
@@ -128,17 +145,38 @@ export default function Chapters() {
   const editingIdRef = useRef<string | null>(editingId);
   editingIdRef.current = editingId;
 
-  // 分卷状态
-  const [volumeFilter, setVolumeFilter] = useState<string>('all');
+  const effectiveProjectId = routeProjectId ?? currentProject?.id ?? null;
+  const scopeKey = effectiveProjectId ? `${effectiveProjectId}:chapters` : null;
+  const listScrollRef = useRef<HTMLDivElement>(null);
+
+  // 分卷与列表查询/分页状态
+  const {
+    values: viewState,
+    patchState: patchViewState,
+    deleteExternalParams,
+  } = usePersistentViewState(scopeKey, CHAPTERS_VIEW_SCHEMA);
+  const [chapterSearchKeyword, setChapterSearchKeyword] = useSessionViewState<string>(
+    scopeKey ? buildViewStorageKey(scopeKey, 'search') : null,
+    '',
+    {
+      sanitize: (raw) => (typeof raw === 'string' ? raw : ''),
+      isEmpty: (value) => value === '',
+    },
+  );
+  const volumeFilter = viewState.vol;
+  const chapterPage = viewState.page;
+  const chapterPageSize = viewState.pageSize;
   const [volumeModalOpen, setVolumeModalOpen] = useState(false);
   const [editingVolume, setEditingVolume] = useState<Volume | null>(null);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [createTargetVolumeId, setCreateTargetVolumeId] = useState<string | null>(null);
 
-  // 列表查询与分页状态
-  const [chapterSearchKeyword, setChapterSearchKeyword] = useState('');
-  const [chapterPage, setChapterPage] = useState(1);
-  const [chapterPageSize, setChapterPageSize] = useState(20);
+  useScrollPositionRestore({
+    storageKey: scopeKey ? buildViewStorageKey(scopeKey, 'scroll') : null,
+    signature: `${volumeFilter}|${chapterPage}|${chapterPageSize}|${chapterSearchKeyword}|${currentProject?.outline_mode ?? ''}`,
+    ready: Boolean(currentProject) && (chapters.length > 0 || volumes.length > 0),
+    resolveElement: () => listScrollRef.current,
+  });
 
   // 阅读器状态
   const [readerVisible, setReaderVisible] = useState(false);
@@ -825,6 +863,9 @@ export default function Chapters() {
       onOk: async () => {
         await volumeApi.deleteVolume(currentProject.id, volume.id);
         message.success(tVolumes('deleteSuccess'));
+        if (volumeFilter === volume.id) {
+          patchViewState({ vol: 'all', page: 1 });
+        }
         await Promise.all([refreshVolumes(currentProject.id), refreshChapters()]);
       },
     });
@@ -854,18 +895,39 @@ export default function Chapters() {
   }, [filteredSortedChapters, chapterPage, chapterPageSize]);
 
 
-  // 搜索词或分页大小变化时重置到第一页
+  // 仅当 outline_mode 前后非空且实际变化时重置到第一页
+  const prevOutlineModeRef = useRef<string | undefined>(currentProject?.outline_mode);
   useEffect(() => {
-    setChapterPage(1);
-  }, [chapterSearchKeyword, chapterPageSize, currentProject?.outline_mode]);
+    const nextMode = currentProject?.outline_mode;
+    const prevMode = prevOutlineModeRef.current;
+    if (prevMode && nextMode && prevMode !== nextMode) {
+      patchViewState({ page: 1 });
+    }
+    prevOutlineModeRef.current = nextMode;
+  }, [currentProject?.outline_mode, patchViewState]);
 
   // 数据变化导致页码越界时自动纠正
   useEffect(() => {
+    if (!(chapters.length > 0 && volumes.length === 0)) {
+      return;
+    }
     const maxPage = Math.max(1, Math.ceil(filteredSortedChapters.length / chapterPageSize));
     if (chapterPage > maxPage) {
-      setChapterPage(maxPage);
+      patchViewState({ page: maxPage });
     }
-  }, [filteredSortedChapters.length, chapterPage, chapterPageSize]);
+  }, [chapters.length, volumes.length, filteredSortedChapters.length, chapterPage, chapterPageSize, patchViewState]);
+
+  // 失效分卷筛选兜底回退到全部
+  useEffect(() => {
+    if (!currentProject) return;
+    if (
+      volumeFilter !== 'all' &&
+      volumeFilter !== 'unassigned' &&
+      !volumes.some((v) => v.id === volumeFilter)
+    ) {
+      patchViewState({ vol: 'all', page: 1 });
+    }
+  }, [currentProject, volumeFilter, volumes, patchViewState]);
 
   // 预计算每章可生成状态，避免在渲染阶段重复 O(n²) 扫描
   const chapterGenerateGateMap = useMemo(() => {
@@ -1168,21 +1230,17 @@ export default function Chapters() {
       setIsEditorOpen(true);
       loadAvailableModels();
     }
-    // 一次性参数用完即清，保留页面上的其它 query（只删本次消费的键）。
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete('chapterId');
-    nextParams.delete('chapterNumber');
-    nextParams.delete('open');
-    setSearchParams(nextParams, { replace: true });
+    // 一次性参数用完即清，与同周期 PUSH 回填共用同一工作副本避免互相覆盖。
+    deleteExternalParams(['chapterId', 'chapterNumber', 'open']);
   }, [
     chapters,
     currentProject,
+    deleteExternalParams,
     editorForm,
     loadAvailableModels,
     resetGateReportState,
     searchParams,
     setCurrentChapter,
-    setSearchParams,
   ]);
 
   if (!currentProject) return null;
@@ -2671,7 +2729,12 @@ export default function Chapters() {
             allowClear
             placeholder={t('page.searchPlaceholder')}
             value={chapterSearchKeyword}
-            onChange={(e) => setChapterSearchKeyword(e.target.value)}
+            onChange={(e) => {
+              setChapterSearchKeyword(e.target.value);
+              if (chapterPage !== 1) {
+                patchViewState({ page: 1 });
+              }
+            }}
             style={{ width: isMobile ? '100%' : 280 }}
           />
           {currentProject.outline_mode === 'one-to-many' && (
@@ -2728,7 +2791,7 @@ export default function Chapters() {
         <Space wrap>
           <Select
             value={volumeFilter}
-            onChange={setVolumeFilter}
+            onChange={(value) => patchViewState({ vol: value, page: 1 })}
             style={{ minWidth: 180 }}
             options={volumeFilterOptions}
             aria-label={tVolumes('filter.label')}
@@ -2745,7 +2808,7 @@ export default function Chapters() {
         </Space>
       </div>
 
-      <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
+      <div ref={listScrollRef} style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
         {chapters.length === 0 && volumes.length === 0 ? (
           <Empty description={t('page.emptyNone')} />
         ) : filteredSortedChapters.length === 0 && volumes.length === 0 ? (
@@ -2762,6 +2825,7 @@ export default function Chapters() {
               items={filteredSortedChapters}
               volumes={volumes}
               pageSize={chapterPageSize}
+              persistenceKey={scopeKey ?? undefined}
               renderItem={renderChapterItem}
               unassigned={{
                 outlines: 0,
@@ -2783,6 +2847,7 @@ export default function Chapters() {
             items={filteredSortedChapters}
             volumes={volumes}
             pageSize={chapterPageSize}
+            persistenceKey={scopeKey ?? undefined}
             renderItem={renderChapterItem}
             renderGroup={renderOutlineGroups}
             unassigned={{
@@ -2807,10 +2872,10 @@ export default function Chapters() {
             showSizeChanger
             pageSizeOptions={['10', '20', '50', '100']}
             onChange={(page, size) => {
-              setChapterPage(page);
               if (size !== chapterPageSize) {
-                setChapterPageSize(size);
-                setChapterPage(1);
+                patchViewState({ pageSize: size, page: 1 });
+              } else {
+                patchViewState({ page });
               }
             }}
             showTotal={(total) => t('pagination.total', { total })}
