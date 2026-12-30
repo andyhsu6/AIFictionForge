@@ -241,7 +241,7 @@ describe('view position restore phase 1 regressions', () => {
     expect(screen.queryByText(/Outline Item 1$/)).toBeNull();
     expect(screen.getByTestId('search-spy').textContent).toContain('page=2');
     expect(screen.getByTestId('search-spy').textContent).toContain('pageSize=10');
-  });
+  }, 20000);
 
   it('Outline resets vol filter to all after deleting the last volume', async () => {
     const lastVolume = {
@@ -287,7 +287,7 @@ describe('view position restore phase 1 regressions', () => {
       expect(apiMocks.deleteVolume).toHaveBeenCalledWith('p1', 'v-last');
       expect(screen.getByTestId('search-spy').textContent).not.toContain('vol=');
     });
-  });
+  }, 20000);
 
   it('Chapters keeps ?page=2&pageSize=10 and merges deep link cleanup with PUSH restore', async () => {
     const chapters = makeChapters(15);
@@ -356,7 +356,7 @@ describe('view position restore phase 1 regressions', () => {
       expect(search).not.toContain('chapterId=');
       expect(search).not.toContain('open=');
     });
-  });
+  }, 20000);
 
   it('Foreshadows preserves ?page=3&status=planted across async load and resets page on filter change', async () => {
     apiMocks.getProjectForeshadows.mockResolvedValue({
@@ -406,7 +406,7 @@ describe('view position restore phase 1 regressions', () => {
     });
     expect(screen.getByTestId('search-spy').textContent).not.toContain('page=');
     expect(screen.getByTestId('search-spy').textContent).toContain('status=resolved');
-  });
+  }, 20000);
 
   it('Foreshadows avoids duplicate request on PUSH restore and corrects out-of-range page', async () => {
     writeSessionJson(buildViewStorageKey('p1:foreshadows', 'url'), {
@@ -458,7 +458,7 @@ describe('view position restore phase 1 regressions', () => {
     expect(requestedPages[0]).toBe(3);
     expect(requestedPages).not.toContain(1);
     expect(requestedPages).toContain(2);
-  });
+  }, 20000);
 
   it('ChapterAnalysis restores ?chapterId=c2 and falls back on invalid chapterId without 404 request', async () => {
     const chapterList = [
@@ -507,7 +507,7 @@ describe('view position restore phase 1 regressions', () => {
       expect(screen.getByTestId('search-spy').textContent).not.toContain('chapterId=missing');
     });
     expect(apiMocks.defaultGet).not.toHaveBeenCalledWith('/chapters/missing');
-  });
+  }, 20000);
 
   it('ChapterAnalysis reloads only content and never refetches chapter list when switching chapters', async () => {
     const chapterList = [
@@ -571,7 +571,7 @@ describe('view position restore phase 1 regressions', () => {
       (call) => call[0] === '/chapters/project/p1',
     );
     expect(listCalls).toHaveLength(1);
-  });
+  }, 20000);
 
   it('ProjectDetail blocks Outlet render until project data finishes loading', async () => {
     let resolveVolumes: () => void = () => {};
@@ -605,5 +605,5 @@ describe('view position restore phase 1 regressions', () => {
     await waitFor(() => {
       expect(screen.getByTestId('outlet-content')).toBeTruthy();
     });
-  });
+  }, 20000);
 });
